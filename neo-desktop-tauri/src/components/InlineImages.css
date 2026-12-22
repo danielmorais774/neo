@@ -137,6 +137,23 @@
   opacity: 0.85;
 }
 
+.inline-image-retry {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--text-primary, #e2e8f0);
+  background: var(--control-bg, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--surface-border, rgba(255, 255, 255, 0.14));
+  border-radius: var(--app-radius, 6px);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.inline-image-retry:hover {
+  background: var(--control-bg-hover, rgba(255, 255, 255, 0.15));
+}
+
 /* ── Lightbox ── */
 
 .inline-image-lightbox {

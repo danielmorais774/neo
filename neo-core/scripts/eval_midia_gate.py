@@ -81,12 +81,12 @@ async def main() -> int:
     args = parser.parse_args()
 
     ev = _eval_router()
-    from core.llm.router import LLMRouter
+    from modules.llm_catalog.store import roteador_como_o_servidor
     from core.router import intent_router as router_mod
     from core.router.intent_router import _MIDIA_ANCORA, _TRANSCRICAO_AFORDANCIA, _strip_accents
     from core.transcricao import config as transcricao
 
-    router = router_mod.IntentRouter(llm_router=LLMRouter(), tool_registry=ev.build_registry())
+    router = router_mod.IntentRouter(llm_router=(await roteador_como_o_servidor())[0], tool_registry=ev.build_registry())
     if args.provider and args.model:
         async def _fixo() -> tuple[str, str]:
             return args.provider, args.model

@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { emit } from '@tauri-apps/api/event';
 import type { AudioRoute } from './audioDevices';
+import type { NotchTheme } from '../themes/themeTypes';
 
 // Types matching the original ElectronAPI interface
 /** Tetos do navegador headless local. `0` em max_tabs/max_ram_mb = sem teto NOSSO. */
@@ -144,6 +145,11 @@ export type VoiceEngineAction = 'start' | 'stop' | 'restart' | 'status';
 // Estado do detector de wake word local (Estágio 1 do Modo Live).
 export interface WakeStatus {
   running: boolean;
+  ready: boolean;
+  error: string | null;
+  trigger: string;
+  pilot: boolean;
+  speakerVerification: boolean;
   python: string;
   script: string;
   refsDir: string;
@@ -221,7 +227,9 @@ export interface LocalFileInfo {
  *  Vira `input_source`/`asr_raw`/`asr_engine` no metadata do gRPC — é o que faz o
  *  neo-core tolerar erro de transcrição (docs/voice-input-normalization-plan.md). */
 export interface VoiceInputSource {
-  source: 'voice';
+  /** Vira `input_source`. Só 'voice' muda o core (tolerância a ASR); 'external'
+   *  (POST /v1/input) só marca no metadata que a mensagem veio de um agente local. */
+  source: 'voice' | 'external';
   /** transcrição antes da correção do nome no neo-voice */
   raw?: string;
   engine?: string;
@@ -241,7 +249,11 @@ export interface ElectronAPI {
      *  turno como contaminado (fonte `colagem`) e revelar passa a pedir o card
      *  de liberação. Só o cliente sabe disso — o core só vê o texto final.
      *  Ver neo-core/docs/release-request-plan.md §21. */
-    pastedChars?: number
+    pastedChars?: number,
+    /** Turno de CANAL (canais-plan §7, §8): o compositor do canal e o Live da wake
+     *  word mandam no canal; o core escolhe o bloco. `channelPick` = bloco escolhido. */
+    channel?: string,
+    channelPick?: string | null
   ) => Promise<void>;
   // Anexos: picker nativo → upload pro File Store do neo-core. O `id` que volta
   // é o que se manda em `attachments` no envio da mensagem.
@@ -261,12 +273,12 @@ export interface ElectronAPI {
   // pasta dele (Finder/Explorer), sem abrir nem executar.
   statLocalFile: (path: string) => Promise<LocalFileInfo>;
   revealInFolder: (path: string) => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
   respondFileChange: (changeId: string, approved: boolean) => Promise<void>;
   undoFileChange: (changeId: string) => Promise<void>;
   stopExecution: () => void;
   resetAgent: (newSessionId: string) => Promise<string>;
   onAgentEvent: (callback: (event: AgentEvent) => void) => UnlistenFn;
-  executeCommand: (command: string) => Promise<{ success: boolean; output?: string; error?: string }>;
   onCommandRequest: (callback: (command: string, explanation: string) => void) => UnlistenFn;
   respondToPermission: (requestId: string, approved: boolean) => void;
   onPasswordRequest: (callback: (prompt: string) => void) => UnlistenFn;
@@ -314,6 +326,10 @@ export interface ElectronAPI {
   getAudioInput: () => Promise<string | null>;
   /** Persiste a escolha (null limpa) e reenvia o config ao notch nativo. */
   setAudioInput: (name: string | null) => Promise<void>;
+  /** Tema da ilha da notch nativa (NeoNotchHost): cyberpunk | zen | minimal. */
+  getNotchTheme: () => Promise<NotchTheme>;
+  /** Grava o tema da ilha; o notch redesenha na hora. Devolve o tema gravado. */
+  setNotchTheme: (theme: NotchTheme) => Promise<NotchTheme>;
   // Wake word local (Estágio 1 do Modo Live).
   // Navegador headless LOCAL (services/headless.rs): mesmo IP residencial do
   // navegador visível dele, sem tomar a tela. Os tetos de RAM/abas são daqui
@@ -354,6 +370,9 @@ export interface ElectronAPI {
   // asas da sessão nativa — microfone de um lado do recorte, stop do outro.
   // Sem isto, o Live in-app deixaria a notch totalmente escondida.
   notchLiveUi: (active: boolean, state?: string, level?: number) => Promise<void>;
+  // Há player de notícias no notch (macOS com o notch de pé)? O cartão do
+  // resumo no chat usa para dizer "enviado para o player" ou oferecer o mp3.
+  noticiasPlayerDisponivel: () => Promise<boolean>;
   // Sessões anteriores — a fonte é o neo-core (tabela conversation_session);
   // o desktop não mantém índice local. Rejeita se o core estiver inacessível.
   listSessions: (limit?: number) => Promise<SessionInfo[]>;
@@ -394,6 +413,15 @@ export interface ElectronAPI {
   // Tarefas em background (tabela `agent_job` no core): lista, detalhe, fim do log
   // e cancelar. Proxy cru do Rust — a forma do JSON é a destes tipos.
   listJobs: (status?: 'active' | 'all', limit?: number) => Promise<JobsPage>;
+  /** Pendências de liberação deste aparelho (lateral "Pendências"). */
+  listPendingReleases: () => Promise<ReleasesPage>;
+  /** Aprova ou recusa uma liberação pela lateral; a mesma rota do card flutuante. */
+  decideRelease: (releaseId: string, approve: boolean) => Promise<unknown>;
+  /** Regras ligadas da agenda, a que dispara primeiro no topo. */
+  listAgenda: () => Promise<AgendaPage>;
+  // Canais em blocos (neo-core/docs/canais-plan.md §8). Proxy do Rust com o token
+  // do aparelho; só passa `/api/v1/channels…`.
+  channelsRequest: <T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<T>;
   getJob: (jobId: string) => Promise<JobDetail>;
   getJobLogs: (jobId: string, tail?: number) => Promise<JobLogs>;
   cancelJob: (jobId: string) => Promise<JobCancelResult>;
@@ -472,6 +500,71 @@ export interface JobDetail extends JobSummary {
   then: string;
   log_path: string | null;
   spec: Record<string, unknown>;
+}
+
+export interface AgendaItem {
+  id: string;
+  name: string;
+  action_kind: string;
+  descricao_horario: string;
+  /** ISO com fuso. */
+  next_run_at: string;
+  last_status: string | null;
+  /** A conversa da tarefa: o bloco dela no #agenda (nula antes do 1º disparo). */
+  session_id?: string | null;
+  /** A memória que vale (agenda F2). */
+  memory?: boolean;
+  /** ISO com fuso: o último disparo que avisou (calado não conta). Acende o "novo". */
+  last_notified_at?: string | null;
+}
+
+/** Tarefa pausada ou que não dispara mais, mexida nos últimos dias (grupo Encerradas). */
+export interface AgendaFinishedItem {
+  id: string;
+  name: string;
+  action_kind: string;
+  descricao_horario: string;
+  session_id?: string | null;
+  last_status: string | null;
+  state: 'pausada' | 'concluída';
+  paused_reason: string;
+  last_run_at: string | null;
+  last_notified_at: string | null;
+}
+
+export interface AgendaPage {
+  ligada: boolean;
+  pausado_global: boolean;
+  count: number;
+  tarefas: AgendaItem[];
+  /** Core antigo não manda. */
+  encerradas?: AgendaFinishedItem[];
+}
+
+/** Uma Solicitação de Liberação pendente (`GET /liberacoes/minhas`, ReleaseView do core). */
+export interface ReleaseItem {
+  id: string;
+  status: string;
+  origem: string;
+  origem_ref: string | null;
+  /** Rótulos do dado (`pks:cpf`), nunca o valor. */
+  campos: string[];
+  destino: string;
+  destino_tipo: string;
+  finalidade: string;
+  risco: string;
+  risco_motivos: string[];
+  nasceu_de_terceiro: boolean;
+  evidencia: string;
+  criado_em: string | null;
+  expira_em: string | null;
+  /** A conversa do pedido; ausente em pedido antigo. */
+  session_id: string | null;
+}
+
+export interface ReleasesPage {
+  total: number;
+  liberacoes: ReleaseItem[];
 }
 
 export interface JobsPage {
@@ -556,7 +649,9 @@ export const electronAPI: ElectronAPI = {
     provider?: string,
     attachments?: string[],
     voice?: VoiceInputSource,
-    pastedChars?: number
+    pastedChars?: number,
+    channel?: string,
+    channelPick?: string | null
   ) =>
     invoke('execute_with_loop', {
       message,
@@ -568,6 +663,9 @@ export const electronAPI: ElectronAPI = {
       asrRaw: voice?.raw,
       asrEngine: voice?.engine,
       pastedChars: pastedChars && pastedChars > 0 ? pastedChars : undefined,
+      // Turno de canal (canais-plan §7): o core escolhe o bloco; sem canal = a conversa aberta.
+      channel: channel || undefined,
+      channelPick: channel && channelPick ? channelPick : undefined,
     }),
 
   pickAttachmentFiles: () => invoke<string[]>('pick_attachment_files'),
@@ -584,6 +682,7 @@ export const electronAPI: ElectronAPI = {
   statLocalFile: (path: string) => invoke<LocalFileInfo>('stat_local_file', { path }),
 
   revealInFolder: (path: string) => invoke<void>('reveal_in_folder', { path }),
+  openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
 
   // Card de arquivo (services/file_ops.rs): aprovar/rejeitar fora das pastas
   // liberadas, e Desfazer uma alteração já gravada.
@@ -606,8 +705,6 @@ export const electronAPI: ElectronAPI = {
       _agentBus.subs.delete(callback);
     };
   },
-
-  executeCommand: (command: string) => invoke('execute_command', { command }),
 
   onCommandRequest: (callback: (command: string, explanation: string) => void) => {
     let cancelled = false;
@@ -822,6 +919,8 @@ export const electronAPI: ElectronAPI = {
   listAudioInputs: () => invoke('list_audio_inputs'),
   getAudioInput: () => invoke('get_audio_input'),
   setAudioInput: (name: string | null) => invoke('set_audio_input', { name }),
+  getNotchTheme: () => invoke('get_notch_theme'),
+  setNotchTheme: (theme: NotchTheme) => invoke('set_notch_theme', { theme }),
 
   headlessStats: () => invoke('headless_stats'),
   headlessGetLimits: () => invoke('headless_get_limits'),
@@ -965,6 +1064,7 @@ export const electronAPI: ElectronAPI = {
   wakeTtsState: (speaking: boolean) => invoke('wake_tts_state', { speaking }),
   notchLiveUi: (active: boolean, state?: string, level?: number) =>
     invoke('notch_live_ui', { active, state: state ?? null, level: level ?? null }),
+  noticiasPlayerDisponivel: () => invoke<boolean>('noticias_player_disponivel'),
 
   // Sessões anteriores (proxy pro neo-core, ver commands/mod.rs).
   listSessions: (limit?: number) => invoke<SessionInfo[]>('list_sessions', { limit }),
@@ -984,6 +1084,12 @@ export const electronAPI: ElectronAPI = {
   // Tarefas em background (proxy pro neo-core, ver commands/mod.rs).
   listJobs: (status?: 'active' | 'all', limit?: number) =>
     invoke<JobsPage>('list_jobs', { status, limit }),
+  listPendingReleases: () => invoke<ReleasesPage>('list_pending_releases'),
+  decideRelease: (releaseId: string, approve: boolean) =>
+    invoke('decide_release', { releaseId, approve }),
+  listAgenda: () => invoke<AgendaPage>('list_agenda'),
+  channelsRequest: <T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) =>
+    invoke<T>('channels_request', { method, path, body: body ?? null }),
   getJob: (jobId: string) => invoke<JobDetail>('get_job', { jobId }),
   getJobLogs: (jobId: string, tail?: number) => invoke<JobLogs>('get_job_logs', { jobId, tail }),
   cancelJob: (jobId: string) => invoke<JobCancelResult>('cancel_job', { jobId }),

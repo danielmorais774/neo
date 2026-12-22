@@ -373,21 +373,12 @@ class EventRouter:
                 notif["id"] = str(created.id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[events] create_notification falhou: %s", exc)
-        if self._broker is not None:
-            try:
-                await self._broker.publish(sub.user_id, notif)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("[events] broker publish falhou: %s", exc)
-        try:
-            from core.notifications.device_notif_broadcaster import get_device_notif_broadcaster
+        # Fila de música: realtime, o portão de atenção nunca segura (atrasar
+        # quebraria o player). Broker + aparelhos, como sempre.
+        from core.notifications.delivery import deliver
 
-            broadcaster = get_device_notif_broadcaster()
-            devices = await self._db.get_connected_devices(sub.user_id)
-            sent: set[str] = set()
-            for device in devices:
-                for candidate in (device.device_id, getattr(device, "ws_connection_id", None)):
-                    if candidate and candidate not in sent:
-                        if await broadcaster.send_notification(candidate, notif):
-                            sent.add(candidate)
+        try:
+            await deliver(self._db, sub.user_id, notif, notification_class="realtime",
+                          broker=self._broker, devices=True)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[events] fan-out por device falhou: %s", exc)
+            logger.warning("[events] envio falhou: %s", exc)

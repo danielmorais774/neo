@@ -49,4 +49,11 @@ def test_desktop_tools_catalog_only_has_working_tools():
         "read_user_file",
         "edit_user_file",
         "delegate_file_edit",
+        "buscar_arquivos",
+        # services/noticias_player.rs (docs/noticias-plan.md §15.7): idem, só com
+        # anúncio — o desktop só anuncia quando tem o player.
+        "player_noticias",
+        # ext_bridge.rs (docs/musica-playlist-ext-plan.md): só com anúncio — o desktop
+        # só anuncia com a extensão de música conectada.
+        "playlist_youtube",
     }

@@ -38,6 +38,15 @@ def _executor_with(primary, fallback):
 _HIT = SearchResult(title="Resultado", url="https://exemplo.com/a", snippet="trecho")
 
 
+@pytest.fixture(autouse=True)
+def _sem_filtro_de_pertinencia(monkeypatch):
+    """Estes testes são da CADEIA de backends, com um resultado genérico que não
+    cita a consulta. O filtro tem os testes dele (test_web_search_pertinencia.py)."""
+    from modules.web_search import executor as _ex
+
+    monkeypatch.setattr(_ex, "_tirar_fora_do_tema", lambda results, query, category: 0)
+
+
 # ── cadeia de backends ──────────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_primary_ok_fallback_untouched():
@@ -152,6 +161,291 @@ async def test_searxng_sends_science_category_and_json_format(monkeypatch):
     from shared.ajustes import ajustes
 
     assert captured["params"]["language"] == ajustes().web.idioma_busca == "all"
+
+
+# ── vazio que é falha × vazio de verdade (fai_20261130_f89z) ────────────────
+def _searxng_client(payload: dict):
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return payload
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            return _Resp()
+
+    return _Client
+
+
+# O que o SearXNG da VPS devolveu em 30/11 para "Kafka vs RabbitMQ" (general).
+_SEARXNG_TODOS_FORA = {
+    "results": [],
+    "unresponsive_engines": [
+        ["brave", "too many requests"],
+        ["duckduckgo", "CAPTCHA"],
+        ["google cse", "too many requests"],
+        ["startpage", "CAPTCHA"],
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_searxng_vazio_com_motores_fora_e_falha(monkeypatch):
+    import httpx
+
+    from modules.web_search.backends import BackendSemResultado, SearxngBackend
+
+    monkeypatch.setattr(httpx, "AsyncClient", _searxng_client(_SEARXNG_TODOS_FORA))
+    with pytest.raises(BackendSemResultado) as exc:
+        await SearxngBackend("http://searxng:8080").search("Kafka vs RabbitMQ")
+    assert "google cse: too many requests" in exc.value.fontes_fora
+    assert "4 motor(es) fora" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_searxng_vazio_sem_motor_fora_e_vazio_de_verdade(monkeypatch):
+    import httpx
+
+    from modules.web_search.backends import SearxngBackend
+
+    monkeypatch.setattr(httpx, "AsyncClient", _searxng_client({"results": [], "unresponsive_engines": []}))
+    assert await SearxngBackend("http://searxng:8080").search("xyzzy qwerty") == []
+
+
+@pytest.mark.asyncio
+async def test_searxng_com_resultado_e_motor_fora_entrega_o_que_achou(monkeypatch):
+    import httpx
+
+    from modules.web_search.backends import SearxngBackend
+
+    payload = {
+        "results": [{"title": "Kafka", "url": "https://kafka.apache.org", "content": "x"}],
+        "unresponsive_engines": [["brave", "too many requests"]],
+    }
+    monkeypatch.setattr(httpx, "AsyncClient", _searxng_client(payload))
+    out = await SearxngBackend("http://searxng:8080").search("kafka")
+    assert [r.url for r in out] == ["https://kafka.apache.org"]
+
+
+class _ScriptedBackend:
+    """Backend cujo comportamento muda entre chamadas: lista de exceção ou resultados."""
+
+    def __init__(self, name, roteiro):
+        self.name = name
+        self.roteiro = list(roteiro)
+        self.calls = 0
+        self.categories: list[str] = []
+
+    async def search(self, query, *, recency, category, n):
+        self.calls += 1
+        self.categories.append(category)
+        passo = self.roteiro.pop(0) if len(self.roteiro) > 1 else self.roteiro[0]
+        if isinstance(passo, Exception):
+            raise passo
+        return passo[:n]
+
+
+@pytest.mark.asyncio
+async def test_searxng_sem_resultado_cai_para_o_ddgs_e_o_diario_mostra():
+    from modules.web_search.backends import BackendSemResultado
+
+    primary = _ScriptedBackend("searxng", [BackendSemResultado("searxng", ["duckduckgo: CAPTCHA"])])
+    fallback = _ScriptedBackend("ddgs", [[_HIT]])
+    ex = _executor_with(primary, fallback)
+
+    out = await ex.search("Kafka vs RabbitMQ")
+
+    assert out["backend"] == "ddgs"
+    assert out["results"][0]["url"] == "https://exemplo.com/a"
+    assert "searxng: sem resultado com 1 motor(es) fora (duckduckgo: CAPTCHA)" in out["fallback"]
+    assert "note" not in out
+
+
+@pytest.mark.asyncio
+async def test_vazio_nao_entra_no_cache():
+    primary = _ScriptedBackend("searxng", [[], [_HIT]])
+    ex = _executor_with(primary, _FakeBackend("ddgs"))
+
+    primeira = await ex.search("mesma query")
+    segunda = await ex.search("mesma query")
+
+    assert primeira["results"] == [] and primeira["note"]
+    assert segunda["results"][0]["url"] == "https://exemplo.com/a"
+    assert primary.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_degradado_so_na_categoria_que_falhou():
+    primary = _ScriptedBackend("searxng", [RuntimeError("general fora"), [_HIT]])
+    fallback = _FakeBackend("ddgs", results=[_HIT])
+    ex = _executor_with(primary, fallback)
+
+    assert (await ex.search("kafka", category="general"))["backend"] == "ddgs"
+    # `science` não caiu: o SearXNG continua na frente nela.
+    assert (await ex.search("kafka paper", category="science"))["backend"] == "searxng"
+    # `general` segue com o ddgs na frente enquanto durar a degradação.
+    assert (await ex.search("kafka outra", category="general"))["backend"] == "ddgs"
+    assert primary.categories == ["general", "science"]
+
+
+@pytest.mark.asyncio
+async def test_degradado_ainda_e_tentado_quando_os_outros_falham():
+    primary = _ScriptedBackend("searxng", [RuntimeError("caiu"), [_HIT]])
+    fallback = _ScriptedBackend("ddgs", [[_HIT], RuntimeError("ddgs caiu")])
+    ex = _executor_with(primary, fallback)
+
+    assert (await ex.search("primeira"))["backend"] == "ddgs"
+    # Agora o ddgs falha; o SearXNG degradado é a última tentativa, não um "não sei".
+    out = await ex.search("segunda")
+    assert out["backend"] == "searxng"
+    assert out["fallback"].startswith("ddgs: ddgs caiu")
+    # Respondeu: sai da degradação e volta para a frente.
+    assert (await ex.search("terceira"))["backend"] == "searxng"
+
+
+@pytest.mark.asyncio
+async def test_degradacao_zero_nunca_reordena(monkeypatch):
+    from modules.web_search import executor as executor_mod
+
+    monkeypatch.setattr(executor_mod, "_degradado_s", lambda: 0)
+    primary = _ScriptedBackend("searxng", [RuntimeError("caiu"), [_HIT]])
+    ex = _executor_with(primary, _FakeBackend("ddgs", results=[_HIT]))
+
+    assert (await ex.search("primeira"))["backend"] == "ddgs"
+    assert (await ex.search("segunda"))["backend"] == "searxng"
+
+
+class DDGSException(Exception):
+    """Mesmo nome da exceção da lib ddgs 9.x (o backend reconhece pelo nome)."""
+
+
+@pytest.mark.asyncio
+async def test_ddgs_nao_achou_e_lista_vazia_nao_falha(monkeypatch):
+    from modules.web_search.backends import DdgsBackend
+
+    backend = DdgsBackend()
+
+    def _vazio(*a):
+        raise DDGSException("No results found.")
+
+    monkeypatch.setattr(backend, "_search_sync", _vazio)
+    assert await backend.search("xyzzy qwerty") == []
+
+
+@pytest.mark.asyncio
+async def test_ddgs_com_erro_de_motor_continua_falha(monkeypatch):
+    from modules.web_search.backends import DdgsBackend
+
+    backend = DdgsBackend()
+
+    def _erro(*a):
+        raise DDGSException("https://html.duckduckgo.com/html 202 Ratelimit")
+
+    monkeypatch.setattr(backend, "_search_sync", _erro)
+    with pytest.raises(DDGSException):
+        await backend.search("kafka")
+
+
+# ── notícias pelo RSS do Bing ───────────────────────────────────────────────
+_RSS_BING = b"""<?xml version="1.0" encoding="utf-8" ?>
+<rss version="2.0" xmlns:News="https://www.bing.com:443/news/search?q=x&amp;format=rss">
+<channel><title>economia brasileira - Bing</title>
+<item>
+  <title>PIB cresce no terceiro trimestre</title>
+  <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;tid=abc&amp;url=https%3a%2f%2fvalor.globo.com%2feconomia%2fpib.ghtml&amp;c=1&amp;mkt=pt-br</link>
+  <description>O PIB brasileiro cresceu 0,8%...</description>
+  <pubDate>Mon, 30 Nov 2026 13:40:00 GMT</pubDate>
+  <News:Source>Valor</News:Source>
+</item>
+<item>
+  <title>Sem link</title>
+  <link></link>
+</item>
+</channel></rss>"""
+
+
+def _rss_client(body: bytes, captured: dict):
+    class _Resp:
+        content = body
+
+        def raise_for_status(self):
+            return None
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            captured["headers"] = kw.get("headers")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            captured["url"] = url
+            captured["params"] = params
+            return _Resp()
+
+    return _Client
+
+
+@pytest.mark.asyncio
+async def test_bing_noticias_le_o_rss_com_a_url_real_e_a_data(monkeypatch):
+    import httpx
+
+    from modules.web_search.backends import BingNoticiasBackend
+
+    captured: dict = {}
+    monkeypatch.setattr(httpx, "AsyncClient", _rss_client(_RSS_BING, captured))
+    out = await BingNoticiasBackend().search("economia brasileira", recency="day", n=5)
+
+    assert captured["params"]["format"] == "rss"
+    assert captured["params"]["qft"] == 'interval="7"'
+    assert captured["headers"]["Sec-Fetch-Site"] == "none"  # perfil coerente de navegador
+    assert len(out) == 1
+    assert out[0].url == "https://valor.globo.com/economia/pib.ghtml"
+    assert out[0].published_at == "2026-11-30T13:40:00+00:00"
+    assert out[0].source == "Valor"
+
+
+@pytest.mark.asyncio
+async def test_bing_noticias_pagina_que_nao_e_rss_e_falha(monkeypatch):
+    import httpx
+
+    from modules.web_search.backends import BingNoticiasBackend
+
+    monkeypatch.setattr(httpx, "AsyncClient", _rss_client(b"<html><body>captcha", {}))
+    with pytest.raises(Exception):
+        await BingNoticiasBackend().search("economia", recency="day")
+
+
+@pytest.mark.asyncio
+async def test_noticias_seguem_a_ordem_propria_e_os_outros_nao_veem_o_bing():
+    bing = _ScriptedBackend("bing_noticias", [RuntimeError("desafio"), [_HIT]])
+    bing.categorias = ("news",)
+    searxng = _ScriptedBackend("searxng", [[_HIT]])
+    ddgs = _ScriptedBackend("ddgs", [[_HIT]])
+    ex = _executor_with(searxng, ddgs)
+    ex._disponiveis = {"bing_noticias": bing, "searxng": searxng, "ddgs": ddgs}
+
+    # notícias: bing primeiro (ordem do neo.toml); falhou → searxng.
+    out = await ex.search("economia", category="news", recency="day")
+    assert out["backend"] == "searxng"
+    assert out["fallback"].startswith("bing_noticias: desafio")
+    # geral: o bing de notícias nem entra.
+    assert (await ex.search("kafka", category="general"))["backend"] == "searxng"
+    assert bing.categories == ["news"]
 
 
 # ── guard SSRF do fetch ─────────────────────────────────────────────────────

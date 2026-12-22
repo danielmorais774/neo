@@ -1,8 +1,8 @@
 """Registro em dois anéis — a sequência real da session-20cb02b6 (09/11/2026).
 
-Ele anexou o template MAPA de Processos de Software e pediu "coloca o meu R.A e o
+Ele anexou o template trabalho de Matéria de Exemplo e pediu "coloca o meu R.A e o
 meu nome no cabeçalho desse arquivo". O registro, por usuário e 72 h, mostrava sob
-"ARQUIVOS DESTA CONVERSA" um TXT de questões de semiótica de OUTRA conversa
+"ARQUIVOS DESTA CONVERSA" um TXT de questões de estatística de OUTRA conversa
 (08/11), com a regra "na dúvida, o gerado mais recente". O Neo batizou o anexo de
 `questoes.docx`, no turno 2 reabriu o original em branco (jogando fora o turno 1),
 e no turno 3 propôs encher o template com aquelas questões.
@@ -11,9 +11,9 @@ O que tem de valer agora:
 * o anexo é documento desta conversa, de origem "veio dele", e a versão preenchida
   é a versão 2 DELE;
 * o TXT de outra conversa não aparece sem ser citado — e citado, aparece com a
-  origem dita e é adotado;
+  origem dita, sem gravar vínculo por assunto;
 * ler o TXT sem ele ter citado devolve um aviso de origem;
-* a memória continua: "usa as questões do Portal" encontra o arquivo.
+* a memória continua: "usa as questões do sistema" encontra o arquivo.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import pytest
 
 from core.files.ledger import (
     FileLedger,
+    NOTA_ANEXO_EMAIL,
     ancorado,
     build_views,
     render_block,
@@ -66,12 +67,13 @@ class _Memoria(FileLedger):
         return [r for r in self.rows if r.session_id == str(session_id) or (user_id and r.user_id == str(user_id))]
 
     async def record(self, *, user_id, session_id, action, name="", host_path=None, sandbox_path=None,
-                     file_id=None, sha256=None, size_bytes=None, status="ok", note="", versao_de=None):
+                     file_id=None, sha256=None, size_bytes=None, status="ok", note="", versao_de=None,
+                     doc_key=None):
         eventos = await self.events(session_id, user_id=user_id)
         if action == "saved" and not versao_de:
             versao_de = versao_provavel(eventos, sandbox_path=sandbox_path, session_id=session_id)
-        chave = resolve_doc_key(eventos, action=action, host_path=host_path, sandbox_path=sandbox_path,
-                                file_id=file_id, versao_de=versao_de)
+        chave = doc_key or resolve_doc_key(eventos, action=action, host_path=host_path, sandbox_path=sandbox_path,
+                                           file_id=file_id, versao_de=versao_de)
         self.t += timedelta(minutes=1)
         row = SimpleNamespace(
             session_id=str(session_id), user_id=str(user_id) if user_id else None, doc_key=chave,
@@ -169,22 +171,56 @@ def test_palpite_pelo_nome_so_decide_com_um_candidato():
 # ── Anel 2: outras conversas ─────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_citado_pelo_assunto_aparece_com_a_origem_e_e_adotado():
-    """A memória continua: ele pede as questões do Portal e o Neo acha o arquivo."""
+async def test_assunto_exibe_arquivo_de_outra_conversa_sem_registrar_vinculo():
+    """A memória continua: ele pede as questões do sistema e o Neo acha o arquivo."""
     g = _Memoria()
     await _historico_de_outra_conversa(g)
     await _turno_1(g)
 
-    bloco = await g.block(ATUAL, USUARIO, anchor_text="usa as questões do Portal que você extraiu")
+    bloco = await g.block(ATUAL, USUARIO, anchor_text="usa as questões do sistema que você extraiu")
 
     assert "## ARQUIVOS DE OUTRAS CONVERSAS (recentes) — NÃO são desta conversa" in bloco
     assert f"«{TXT_NOME}» — gerado por você no sandbox · de OUTRA conversa" in bloco
     assert "revolucao" not in bloco
-    assert [r.action for r in g.rows if r.session_id == ATUAL][-1] == "adopted"
-    # Adotado: no turno seguinte é desta conversa, sem precisar ser citado de novo.
+    assert all(r.action not in {"adopted", "cited"} for r in g.rows)
     seguinte = await g.block(ATUAL, USUARIO, anchor_text="formata o texto")
-    assert "NÃO são desta conversa" not in seguinte
-    assert TXT_NOME in seguinte.split("Como usar este registro")[0]
+    assert TXT_NOME not in seguinte
+
+
+@pytest.mark.asyncio
+async def test_citacao_reusa_chave_do_arquivo_no_disco_e_ignora_adocao_orfa():
+    g = _Memoria()
+    nome = "relatorio-regulacao.txt"
+    caminho = f"/home/neo/{nome}"
+    original = await g.record(user_id=USUARIO, session_id=VELHA, action="written_host", name=nome,
+                              host_path=caminho)
+    await g.record(user_id=USUARIO, session_id=VELHA, action="adopted", name=nome)
+
+    bloco = await g.block(ATUAL, USUARIO, anchor_text=f"usa {caminho}")
+    assert bloco.count(f"«{nome}»") == 1
+    assert caminho in bloco and "file_id=None" not in bloco
+    [citado] = [r for r in g.rows if r.session_id == ATUAL]
+    assert (citado.doc_key, citado.action) == (original.doc_key, "cited")
+
+    seguinte = await g.block(ATUAL, USUARIO, anchor_text="usa o relatório de regulação")
+    assert seguinte.count(f"«{nome}»") == 1
+    assert "ARQUIVOS DESTA CONVERSA" in seguinte
+    assert len(g.rows) == 3
+
+
+@pytest.mark.asyncio
+async def test_registro_de_email_preserva_origem_e_original():
+    g = _Memoria()
+    svc = _svc_com(g)
+    await svc._record_file_link({"tool": "email_anexo", "file_id": ANEXO, "name": "questoes.docx"},
+                                user_id=USUARIO, session_id=ATUAL)
+    assert g.rows[0].note == NOTA_ANEXO_EMAIL
+    await g.record(user_id=USUARIO, session_id=ATUAL, action="staged", file_id=ANEXO, sandbox_path=ORIGINAL)
+    await g.record(user_id=USUARIO, session_id=ATUAL, action="saved", name="questoes_preenchido.docx",
+                   file_id=V1, sandbox_path=PREENCHIDO)
+    bloco = await g.block(ATUAL, USUARIO)
+    assert "extraído de um e-mail" in bloco and "anexou no chat" not in bloco
+    assert f"original do e-mail: catálogo file_id={ANEXO}, cópia no sandbox {ORIGINAL}" in bloco
 
 
 @pytest.mark.asyncio
@@ -214,11 +250,11 @@ def test_id_e_palavra_generica_nao_ancoram():
 def test_faz_isso_cita_o_que_o_neo_acabou_de_perguntar():
     historico = [
         {"role": "user", "content": "acho que deu um erro pq veio nao preenchido"},
-        {"role": "assistant", "content": "Quer que eu use as 10 questões do Portal de 08/11 no template?"},
+        {"role": "assistant", "content": "Quer que eu use as 10 questões do sistema de 08/11 no template?"},
         {"role": "user", "content": "faz isso"},
     ]
     texto = texto_de_ancora("faz isso", historico)
-    assert "Portal" in texto
+    assert "sistema" in texto
     assert ancorado(SimpleNamespace(name=TXT_NOME, aliases={TXT_SANDBOX}), texto)
     # Mensagem com conteúdo próprio não puxa a fala anterior.
     assert texto_de_ancora("formata o texto das questões", historico) == "formata o texto das questões"
@@ -245,12 +281,82 @@ async def test_ler_o_txt_de_outra_conversa_traz_aviso_de_origem():
 
 
 @pytest.mark.asyncio
-async def test_depois_de_adotado_nao_avisa_mais():
+@pytest.mark.parametrize("citacao", [TXT_NOME, TXT_ID, TXT_SANDBOX])
+async def test_referencia_completa_vincula_sem_simular_uso(citacao):
     g = _Memoria()
     await _historico_de_outra_conversa(g)
     await _turno_1(g)
-    await g.block(ATUAL, USUARIO, anchor_text="usa as questões do Portal")
+    bloco = await g.block(ATUAL, USUARIO, anchor_text=f"me manda {citacao}.")
+    assert TXT_NOME in bloco and VELHA[:8] in bloco
+    [evento] = [r for r in g.rows if r.action == "cited"]
+    assert evento.note == "citado pelo nome completo, caminho ou id"
+    assert evento.file_id == TXT_ID
+    assert not evento.sandbox_path
+    txt = next(v for v in await g.views(ATUAL, USUARIO) if v.current_file_id == TXT_ID)
+    assert txt.in_session and not txt.worked_in_session
     assert await g.nota_de_origem(ATUAL, USUARIO, textos=[f"cat {TXT_SANDBOX}"]) is None
+    svc = _svc_com(g)
+    resposta = await svc._com_origem_da_entrega("Segue o arquivo.", ATUAL, USUARIO, [TXT_ID])
+    assert f"«{TXT_NOME}» veio da outra conversa {VELHA[:8]}." in resposta
+
+
+@pytest.mark.asyncio
+async def test_referencia_antiga_serve_de_apelido_sem_vincular_a_conversa():
+    g = _Memoria()
+    await _historico_de_outra_conversa(g)
+    await _turno_1(g)
+    origem = g.rows[0]
+    await g.record(user_id=USUARIO, session_id=ATUAL, action="adopted",
+                   name="questões da aula.txt", doc_key=origem.doc_key)
+    txt = next(v for v in await g.views(ATUAL, USUARIO) if v.key == origem.doc_key)
+    assert not txt.in_session and not txt.worked_in_session
+    assert txt.name == TXT_NOME and "questões da aula.txt" in txt.aliases
+    bloco = await g.block(ATUAL, USUARIO, anchor_text="usa as questões da aula")
+    assert TXT_NOME in bloco and "ARQUIVOS DE OUTRAS CONVERSAS" in bloco
+    assert not any(r.action == "cited" for r in g.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("citacao", [
+    f"manda {TXT_NOME}.bak",
+    f"manda /outra/pasta/{TXT_NOME}",
+    f"manda extra-{TXT_NOME}",
+    f"manda prefixo{TXT_ID}",
+])
+async def test_substring_nao_e_uma_citacao(citacao):
+    g = _Memoria()
+    await _historico_de_outra_conversa(g)
+    await g.block(ATUAL, USUARIO, anchor_text=citacao)
+    assert not any(r.action == "cited" for r in g.rows)
+
+
+@pytest.mark.asyncio
+async def test_nome_dobrado_homonimo_exige_desambiguar():
+    g = _Memoria()
+    await _historico_de_outra_conversa(g)
+    await _turno_1(g)
+    g.rows[0].name = "Relatório fiscal.pdf"
+    await g.record(user_id=USUARIO, session_id=VELHA, action="saved", name="RELATORIO FISCAL.pdf",
+                   sandbox_path="/workspace/outro/relatorio.pdf", file_id=V2)
+
+    await g.block(ATUAL, USUARIO, anchor_text="me manda relatorio fiscal.pdf")
+    assert not any(r.action == "cited" for r in g.rows)
+    await g.block(ATUAL, USUARIO, anchor_text=f"me manda {TXT_SANDBOX}")
+    assert [r.file_id for r in g.rows if r.action == "cited"] == [TXT_ID]
+
+
+@pytest.mark.asyncio
+async def test_confirmacao_curta_so_aproveita_fala_do_modelo_para_exibir():
+    g = _Memoria()
+    await _historico_de_outra_conversa(g)
+    await _turno_1(g)
+    svc = _svc_com(g)
+    bloco = await svc._file_links_block(
+        ATUAL, USUARIO, anchor_text=f"sim\nQuer que eu mande {TXT_NOME}?",
+        mensagem_original="sim",
+    )
+    assert TXT_NOME in bloco
+    assert not any(r.action == "cited" for r in g.rows)
 
 
 def test_sem_conversa_informada_tudo_e_desta_como_antes():
@@ -273,6 +379,9 @@ def _svc_com(g):
     class _Store:
         async def get(self, file_id):
             return SimpleNamespace(id=file_id, name=HASH, sha256="s", size_bytes=39019)
+
+        async def assign_owner(self, file_id, *, user_id, session_id):
+            pass
 
     svc.file_store = _Store()
     return svc
@@ -348,3 +457,64 @@ def test_anexo_docx_aponta_a_skill_so_quando_ela_esta_no_catalogo():
     assert svc._dica_de_skill_para_anexos(["- planilha.xlsx — application/vnd.ms-excel"]) is None
     svc.skill_library = SimpleNamespace(get=lambda n: entrada, is_available=lambda e: False)
     assert svc._dica_de_skill_para_anexos([linha]) is None
+
+
+@pytest.mark.asyncio
+async def test_consulta_traz_movimento_antigo_de_documento_citado_no_turno():
+    from contextlib import asynccontextmanager
+
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    from db.models.file_link import FileLink
+
+    engine = create_engine("sqlite://")
+    FileLink.__table__.create(engine)
+    with Session(engine) as sessao:
+        agora = datetime.utcnow()
+        dono = uuid.UUID(USUARIO)
+        atual = uuid.UUID(ATUAL)
+        velha = uuid.UUID(VELHA)
+        sessao.add_all([
+            FileLink(user_id=dono, session_id=velha, doc_key="doc", action="saved",
+                     name=TXT_NOME, file_id=uuid.UUID(TXT_ID), created_at=agora - timedelta(days=8)),
+            FileLink(user_id=dono, session_id=atual, doc_key="doc", action="cited",
+                     name=TXT_NOME, file_id=uuid.UUID(TXT_ID), created_at=agora - timedelta(minutes=1)),
+            FileLink(user_id=dono, session_id=atual, doc_key="doc", action="adopted",
+                     name=TXT_NOME, file_id=uuid.UUID(TXT_ID), created_at=agora),
+            FileLink(user_id=dono, session_id=atual, doc_key="orfa", action="cited",
+                     name="orfao.pdf", created_at=agora),
+        ])
+        sessao.commit()
+
+        async def executar(stmt):
+            return sessao.execute(stmt)
+
+        @asynccontextmanager
+        async def get_session():
+            yield SimpleNamespace(execute=executar)
+
+        ledger = FileLedger(SimpleNamespace(get_session=get_session))
+        eventos = await ledger.events(ATUAL, user_id=USUARIO, limit=2)
+        assert {e.action for e in eventos} == {"saved", "cited"}
+        [view] = build_views(eventos, session_id=ATUAL)
+        assert view.in_session and not view.worked_in_session
+        assert view.current_file_id == TXT_ID
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_busca_por_gato_e_entrega_por_nome_reproduzem_o_caso_real():
+    g = _Memoria()
+    nome = "gato-siames-deitado.png"
+    fid = str(uuid.uuid4())
+    await g.record(user_id=USUARIO, session_id=VELHA, action="saved", name=nome, file_id=fid)
+    visto = await g.block(ATUAL, USUARIO, anchor_text="procura por imagens de gato na minha pasta de downloads")
+    assert nome in visto
+    assert len(g.rows) == 1
+
+    for _ in range(2):
+        assert nome in await g.block(ATUAL, USUARIO, anchor_text=f"me manda o {nome}")
+    assert [row.action for row in g.rows] == ["saved", "cited"]
+    origem = await g.nota_da_entrega(ATUAL, USUARIO, [fid])
+    assert nome in origem and VELHA[:8] in origem

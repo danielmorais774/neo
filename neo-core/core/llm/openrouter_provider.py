@@ -152,7 +152,7 @@ class OpenRouterProvider(OpenAIProvider):
     leaderboard do OpenRouter (não são obrigatórios).
     """
 
-    DEFAULT_MODEL = "google/gemini-3.1-flash-lite"
+    DEFAULT_MODEL = "google/gemini-2.5-flash-lite"
     BASE_URL = "https://openrouter.ai/api/v1"
 
     def __init__(
@@ -354,12 +354,19 @@ class OpenRouterProvider(OpenAIProvider):
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        *,
+        max_price: dict[str, float] | None = None,
         **kwargs: Any,
     ):
         """Completion via OpenRouter (usa mesma lógica da OpenAI)."""
         teto = kwargs.pop("teto_raciocinio", None)
         evitar = kwargs.pop("evitar_provedores", None)
         model = self._split_provider_pin(model or self.DEFAULT_MODEL, kwargs)
+        if max_price is not None:
+            extra = dict(kwargs.get("extra_body") or {})
+            routing = dict(extra.get("provider") or {})
+            extra["provider"] = {**routing, "max_price": max_price}
+            kwargs["extra_body"] = extra
         self._apply_provider_ignore(kwargs, evitar)
         self._apply_reasoning_pref(kwargs, model, teto)
         try:

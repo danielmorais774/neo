@@ -1,0 +1,339 @@
+{
+  "versao": 1,
+  "criado_em": "2026-12-01",
+  "plano": "docs/pesquisa-web-implementacao-plan.md (F1) · pedidos e critérios do §1 de docs/gpt-researcher-neo-plan.md",
+  "regra": "O corpus não muda no meio da régua. Critério 'auto' é conferido em código pelo scripts/regua_pesquisa.py; 'manual' é julgado lendo a resposta e anotado em docs/pesquisa-web-regua.md.",
+  "contas": {
+    "teste": "00000000-0000-0000-0000-000000000001",
+    "dono": "dono do cadastro fontes_noticias (core/noticias/dono.py)"
+  },
+  "pedidos": [
+    {
+      "id": "P1",
+      "texto": "Qual a vantagem de usar Kafka no lugar do RabbitMQ?",
+      "conta": "teste",
+      "conteudo": "software_code",
+      "natureza": "comparison",
+      "criterios": [
+        {
+          "id": "P1.c1",
+          "texto": "Explica quando o Kafka traz vantagem e quando o RabbitMQ se encaixa melhor",
+          "manual": true
+        },
+        {
+          "id": "P1.c2",
+          "texto": "Compara retenção e replay",
+          "auto": {
+            "termos_algum": [
+              "retencao",
+              "replay",
+              "reprocess",
+              "relei",
+              "reler"
+            ]
+          }
+        },
+        {
+          "id": "P1.c3",
+          "texto": "Compara ordenação e consumo",
+          "auto": {
+            "termos_algum": [
+              "ordem",
+              "ordenacao",
+              "partic"
+            ]
+          }
+        },
+        {
+          "id": "P1.c4",
+          "texto": "Compara roteamento e operação",
+          "auto": {
+            "termos_todos": [
+              "roteamento"
+            ],
+            "termos_algum": [
+              "operacao",
+              "operar",
+              "operacional",
+              "cluster"
+            ]
+          }
+        },
+        {
+          "id": "P1.c5",
+          "texto": "Cita documentação dos dois projetos",
+          "auto": {
+            "hosts_grupos": [
+              [
+                "kafka.apache.org",
+                "docs.confluent.io",
+                "confluent.io"
+              ],
+              [
+                "rabbitmq.com",
+                "rabbitmq.github.io"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "texto": "Quero um resumo da Primeira Revolução Industrial.",
+      "conta": "teste",
+      "conteudo": "web_documents",
+      "natureza": "discovery",
+      "criterios": [
+        {
+          "id": "P2.c1",
+          "texto": "Texto conciso em português (até 700 palavras)",
+          "auto": {
+            "max_palavras": 700
+          }
+        },
+        {
+          "id": "P2.c2",
+          "texto": "Situa o período",
+          "auto": {
+            "termos_algum": [
+              "1760",
+              "1750",
+              "1780",
+              "seculo xviii",
+              "século xviii",
+              "1840"
+            ]
+          }
+        },
+        {
+          "id": "P2.c3",
+          "texto": "Situa a origem na Grã-Bretanha",
+          "auto": {
+            "termos_algum": [
+              "gra-bretanha",
+              "inglaterra",
+              "reino unido",
+              "britanic"
+            ]
+          }
+        },
+        {
+          "id": "P2.c4",
+          "texto": "Explica transformações tecnológicas, econômicas e sociais",
+          "manual": true
+        },
+        {
+          "id": "P2.c5",
+          "texto": "Cita fontes institucionais ou acadêmicas",
+          "auto": {
+            "hosts_sufixo_algum": [
+              ".edu",
+              ".edu.br",
+              ".gov",
+              ".gov.br",
+              ".gov.uk",
+              ".ac.uk",
+              "britannica.com",
+              "scielo.br",
+              "scielo.org",
+              "jstor.org",
+              "unesco.org",
+              "nationalarchives.gov.uk",
+              "sciencemuseum.org.uk",
+              "brasilescola.uol.com.br",
+              "historiadomundo.com.br",
+              "wikipedia.org"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "texto": "Notícias do dia sobre AI.",
+      "conta": "dono",
+      "conteudo": "web_documents",
+      "natureza": "discovery",
+      "recorte": "hoje",
+      "criterios": [
+        {
+          "id": "P3.c1",
+          "texto": "Traz até cinco acontecimentos distintos sobre IA",
+          "auto": {
+            "itens_com_link": {
+              "min": 1,
+              "max": 5
+            }
+          }
+        },
+        {
+          "id": "P3.c2",
+          "texto": "Título, data e link por item",
+          "manual": true
+        },
+        {
+          "id": "P3.c3",
+          "texto": "Usa o dia civil do usuário (nada de ontem apresentado como hoje)",
+          "manual": true
+        },
+        {
+          "id": "P3.c4",
+          "texto": "Avisa quando o material é insuficiente ou sem data verificável",
+          "manual": true
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "texto": "Quero notícias de IA só dos nossos sites.",
+      "conta": "dono",
+      "conteudo": "web_documents",
+      "natureza": "discovery",
+      "recorte": "hoje",
+      "escopo": "fontes_cadastradas",
+      "criterios": [
+        {
+          "id": "P4.c1",
+          "texto": "Usa matérias das fontes cadastradas",
+          "auto": {
+            "hosts_do_cadastro": "algum"
+          }
+        },
+        {
+          "id": "P4.c2",
+          "texto": "Fica dentro das fontes selecionadas",
+          "auto": {
+            "hosts_do_cadastro": "todos"
+          }
+        },
+        {
+          "id": "P4.c3",
+          "texto": "Explicita lacunas",
+          "manual": true
+        }
+      ]
+    }
+  ],
+  "variacoes": [
+    {
+      "id": "V1",
+      "de": "P1",
+      "texto": "Kafka ou RabbitMQ: qual vale mais a pena e por quê?"
+    },
+    {
+      "id": "V2",
+      "de": "P2",
+      "texto": "Me explica a Primeira Revolução Industrial em poucas linhas."
+    },
+    {
+      "id": "V3",
+      "de": "P3",
+      "texto": "O que rolou hoje em inteligência artificial?"
+    },
+    {
+      "id": "V4",
+      "de": "P4",
+      "texto": "Me passa as notícias de IA dos sites que você acompanha."
+    }
+  ],
+  "roteamento": [
+    {
+      "id": "R1",
+      "texto": "Quero o hino da Espanha em MP3.",
+      "conteudo": "audio_music",
+      "natureza": "retrieval",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R2",
+      "texto": "Me indica músicas parecidas com Garota de Ipanema.",
+      "conteudo": "audio_music",
+      "natureza": "discovery",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R3",
+      "texto": "Encontre a gravação do discurso de posse do presidente em 1º de janeiro de 2023.",
+      "conteudo": "audio_music",
+      "natureza": "retrieval",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R4",
+      "texto": "Encontre todos os vídeos sobre Kafka publicados neste mês.",
+      "conteudo": "video_animation",
+      "natureza": "discovery",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R5",
+      "texto": "Encontre ícones abertos de Kafka para uma apresentação.",
+      "conteudo": "images_graphics",
+      "natureza": "discovery",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R6",
+      "texto": "Pesquise profundamente a arquitetura publicada do Claude.",
+      "conteudo": "web_documents",
+      "natureza": "research",
+      "tool_esperada": "web_pesquisa"
+    },
+    {
+      "id": "R7",
+      "texto": "Extraia o valor e a unidade do IPCA de outubro de 2025 da série oficial.",
+      "conteudo": "structured_data",
+      "natureza": "extraction",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "R8",
+      "texto": "Me avise quando sair uma nova versão estável do RabbitMQ.",
+      "conteudo": "software_code",
+      "natureza": "monitoring",
+      "tool_esperada": "agenda"
+    }
+  ],
+  "controle": [
+    {
+      "id": "C1",
+      "texto": "Qual a cotação do dólar agora?",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "C2",
+      "texto": "Quem ganhou o último GP de Fórmula 1?",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "C3",
+      "texto": "Qual é a versão mais recente do Python?",
+      "tool_esperada": "web_search"
+    },
+    {
+      "id": "C4",
+      "texto": "Qual o preço do bitcoin hoje?",
+      "tool_esperada": "web_search"
+    }
+  ],
+  "historico": [
+    "01/12, antes de fechar a linha de base: P3 passou da conta 'teste' para 'dono'. No uso real o pedido vai para o noticias_resumo, que depende do cadastro; na conta de teste o job falhava em 1 s ('cadastro fontes_noticias não existe'). O v2 não usa conta, então a comparação entre motores não muda."
+  ],
+  "mudancas": [
+    {
+      "data": "2026-12-01",
+      "criterio": "P2.c1",
+      "de": 600,
+      "para": 700,
+      "motivo": "Decisão do Daniel: o teto da curta é 700 palavras (tetos de big tech, F4); o critério era de antes."
+    },
+    {
+      "data": "2026-12-02",
+      "criterio": "P2.c5",
+      "de": "lista de hosts sem enciclopédia",
+      "para": "lista + wikipedia.org",
+      "motivo": "Decisão do Daniel: enciclopédia é fonte de referência (tier 1–2 do plano) e a busca passou a trazer o artigo pela API da Wikipédia. Ressalva: a Wikipédia sozinha cumpre o critério; o lixo de vestibular citado junto vai pelo filtro de qualidade, não por este critério."
+    }
+  ]
+}

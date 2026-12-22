@@ -52,7 +52,7 @@ async def test_plano_guarda_o_pedido_literal():
         "goal": "Remover arquivo temporário e compactar diretório de trabalho",
         "steps": [
             {"description": "Remover o ziHU09pl", "tool_name": "run_command",
-             "tool_arguments": {"command": "rm -f /Users/daniel/Documents/work/ziHU09pl"},
+             "tool_arguments": {"command": "rm -f /Users/usuario/Documents/work/ziHU09pl"},
              "requires_approval": True, "depends_on_previous": False},
             {"description": "Compactar a pasta projeto-loja em um arquivo zip",
              "tool_name": "run_command", "tool_arguments": {}, "depends_on_previous": True},
@@ -112,7 +112,7 @@ def test_resumo_da_tarefa_cabe_no_aviso():
     lista = "".join(f"  adding: projeto-loja/arquivo{i}.js (deflated 60%)\n" for i in range(400))
     fim = terminal(
         {"status": "exited", "exit_code": 0, "elapsed_s": 165, "tail": lista},
-        {"command": "cd ~/Documents/work && zip -rq projeto-loja.zip projeto-loja", "cwd": "/Users/daniel"},
+        {"command": "cd ~/Documents/work && zip -rq projeto-loja.zip projeto-loja", "cwd": "/Users/usuario"},
     )
     assert len(fim["result_summary"]) < 1200
     assert "arquivo399.js" in fim["result_summary"]

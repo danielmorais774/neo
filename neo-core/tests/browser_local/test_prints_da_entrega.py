@@ -130,7 +130,13 @@ async def test_o_que_o_modelo_olhou_chega_ao_chat():
 
     result = await driver.run("ver o que está a caminho")
 
-    assert "FOTO-1" in result.screenshots, "a imagem que o modelo olhou tem que sair daqui"
+    # FOTO-1 é a da visão (com os números); FOTO-2 é a LIMPA da mesma tela, tirada
+    # enquanto a visão pensa. Só a limpa chega ao chat: o print com caixinhas rosa
+    # era o "duplicado" do job ef9ea89a (docs/resposta-final-e-bastidores-plan.md).
+    assert driver._fotos[0].get("marks") is True, "a visão continua vendo os números"
+    assert driver._fotos[1].get("marks") is False
+    assert "FOTO-2" in result.screenshots, "a tela que o modelo olhou tem que sair daqui"
+    assert "FOTO-1" not in result.screenshots, "o andaime da visão não vai para o chat"
 
 
 @pytest.mark.asyncio
@@ -225,3 +231,46 @@ async def test_o_print_do_fim_nao_segura_a_resposta(monkeypatch):
     assert time.monotonic() - comecou < 2.0, "não pode pagar o teto do screenshot"
     assert result.status == "completed", "a resposta sai mesmo sem a foto"
     assert result.screenshots == []
+
+
+@pytest.mark.asyncio
+async def test_nenhum_print_marcado_chega_ao_chat():
+    """Toda imagem entregue saiu de um pedido SEM marcação."""
+    driver = _driver(
+        [
+            {"action": "look", "args": {"pergunta": "1?"}},
+            {"action": "scroll", "args": {"delta": 500}},
+            {"action": "look", "args": {"pergunta": "2?"}},
+            {"action": "done", "args": {"answer": "pronto"}},
+        ]
+    )
+
+    result = await driver.run("ver o que está a caminho")
+
+    marcadas = {f"FOTO-{i + 1}" for i, f in enumerate(driver._fotos) if f.get("marks", True)}
+    assert result.screenshots, "a entrega continua com prints"
+    assert not marcadas & set(result.screenshots)
+
+
+def test_a_mesma_tela_fica_com_um_print_so():
+    """Repetido é a mesma TELA, não os mesmos bytes."""
+    driver = _driver([])
+    driver._guardar_print("A1", tela="tela-a")
+    driver._guardar_print("B1", tela="tela-b")
+    driver._guardar_print("A2", tela="tela-a")
+
+    assert driver.shots == ["B1", "A2"], "a tela A fica com o print mais novo, uma vez só"
+
+
+@pytest.mark.asyncio
+async def test_print_do_caminho_da_tela_do_fim_nao_repete_o_do_fim():
+    driver = _driver([])
+    driver._last_fingerprint = "tela-fim"
+    driver._guardar_print("DO-CAMINHO", tela="tela-fim")
+    driver._guardar_print("OUTRA", tela="tela-outra")
+
+    imagens, legendas = await driver._fechar_prints()
+
+    assert "DO-CAMINHO" not in imagens, "é a tela do fim: o print do fim já a mostra"
+    assert "OUTRA" in imagens
+    assert legendas[0] == "a tela quando terminei"

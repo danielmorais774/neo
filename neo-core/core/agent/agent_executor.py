@@ -1,7 +1,10 @@
 """Agent executor — double-loop com loop detection e compactação.
 
-Outer loop: retry/recovery (context overflow, loops, provider errors)
-Inner loop: LLM → Tools → LLM (execução normal)
+Outer loop: retry/recovery (context overflow, provider errors; laço só no modo
+            antigo, ``[agente] recuperacao_de_laco = "recomecar"``)
+Inner loop: LLM → Tools → LLM (execução normal). Chamada idêntica não roda de
+            novo, e o laço se resolve NA conversa do turno: aviso na 1ª vez,
+            rodada final sem tools na 2ª (docs/alcance-e-memoria-do-agente-plan.md, C1)
 """
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import Counter
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
@@ -16,11 +20,25 @@ from core.agent.context_compactor import ContextCompactor
 from core.agent.context_manager import ContextManager
 from core.agent.loop_detector import LoopDetector
 from core.agent.prompt_builder import PromptBuilder
+from core.agent.repeticao import (
+    AVISO_FIM_DAS_RODADAS,
+    AVISO_FIM_DO_LACO,
+    AVISO_FIM_POR_REPETICAO,
+    MOTIVO_DO_LACO,
+    aviso_de_repeticao,
+    aviso_de_troca,
+    chave_da_chamada,
+    fontes_alternativas,
+    ganho_da_chamada,
+    nota_de_tarefas_abertas,
+)
 from core.agent.token_counter import TokenCounter
 from core.authority import com_portao
+from core.entrega.turno import aviso_sem_conteudo, com_desfechos, desfecho_de, sem_conteudo, texto_sem_conclusao
 from core.liveness import TurnLiveness, current_liveness, touch_progress
 from core.llm import LLMRouter
 from core.memory import ConversationMemory
+from core.session.tool_note import TOOL_NOTE_HEADER
 from core.tools import ToolExecutor, ToolRegistry
 from shared import (
     AgentIterationLimitError,
@@ -33,6 +51,7 @@ from shared import (
     Message,
     MessageRole,
     ToolCall,
+    ToolResult,
     get_settings,
 )
 
@@ -88,12 +107,15 @@ class AgentExecutor:
 
     Outer loop — trata erros recuperáveis:
       - ContextOverflowError → compacta e re-tenta
-      - AgentLoopDetectedError → injeta hint e re-tenta 1x
+      - AgentLoopDetectedError → (só no modo "recomecar") injeta hint e re-tenta 1x
       - LLMProviderError → backoff e re-tenta
 
     Inner loop — execução normal:
       - LLM → tool calls → resultados → LLM → ...
-      - Loop detector analisa cada step
+      - Chamada idêntica à de antes no turno não roda: volta o aviso com o
+        resultado que ela já deu (a política do laço cognitivo)
+      - Loop detector analisa cada step; laço acusado → aviso na conversa do
+        turno, e a 2ª vez (ou o teto) fecha numa rodada sem tools
       - Context manager compacta se necessário
     """
 
@@ -174,11 +196,15 @@ class AgentExecutor:
         brain = {"provider": provider, "model": model}
 
         watch = _StallWatch()
+        # Os passos vivem FORA do inner loop para sobreviverem ao corte por
+        # inatividade, e são do TURNO, não da tentativa: é o que já foi apurado, e
+        # jogar fora é obrigar o usuário a pagar tudo de novo. Uma tentativa nova
+        # (contexto estourado, ou o modo antigo de laço) parte deles: não força
+        # tool de novo, não refaz chamada já feita, e o resultado devolve o turno
+        # inteiro. Na session-ff2477c3 cada tentativa nascia com passos vazios e
+        # voltava a forçar tool depois de "Finalize imediatamente".
+        passos: list[AgentStep] = []
         for outer_attempt in range(max_outer_retries):
-            # Os passos vivem FORA do inner loop para sobreviverem ao corte por
-            # inatividade: é o que já foi apurado, e jogar fora é obrigar o
-            # usuário a pagar tudo de novo no turno seguinte.
-            passos: list[AgentStep] = []
             try:
                 result = await self._run_watched(
                     self._inner_loop(
@@ -221,8 +247,8 @@ class AgentExecutor:
                             f"Execução interrompida: loop detectado "
                             f"({e.loop_type.value})."
                         ),
-                        steps=[],
-                        iterations=0,
+                        steps=passos,
+                        iterations=len(passos),
                         session_id=session_id,
                         metadata={"loop_type": e.loop_type.value},
                     )
@@ -244,16 +270,16 @@ class AgentExecutor:
                 return self._build_result(
                     status=ExecutionStatus.FAILED,
                     response=f"Erro na execução: {e}",
-                    steps=[],
-                    iterations=0,
+                    steps=passos,
+                    iterations=len(passos),
                     session_id=session_id,
                 )
 
         return self._build_result(
             status=ExecutionStatus.FAILED,
             response="Execução falhou após múltiplas tentativas de recovery.",
-            steps=[],
-            iterations=0,
+            steps=passos,
+            iterations=len(passos),
             session_id=session_id,
         )
 
@@ -391,28 +417,43 @@ class AgentExecutor:
         status = ExecutionStatus.RUNNING
         iteration = 0
         quebradas = 0
+        # Respostas só de pontuação já devolvidas ao modelo (`[entrega] retentativas_sem_conteudo`).
+        pedidos_de_conteudo = 0
         final_response: str | None = None
 
+        from core.authority.turn import current_authority
+        from shared.ajustes import ajustes
+
+        available_tools = tool_subset or available_tools or self.tool_registry.get_all()
+        autoridade = current_authority()
+        dono = autoridade.user_id if autoridade else None
+        config_saidas = ajustes().tool_output
+        if not config_saidas.habilitada(dono) or not any(t.name == "output_query" for t in available_tools):
+            config_saidas = None
         # Componentes por execução (estado isolado)
         context_mgr = ContextManager(
             token_counter=self._token_counter,
             compactor=self._compactor,
             max_context_tokens=self.settings.max_context_tokens,
             compaction_threshold=self.settings.compaction_threshold_ratio,
+            config_saidas=config_saidas,
         )
         loop_detector = LoopDetector(self.settings)
         loop_detector.reset()
 
         prompt_builder = PromptBuilder(system_prompt=system_prompt_override)
-        available_tools = tool_subset or available_tools or self.tool_registry.get_all()
 
         # Construir mensagens iniciais
         initial_messages = prompt_builder.build_initial_messages(task, available_tools)
         if memory and memory.get_messages():
             task_message = initial_messages[-1]
+            # `system` da memória sai (o prompt de sistema é o do builder), MENOS
+            # a nota técnica do turno anterior, que é `system` à parte desde a
+            # sessão 0a115557 e é o que diz ao agente o que já foi feito.
             memory_messages = [
                 msg for msg in memory.get_messages()
                 if msg.role != MessageRole.SYSTEM
+                or (msg.content or "").startswith(TOOL_NOTE_HEADER)
             ]
             initial_messages = [initial_messages[0], *memory_messages]
             if not memory_messages or not self._same_message(memory_messages[-1], task_message):
@@ -441,23 +482,100 @@ class AgentExecutor:
                 if not any(self._same_message(existing, msg) for existing in memory.messages):
                     memory.add_message(msg)
 
+        continuar = self._recuperacao_de_laco() == "continuar"
+        repeticoes_max, trecho_max = self._limites_de_repeticao()
+        # Chamada já feita no turno → o texto do resultado que ela deu. A idêntica
+        # não roda de novo: volta o aviso com esse resultado (a mesma política do
+        # laço cognitivo, core/agent/repeticao.py). Parte dos passos que o turno já
+        # tem, para uma tentativa nova não refazer o que já rodou — no modo antigo
+        # um laço recomeçava do zero e repetia job (session-ff2477c3) e chamado.
+        vistas: dict[tuple[str, str], str] = {}
+        if continuar:
+            for passo in steps:
+                for tc, tr in zip(passo.tool_calls, passo.tool_results):
+                    vistas[chave_da_chamada(tc.name, tc.arguments)] = self._texto_do_resultado(tr)
+        rodadas_repetidas = 0
+        laco_avisado: LoopType | None = None
+        encerrado_por: str | None = None
+        # Troca de fonte (`[cerebro] trocas_de_fonte_max`), a mesma do laço
+        # cognitivo: a busca esgotada abre uma rodada só com as fontes da mesma
+        # família ainda não tentadas, em vez da rodada final.
+        trocas_max = self._trocas_de_fonte_max()
+        trocas_de_fonte = 0
+        esgotadas: set[str] = set()
+        # Busca rápida F5: leitura que rodou sem trazer nada novo (erro, vazia, busca
+        # com os sites já vistos) também conta para a rodada sem avanço.
+        leituras, sobreposicao, novos_min = self._limites_de_ganho()
+        sites_vistos: set[str] = set()
+        schemas = {getattr(t, "name", None): t for t in available_tools or []}
+        mesa_da_troca: list[Any] | None = None
+
         try:
             while iteration < self.settings.max_iterations:
                 iteration += 1
 
                 # 1. Verificar loops antes de cada iteração
                 detected = loop_detector.check()
+                aviso_final: str | None = None
                 if detected is not None:
-                    raise AgentLoopDetectedError(
-                        message=f"Loop detectado: {detected.value}",
-                        loop_type=detected,
+                    if not continuar:
+                        raise AgentLoopDetectedError(
+                            message=f"Loop detectado: {detected.value}",
+                            loop_type=detected,
+                        )
+                    if detected != LoopType.CIRCUIT_BREAKER and laco_avisado is None:
+                        # 1ª vez: o aviso entra na conversa DESTE turno, com tudo o
+                        # que já foi apurado. Recomeçar com ele num contexto vazio (o
+                        # modo antigo) jogava fora os resultados, e o modelo refazia o
+                        # caminho ou ia atrás de outro.
+                        laco_avisado = detected
+                        loop_detector.acknowledge()
+                        context_mgr.add_system_message(LoopDetector.get_recovery_hint(detected))
+                        logger.info(
+                            "[agent] laço %s: aviso na conversa do turno, seguindo com o que já tem",
+                            detected.value,
+                        )
+                    else:
+                        aviso_final = AVISO_FIM_DO_LACO.format(
+                            motivo=MOTIVO_DO_LACO.get(detected.value, detected.value)
+                        )
+                        encerrado_por = detected.value
+                elif continuar and rodadas_repetidas >= repeticoes_max:
+                    usadas = {tc.name for passo in steps for tc in passo.tool_calls}
+                    alternativas = (
+                        fontes_alternativas(available_tools or [], esgotadas, usadas)
+                        if trocas_de_fonte < trocas_max else []
                     )
+                    if alternativas:
+                        trocas_de_fonte += 1
+                        mesa_da_troca = alternativas
+                        context_mgr.add_system_message(aviso_de_troca(esgotadas, alternativas))
+                        logger.info(
+                            "[agent] troca de fonte: %s esgotada(s) — rodada só com %s",
+                            sorted(esgotadas), [t.name for t in alternativas],
+                        )
+                        rodadas_repetidas = 0
+                        esgotadas.clear()
+                    else:
+                        aviso_final = AVISO_FIM_POR_REPETICAO.format(vezes=rodadas_repetidas)
+                        encerrado_por = "repeticao"
+                elif continuar and iteration > 1 and iteration >= self.settings.max_iterations:
+                    aviso_final = AVISO_FIM_DAS_RODADAS
+                    encerrado_por = "teto_de_rodadas"
+
+                llm_provider = self.llm_router.get_provider(provider)
+                if aviso_final is not None:
+                    logger.info("[agent] rodada final sem tools (%s)", encerrado_por)
+                    final_response = await self._rodada_final(
+                        context_mgr, llm_provider, provider, model, aviso_final, steps, watch
+                    )
+                    status = ExecutionStatus.COMPLETED
+                    break
 
                 # 2. Obter contexto (pode compactar automaticamente)
                 current_messages = await context_mgr.get_messages()
 
                 # 3. Chamar LLM
-                llm_provider = self.llm_router.get_provider(provider)
                 # `iteration` já foi incrementado no topo do laço: o primeiro
                 # round é o 1. Com `== 0` (como estava) o forçamento nunca
                 # disparava — toda chamada da session-d35696d4 saiu com
@@ -467,8 +585,12 @@ class AgentExecutor:
                 # chamada forçada volta com JSON quebrado, o round seguinte ainda
                 # é o primeiro a agir, e soltá-lo daria ao modelo a saída de
                 # responder em prosa. Sem chamada quebrada, os dois são o mesmo
-                # round (`passos` nasce vazio a cada tentativa do outer loop).
-                forcando = bool(force_tool_first and not steps and available_tools)
+                # round. `steps` é do TURNO: uma tentativa nova do outer loop que já
+                # tem passo não força de novo (o "Finalize imediatamente" com
+                # tool_choice=required da session-ff2477c3).
+                forcando = bool(force_tool_first and not steps and available_tools) or bool(mesa_da_troca)
+                tools_da_rodada = mesa_da_troca or available_tools
+                mesa_da_troca = None
                 # O raciocínio do OpenRouter vem ligado sozinho, é gerado antes do
                 # primeiro token e ignora o max_tokens: na session-d35696d4 cada ida
                 # ao modelo levou 31-61s. Mesma flag do loop cognitivo — é o mesmo
@@ -484,7 +606,7 @@ class AgentExecutor:
                 watch.touch("esperando a resposta do modelo")
                 response = await llm_provider.complete(
                     messages=current_messages,
-                    tools=available_tools,
+                    tools=tools_da_rodada,
                     model=model or self.llm_router.get_default_model(provider),
                     temperature=self.settings.default_temperature,
                     max_tokens=self.settings.default_max_tokens,
@@ -520,47 +642,121 @@ class AgentExecutor:
                     )
                     continue
 
-                # 4. Sem tool calls → resposta final
+                # 4. Sem tool calls → resposta final. Sem conteúdo (vazio, «...») não
+                # é resposta: o «...» saía como final e o vazio virava "Tarefa
+                # concluída." sobre um turno que o modelo largou. A pontuação volta
+                # UMA vez ao modelo com o estado real do turno; se voltar igual, ou
+                # se veio vazia, fala o código com o que rodou (core/entrega/turno.py).
                 if not tool_calls:
-                    final_response = content or "Tarefa concluída."
+                    if sem_conteudo(content):
+                        feitas, erros = self._contagem(steps)
+                        if (content or "").strip() and pedidos_de_conteudo < self._retentativas_sem_conteudo():
+                            pedidos_de_conteudo += 1
+                            logger.warning("[agent] resposta só de pontuação %r — devolvida ao modelo", content[:20])
+                            context_mgr.add_assistant_message(content)
+                            context_mgr.add_user_message(
+                                aviso_sem_conteudo(content, feitas=feitas, erros=erros, com_tools=bool(available_tools))
+                            )
+                            continue
+                        final_response = (
+                            texto_sem_conclusao(feitas=feitas, erros=erros)
+                            or "Desculpe, não consegui gerar uma resposta."
+                        )
+                    else:
+                        final_response = content
                     status = ExecutionStatus.COMPLETED
                     break
 
-                # 5. Criar step e executar tools
-                step = AgentStep(
-                    step_number=iteration,
-                    thought=content,
-                    tool_calls=tool_calls,
-                )
-                watch.touch("rodando " + ", ".join(tc.name for tc in tool_calls))
-                if on_tool_calls is not None:
-                    try:
-                        await on_tool_calls(tool_calls)
-                    except Exception as exc:  # noqa: BLE001 — progresso nunca derruba o agente
-                        logger.warning("Aviso de progresso do agente falhou: %s", exc)
-                step.tool_results = await self._execute_tools(tool_calls, executor=tool_executor)
-                steps.append(step)
-                watch.touch("tools concluídas")
+                # 5. Chamadas novas rodam; a repetida volta como aviso, sem rodar.
+                novas: list[ToolCall] = []
+                avisos: list[str] = []
+                for tc in tool_calls:
+                    if not continuar:
+                        novas.append(tc)
+                        continue
+                    chave = chave_da_chamada(tc.name, tc.arguments)
+                    if chave in vistas:
+                        avisos.append(
+                            aviso_de_repeticao(tc.name, tc.arguments, vistas[chave], trecho_max)
+                        )
+                        esgotadas.add(tc.name)
+                        continue
+                    vistas[chave] = ""
+                    novas.append(tc)
+                if avisos:
+                    logger.info(
+                        "[agent] %d chamada(s) repetida(s) na rodada %d — não rodaram",
+                        len(avisos), iteration,
+                    )
 
-                # 6. Registrar no loop detector
-                loop_detector.record_step(step)
+                step: AgentStep | None = None
+                if novas:
+                    step = AgentStep(
+                        step_number=iteration,
+                        thought=content,
+                        tool_calls=novas,
+                    )
+                    watch.touch("rodando " + ", ".join(tc.name for tc in novas))
+                    if on_tool_calls is not None:
+                        try:
+                            await on_tool_calls(novas)
+                        except Exception as exc:  # noqa: BLE001 — progresso nunca derruba o agente
+                            logger.warning("Aviso de progresso do agente falhou: %s", exc)
+                    step.tool_results = await self._execute_tools(novas, executor=tool_executor)
+                    if continuar:
+                        for tc, tr in zip(novas, step.tool_results):
+                            vistas[chave_da_chamada(tc.name, tc.arguments)] = self._texto_do_resultado(tr)
+                    steps.append(step)
+                    watch.touch("tools concluídas")
+
+                    # 6. Registrar no loop detector (só o que rodou)
+                    loop_detector.record_step(step)
+
+                ganhos = []
+                if continuar and step is not None:
+                    ganhos = [
+                        ganho_da_chamada(
+                            tc.name, tc.arguments, tr.result, tr.error, schemas.get(tc.name),
+                            leituras=leituras, sites_vistos=sites_vistos,
+                            sobreposicao=sobreposicao, novos_min=novos_min,
+                        )
+                        for tc, tr in zip(novas, step.tool_results)
+                    ]
+                    for tc, g in zip(novas, ganhos):
+                        if g.sem_ganho:
+                            esgotadas.add(tc.name)
+                    # O aviso da busca sem fonte nova vai na mesma mensagem dos resultados.
+                    avisos.extend(g.nota for g in ganhos if g.nota)
 
                 # 7. Adicionar ao contexto
                 if content:
                     context_mgr.add_assistant_message(content)
-                context_mgr.add_tool_results(step)
+                context_mgr.add_tool_results(
+                    step or AgentStep(step_number=iteration, tool_calls=[]), avisos=avisos
+                )
 
-                if memory:
+                if memory and step is not None:
                     memory.add_step(step)
 
+                # Rodada em que nada trouxe dado novo: o modelo está travado na mesma
+                # chamada, ou em leituras que não acham nada. No limite, a próxima
+                # volta é a rodada final sem tools.
+                sem_ganho = (
+                    bool(ganhos) and all(g.sem_ganho for g in ganhos)
+                    if step is not None else bool(avisos)
+                )
+                rodadas_repetidas = rodadas_repetidas + 1 if sem_ganho else 0
+                if not rodadas_repetidas:
+                    esgotadas.clear()
+
                 # 8. Todas as tools falharam?
-                all_failed = all(r.error for r in step.tool_results)
-                if all_failed:
+                if step is not None and all(r.error for r in step.tool_results):
                     final_response = self._failure_text(step.tool_results)
                     status = ExecutionStatus.FAILED
                     break
 
-            # Atingiu limite de iterações
+            # Atingiu limite de iterações (no modo "continuar" a última volta já foi a
+            # rodada final sem tools e isto não acontece)
             if (
                 iteration >= self.settings.max_iterations
                 and status == ExecutionStatus.RUNNING
@@ -584,14 +780,168 @@ class AgentExecutor:
             final_response = f"Erro na execução: {e}"
             logger.error(f"Erro no inner loop: {e}", exc_info=True)
 
+        metadata: dict[str, Any] = {"compaction_applied": context_mgr.compaction_applied}
+        if encerrado_por:
+            metadata["encerrado_por"] = encerrado_por
         return self._build_result(
             status=status,
             response=final_response,
             steps=steps,
             iterations=iteration,
             session_id=session_id,
-            metadata={"compaction_applied": context_mgr.compaction_applied},
+            metadata=metadata,
         )
+
+    # ------------------------------------------------------------------
+    # Fim do laço: a resposta com o que o turno já tem
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _recuperacao_de_laco() -> str:
+        """``[agente] recuperacao_de_laco`` do neo.toml; sem ajustes, ``continuar``."""
+        try:
+            from shared.ajustes import ajustes
+
+            return ajustes().agente.recuperacao_de_laco
+        except Exception:  # noqa: BLE001 — na dúvida, o modo que não esquece
+            return "continuar"
+
+    @staticmethod
+    def _limites_de_repeticao() -> tuple[int, int]:
+        """(rodadas seguidas só repetindo, trecho do aviso): os do ``[cerebro]``."""
+        try:
+            from shared.ajustes import ajustes
+
+            c = ajustes().cerebro
+            return c.repeticoes_seguidas_max, c.repeticao_trecho_max
+        except Exception:  # noqa: BLE001
+            return 3, 800
+
+    @staticmethod
+    def _limites_de_ganho() -> tuple[list[str], float, int]:
+        """(leituras, sobreposição de sites, sites novos mínimos): os do ``[cerebro]``."""
+        try:
+            from shared.ajustes import ajustes
+
+            c = ajustes().cerebro
+            return list(c.paralelo_tools), c.repeticao_sobreposicao, c.repeticao_novos_min
+        except Exception:  # noqa: BLE001
+            return [], 1.0, 1
+
+    @staticmethod
+    def _trocas_de_fonte_max() -> int:
+        try:
+            from shared.ajustes import ajustes
+
+            return int(ajustes().cerebro.trocas_de_fonte_max)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    @staticmethod
+    def _texto_do_resultado(tr: ToolResult) -> str:
+        if tr.error:
+            return str(tr.error)
+        return getattr(tr, "prompt_preview", None) or str(tr.result if tr.result is not None else "")
+
+    @staticmethod
+    def _tarefas_abertas(steps: list[AgentStep]) -> list[tuple[str, str]]:
+        """(título, job_id) dos jobs que o turno abriu (ou reaproveitou) e seguem por fora.
+
+        As tools ``job_*`` só olham ou mexem num job que já existe: não contam.
+        """
+        terminados = {"completed", "failed", "cancelled", "canceled", "timeout"}
+        vistos: set[str] = set()
+        tarefas: list[tuple[str, str]] = []
+        for passo in steps:
+            for tr in passo.tool_results:
+                r = tr.result
+                if tr.error or not isinstance(r, dict) or tr.name.startswith("job_"):
+                    continue
+                job_id = r.get("job_id")
+                if not job_id or r.get("ok") is False or str(r.get("status") or "") in terminados:
+                    continue
+                if str(job_id) in vistos:
+                    continue
+                vistos.add(str(job_id))
+                tarefas.append((str(r.get("title") or tr.name), str(job_id)))
+        return tarefas
+
+    async def _rodada_final(
+        self,
+        context_mgr: ContextManager,
+        llm_provider: Any,
+        provider: str | None,
+        model: str | None,
+        aviso: str,
+        steps: list[AgentStep],
+        watch: _StallWatch,
+    ) -> str:
+        """Uma ida ao modelo SEM tools: a resposta com o que o turno já apurou.
+
+        É o fim do laço cognitivo (``_AVISO_FIM_POR_REPETICAO``) trazido para cá.
+        A nota das tarefas abertas é do código: o job que o turno abriu segue
+        rodando, e a resposta precisa dizer isso em vez de abrir outro ou prometer
+        outra coisa. Sem texto do modelo, o próprio código responde.
+        """
+        tarefas = self._tarefas_abertas(steps)
+        nota = nota_de_tarefas_abertas(tarefas)
+        context_mgr.add_system_message(aviso + (f"\n\n{nota}" if nota else ""))
+        mensagens = await context_mgr.get_messages()
+        watch.touch("rodada final sem tools")
+        texto = ""
+        try:
+            response = await llm_provider.complete(
+                messages=mensagens,
+                tools=None,
+                model=model or self.llm_router.get_default_model(provider),
+                temperature=self.settings.default_temperature,
+                max_tokens=self.settings.default_max_tokens,
+                disable_thinking=not self.settings.cognitive_reasoning_enabled,
+            )
+            texto = (response.get_content() or "").strip()
+        except Exception as exc:  # noqa: BLE001 — o fim nunca derruba o turno
+            logger.warning("[agent] rodada final sem tools falhou: %s", exc)
+        watch.touch("rodada final concluída")
+        return texto if not sem_conteudo(texto) else self._texto_sem_rodada_final(steps, tarefas)
+
+    @staticmethod
+    def _contagem(steps: list[AgentStep]) -> tuple[Counter, int]:
+        """O que rodou no turno (nome → vezes) e quantas deram erro: dito pelo código."""
+        feitas: Counter = Counter()
+        erros = 0
+        for passo in steps:
+            for r in passo.tool_results:
+                feitas[r.name] += 1
+                erros += 1 if r.error else 0
+        return feitas, erros
+
+    @staticmethod
+    def _retentativas_sem_conteudo() -> int:
+        """``[entrega] retentativas_sem_conteudo`` do neo.toml; sem ajustes, 1."""
+        try:
+            from shared.ajustes import ajustes
+
+            return ajustes().entrega.retentativas_sem_conteudo
+        except Exception:  # noqa: BLE001
+            return 1
+
+    @staticmethod
+    def _texto_sem_rodada_final(steps: list[AgentStep], tarefas: list[tuple[str, str]]) -> str:
+        """A resposta quando nem a rodada final devolveu texto: o que rodou e o que segue."""
+        linhas = ["Parei aqui: as rodadas de ferramenta deste turno pararam de avançar."]
+        contagem: dict[str, int] = {}
+        for passo in steps:
+            for r in passo.tool_results:
+                contagem[r.name] = contagem.get(r.name, 0) + 1
+        if contagem:
+            feitas = ", ".join(f"{n} ×{c}" if c > 1 else n for n, c in contagem.items())
+            linhas.append(f"Rodei {sum(contagem.values())} ferramenta(s): {feitas}.")
+        if tarefas:
+            linhas.append(
+                "Segue rodando: " + ", ".join(f"«{t}»" for t, _ in tarefas)
+                + " — o resultado chega quando terminar."
+            )
+        return "\n".join(linhas)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -653,7 +1003,20 @@ class AgentExecutor:
         session_id: UUID | None,
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Constrói resultado padronizado da execução."""
+        """Constrói resultado padronizado da execução.
+
+        Saída única do agente: o desfecho que uma tool escreveu (``desfecho`` no
+        resultado, ver core/entrega/turno.py) entra na resposta se o modelo o omitiu.
+        """
+        desfechos: dict[str, str] = {}
+        for step in steps:
+            for tr in step.tool_results or []:
+                desfecho = desfecho_de(getattr(tr, "name", ""), tr)
+                if desfecho:
+                    desfechos.pop(desfecho[0], None)
+                    desfechos[desfecho[0]] = desfecho[1]
+        if desfechos:
+            response, _ = com_desfechos(response or "", desfechos.values())
         return {
             "status": status.value,
             "final_response": response,

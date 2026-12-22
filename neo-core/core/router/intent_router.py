@@ -6,15 +6,23 @@ Routes to one of:
   - CLIENT_TOOL:     needs a tool running on the user's desktop (shell, filesystem)
 """
 
+import asyncio
 import json
 import logging
 import re
+import time
 import unicodedata
-from typing import Any
+from datetime import date
+from typing import Any, NamedTuple
+
+from pydantic import ValidationError
 
 from core.llm.router import LLMRouter
 from core.memory.recall_triggers import is_conversation_recall_request
+from core.memory.consulta_anterior import modo_consulta
 from core.pks.training_envelope import TrainingEnvelopeParser
+from core.session.tool_note import expand_tool_notes
+from core.tools.como_comando import ferramenta_como_programa
 from core.tools.registry import ToolRegistry
 from shared import (
     IntentType,
@@ -23,11 +31,130 @@ from shared import (
     PipelineStepSpec,
     RoutingDecision,
 )
+from shared.types import RotuloIndice
 
 logger = logging.getLogger(__name__)
 
 # Shared parser so bare instances (object.__new__) and the fallback path both work.
 _TRAINING_PARSER = TrainingEnvelopeParser()
+
+_INDICE_SOMBRA = """## Rótulo de recuperação de contexto
+Você não responde ao usuário nem executa nada: só rotula onde está a informação de que o último
+pedido do usuário precisa. Devolva apenas o objeto JSON {"indice": {...}} com os campos abaixo.
+- "nivel": "N0" quando dispensa evidência passada, "N1" quando o último pedido já identifica
+  a evidência sozinho, "N2" quando o histórico desta conversa ajuda a desambiguar, "N3" quando
+  a busca precisa de partes independentes ou formulações alternativas.
+- "passado" indica onde procurar a informação que responde ao pedido.
+  "nenhuma": o pedido pode ser atendido sem recuperar informação anterior.
+  "atual": a informação ou o material pedido já está nas mensagens ou nos anexos deste chat.
+  Se o usuário disser "chat anterior" mas o material pedido acabou de chegar aqui, use "atual".
+  Pedido para repetir, refazer ou ajustar o que foi feito neste chat ("refaz", "manda outra vez",
+  "agora em preto e branco") também é "atual", mesmo que as mensagens recebidas não mostrem o
+  material: ele pede uma ação deste chat, não um dado guardado.
+  "outra": o pedido depende de um fato, registro ou decisão anterior e nem a resposta nem o material
+  correspondente aparecem no chat atual. O histórico pode esclarecer de qual assunto se fala
+  sem conter o dado pedido. Saber que o assunto são reuniões não revela a hora combinada antes.
+- "consulta": pedido autossuficiente sem inventar fatos. Preserve nomes, códigos, datas e negações.
+- "variantes": consultas alternativas ou partes independentes, como lista de strings.
+- "termos_exatos": somente nomes, códigos e expressões literais necessários para a busca.
+- "recorte": "nenhum", "ultimo" ou "periodo". Para "periodo", inclua "inicio" e "fim" inclusivos
+  no formato AAAA-MM-DD. Só use "periodo" quando der para determinar os dois limites.
+- "fontes": lista de "conversas", "arquivos" e/ou "PKS". Para N0 use listas vazias.
+"""
+
+_PARTES_DO_INDICE = (
+    '- "partes": lista de objetos para fatos independentes pedidos no mesmo turno. '
+    'Cada objeto tem "consulta", que pode ser buscada sozinha, e "termos_exatos", '
+    'com pelo menos um nome, código ou expressão literal que identifica aquela parte. '
+    'Use lista vazia para um pedido único ou se não houver âncoras literais. '
+    'Alternativas de escrita da mesma pergunta ficam em "variantes".\n'
+)
+
+_ARQUIVOS_DO_INDICE = (
+    'Use "arquivos" para encontrar no catálogo um documento, planilha, PDF ou texto pelo assunto, '
+    'trecho ou dado que contém, mesmo quando o nome do arquivo é desconhecido. '
+    'Use "passado": "atual" para um anexo deste chat e "outra" para o restante do catálogo. '
+    'Exemplo: "qual dos meus PDFs menciona a inspeção da válvula BX-42?" '
+    '→ N1, passado "outra", fontes ["arquivos"], termos_exatos ["BX-42"].\n'
+)
+
+#: Vai ao prompt do classificador só com `[indice] arquivos` ligado: desligar a flag desfaz
+#: toda a F9b, inclusive o roteamento (fai_20261207_pitp).
+_REGRA_CATALOGO_INDEXADO = (
+    "## Conteúdo dos arquivos do catálogo\n"
+    '- "qual PDF que te mandei menciona a válvula BX-42?" é **DIRECT_RESPONSE**, mesmo em outro '
+    "chat: o conteúdo dos arquivos do catálogo do Neo está indexado e o cérebro o encontra."
+)
+
+
+def regra_catalogo_indexado() -> str:
+    from shared.ajustes import ajustes
+
+    config = ajustes().indice
+    return _REGRA_CATALOGO_INDEXADO if config.arquivos and config.modo != "desligado" else ""
+
+
+class RotuloDoModelo(NamedTuple):
+    """O rótulo do índice que o modelo devolveu e o que o diário mede da chamada."""
+
+    rotulo: RotuloIndice | None
+    bruto: str
+    ms: float
+    #: ``None`` com rótulo válido; senão "prazo", "vazio", "invalido" ou o tipo da exceção.
+    falha: str | None
+
+
+def _schema_do_rotulo(
+    *, por_partes: bool = False, assuntos_preferencias: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """JSON Schema estrito do rótulo, com os valores tirados do próprio ``RotuloIndice``.
+
+    Sozinha, a chamada do rótulo traduzia o formato junto com o pedido ("pasado": "otra",
+    "fuentes"), e o rótulo era recusado. Com o schema, a API impõe chaves e valores.
+    """
+    from typing import get_args
+
+    campos = RotuloIndice.model_fields
+
+    def valores(nome: str) -> list[str]:
+        tipo = campos[nome].annotation
+        args = get_args(tipo)
+        literal = args[0] if args and get_args(args[0]) else tipo
+        return list(get_args(literal))
+
+    texto = {"type": "string"}
+    lista = {"type": "array", "items": texto}
+    data = {"type": ["string", "null"], "description": "AAAA-MM-DD"}
+    propriedades = {
+        "nivel": {"type": "string", "enum": valores("nivel")},
+        "passado": {"type": "string", "enum": valores("passado")},
+        "consulta": texto,
+        "variantes": lista,
+        "termos_exatos": lista,
+        "recorte": {"type": "string", "enum": valores("recorte")},
+        "inicio": data,
+        "fim": data,
+        "fontes": {"type": "array", "items": {"type": "string", "enum": valores("fontes")}},
+    }
+    if por_partes:
+        propriedades["partes"] = {
+            "type": "array", "items": {
+                "type": "object", "additionalProperties": False,
+                "properties": {"consulta": texto, "termos_exatos": lista},
+                "required": ["consulta", "termos_exatos"],
+            },
+        }
+    if assuntos_preferencias:
+        propriedades["assuntos_preferencias"] = {
+            "type": "array", "items": {"type": "string", "enum": list(assuntos_preferencias)},
+        }
+    indice = {"type": "object", "additionalProperties": False,
+              "required": list(propriedades), "properties": propriedades}
+    return {"type": "json_schema", "json_schema": {"name": "rotulo_indice", "strict": True, "schema": {
+        "type": "object", "additionalProperties": False, "required": ["indice"],
+        "properties": {"indice": indice},
+    }}}
+
 
 def _written_text(command: str) -> str:
     """O texto que um comando de shell grava (corpo do heredoc ou string de echo/printf)."""
@@ -524,7 +651,13 @@ _SKILL_OWNED_TOOL_PREFIXES = (
     # Skills library (docs/skills-library-plan.md): skill_read/skill_list são do
     # tool loop do cognitivo, e as tools "gated" (sql_*, fin_*) só existem DEPOIS
     # de o cérebro ler a skill — o classificador nunca as vê nem roteia para elas.
-    "skill_", "sql_", "fin_",
+    "skill_", "sql_", "fin_", "email_watch_rule_",
+    # Resumo de notícias (docs/noticias-plan.md): gated pela skill `noticias`.
+    # `player_` é o player do notch (§15.8): client-side, nunca roteada direto.
+    "noticias_", "player_",
+    # Playlist da extensão (docs/musica-playlist-ext-plan.md): client-side, decisão
+    # do cérebro com a skill `playlists` (ou com playlist já tocando).
+    "playlist_",
     # Busca web + deep research (docs/web-search-deep-research-plan.md): decisão
     # do cérebro, inline — nunca roteadas direto (evita o bypass do cognitivo).
     "web_", "deep_",
@@ -538,6 +671,10 @@ _SKILL_OWNED_TOOL_PREFIXES = (
     # File Store (docs/file-store-plan.md §4): tools do catálogo são do tool loop
     # do cognitivo — quem ativa é o manifesto do anexo, não o classificador.
     "file_",
+    # Composição de imagens (docs/composicao-como-tool-do-cerebro-plan.md): só o
+    # cérebro, com a skill composicao-imagens lida e o usuário do turno, chama as
+    # composicao_*. O classificador nunca roteia para elas (a executora é por turno).
+    "composicao_",
     # Cadastros generativos (docs/datasets-crud-plan.md §9.1): as data_* só
     # existem depois de o cérebro ler a skill do cadastro. Deixar o classificador
     # ver `data_create` seria o mesmo bypass que fazia a skill HA alucinar
@@ -550,6 +687,15 @@ _SKILL_OWNED_TOOL_PREFIXES = (
     # cognitivo tem. O classificador roteando para event_subscribe inventaria
     # alvo, que é justamente o que não pode existir: inscrição no vazio.
     "event_",
+    # Contato, fila de atenção e rotina (docs/presence-attention-plan.md §16, §18):
+    # user-scoped como as fin_* — a executora global nasce sem usuário e recusa.
+    # Ficaram de fora desde a F2, e o classificador roteou "de seg a sex das 12h
+    # às 13h eu saio pra almoçar" direto para routine_set (session-db01231f,
+    # 25/11): "routine_set requer um usuário identificado". Quem roda é o
+    # cérebro, com a skill `contato` carregada e o usuário do turno.
+    "contact_", "attention_", "routine_",
+    # Uso de apps (§20.8): `activity_summary` é user-scoped como as de cima.
+    "activity_",
 )
 
 # request_user_file (plano "arquivos sob iniciativa do cérebro") é client-side mas
@@ -598,7 +744,7 @@ def server_tool_can_run(tool_name: str, *, execution: str | None = None) -> bool
     return not tool_name.startswith(SKILL_OWNED_TOOL_PREFIXES)
 
 _BRAIN_ONLY_CLIENT_TOOLS = frozenset(
-    {"request_user_file", "read_user_file", "edit_user_file", "delegate_file_edit"}
+    {"request_user_file", "read_user_file", "edit_user_file", "delegate_file_edit", "buscar_arquivos"}
 )
 
 # Skills whose actions have side effects: they may ONLY be fired on a clear,
@@ -747,10 +893,10 @@ Esta é a decisão que mais erra — resolva-a ANTES de escolher tool:
 - Na dúvida entre os dois: se a mensagem não fala do disco/sistema/app DELE, é DIRECT_RESPONSE.
 - Registre no campo `onde`: `sandbox`, `maquina` (disco/sistema/app dele), `navegador` (navegador logado dele) ou `nenhum` (só conversa).
 
-**Quem decide o trilho é a ORIGEM do conteúdo, nunca o destino.** Citar a pasta de destino ("põe na área de trabalho", "salva na pasta X") NÃO torna a tarefa CLIENT_TOOL — destino no disco dele é problema da ponte, não do trilho. Conteúdo que vem da INTERNET (baixar PDF/planilha/imagem, com ou sem link em mãos) é **DIRECT_RESPONSE** mesmo quando ele pede o arquivo no disco: o cérebro procura o endereço real com `web_search`, baixa no sandbox, publica com `file_save` e entrega com `save_generated_file` (que aceita caminho literal de pasta e cria a pasta). Só é CLIENT_TOOL quando o conteúdo JÁ ESTÁ na máquina dele. Você NUNCA escreve um `curl`/`wget` com URL que o usuário não citou — você não sabe o endereço de um arquivo que nunca viu, e um endereço plausível baixa um 404 salvo com extensão .pdf.
+**A origem do conteúdo decide o trilho.** Internet (PDF, planilha ou imagem, com ou sem link) é **DIRECT_RESPONSE**, mesmo com destino no disco local: o cérebro busca o endereço real com `web_search`, baixa no sandbox, publica com `file_save` e entrega com `save_generated_file` (aceita o caminho literal e cria a pasta). Só o conteúdo que já está na máquina dele vai por **CLIENT_TOOL**. Não escreva `curl`/`wget` com URL que o usuário não citou.
 
 Nada cruza de um lado pro outro por caminho ou URL escrita à mão: um `run_command` citando `/workspace/...` sempre falha ("No such file or directory" — esse caminho só existe na VPS), e um `curl` pra baixar o arquivo do neo-core nunca funciona (você não sabe, e não pode adivinhar, o host/porta real — só o cliente sabe). Levar um arquivo GERADO PELO CÉREBRO pro lado do usuário ("salva aí", "manda pra mim", "põe no Desktop/Downloads/naquela pasta") tem um caminho só:
-- Já existe `file_id` no histórico → **CLIENT_TOOL** com `tool_name="save_generated_file"` e `tool_arguments={{"file_id": "<o file_id exato, copiado literalmente do histórico>", "file_name": "<nome do arquivo>", "destination": "<destino>"}}`. `destination` é opcional (padrão "desktop"): "downloads"/"documents"/"home" pros atalhos conhecidos, ou um caminho literal (ex: "~/Projetos/financas") se o usuário citou a pasta.
+- Já existe `file_id` no histórico → **CLIENT_TOOL** com `tool_name="save_generated_file"` e `tool_arguments={{"file_id": "<o file_id exato, copiado literalmente do histórico>", "file_name": "<nome do arquivo>", "destination": "<destino>"}}`. `destination` é opcional (padrão "desktop"): "downloads"/"documents"/"home" pros atalhos conhecidos; pasta DENTRO de um deles como "atalho/subpasta" ("pasta relatorios da área de trabalho" → "desktop/relatorios"); caminho literal (ex: "~/Projetos/financas") só se o usuário escreveu o caminho.
 - Ainda NÃO existe `file_id` → **DIRECT_RESPONSE** primeiro (o cérebro gera e chama `file_save`); só no turno seguinte "coloca no meu disco" vira CLIENT_TOOL.
 Nunca invente um `file_id` nem um caminho que o usuário não mencionou.
 
@@ -759,13 +905,16 @@ Nunca invente um `file_id` nem um caminho que o usuário não mencionou.
 - **SERVER_TOOL**: dado externo em tempo real (clima via `get_weather`) OU ler/mudar uma CONFIGURAÇÃO do Neo (voz/engine de TTS, etc.). Para MUDAR use `tool_name="config_set"` com `tool_arguments={{"setting": "...", "value": "..."}}`: voz → `{{"setting":"tts.voice","value":"<nome>"}}`; engine/motor → `{{"setting":"tts.engine","value":"<qwen|coqui|dia>"}}`. "quais vozes você tem?" → `voice_list`; "o que dá pra configurar?" → `config_list`.
 - **CLIENT_TOOL**: só o que exige a máquina do usuário (regra mestra acima). Existem TRÊS tools client-side e nenhuma outra — `read_file`, `list_directory`, `search_files`, `get_system_info` NÃO existem, nunca invente uma quarta:
   - `save_generated_file`: entrega no disco dele um arquivo que o cérebro já publicou (exige um `file_id` real do histórico). Pergunta de verificação ("salvou mesmo?", "atualizou o arquivo?") é DIRECT_RESPONSE — nunca refaça a gravação pra responder. Se o contexto tem o bloco "ARQUIVOS DESTA CONVERSA", o `file_id` sai de LÁ (a versão atual do documento pedido) — nunca o id de outro arquivo só por ser o mais recente. Pedido que muda o conteúdo antes de entregar ("adiciona", "atualiza", "corrige"), arquivo "corrompido/errado", apagar uma cópia ou "botão de download" é DIRECT_RESPONSE.
-  - `write_file`: grava TEXTO que você já tem num arquivo do disco dele, em uma chamada — `tool_arguments={{"path": "<absoluto ou ~/...>", "content": "<o texto>"}}` (opcional `mode: "append"`). Prefira esta a um `run_command` com `cat <<EOF`/`echo >`: pelo shell, aspas/crase/`$` no conteúdo corrompem o arquivo calado. Só quando o usuário DITOU o texto literal NESTA mensagem. EDITAR/ATUALIZAR/CORRIGIR/MELHORAR um arquivo que já existe no disco dele (mesmo com o caminho exato), ou gravar um texto que ainda precisa ser escrito/revisado → **DIRECT_RESPONSE**: o cérebro lê a versão atual, aplica a mudança e grava. Você nunca redige o conteúdo de um arquivo e nunca passa `overwrite`.
+  - `write_file`: grava TEXTO que você já tem num arquivo do disco dele, em uma chamada — `tool_arguments={{"path": "<absoluto, ~/... ou desktop/<pasta>/<arquivo>>", "content": "<o texto>"}}` (opcional `mode: "append"`). Prefira esta a um `run_command` com `cat <<EOF`/`echo >`: pelo shell, aspas/crase/`$` no conteúdo corrompem o arquivo calado. Só quando o usuário DITOU o texto literal NESTA mensagem. EDITAR/ATUALIZAR/CORRIGIR/MELHORAR um arquivo que já existe no disco dele (mesmo com o caminho exato), ou gravar um texto que ainda precisa ser escrito/revisado → **DIRECT_RESPONSE**: o cérebro lê a versão atual, aplica a mudança e grava. Você nunca redige o conteúdo de um arquivo e nunca passa `overwrite`.
   - `run_command`: todo o resto (ler/listar/escrever arquivo, espaço em disco, processos, instalar/abrir programa), via `raw_command` de shell. O comando só pode citar nome/caminho que o USUÁRIO disse nesta mensagem ou no histórico recente — NUNCA invente um nome plausível que ele não mencionou (pediram "meu relatório de finanças" sem dizer o nome → não existe `relatorio.csv` pra chutar; isso é DIRECT_RESPONSE ou plano de sondagem).
 - **WHATSAPP_MESSAGING**: enviar QUALQUER mensagem de WhatsApp em nome do usuário — pessoal ("avisa minha mãe que vou chegar tarde"), comercial (pizza, delivery, farmácia, mercado, encomenda) ou pra telefone/JID direto. Extraia sempre em `tool_arguments` os campos `text` (o texto) e `recipient` (JID, telefone OU apelido cru como "minha mãe", "pai", "Ana" — NÃO interprete o apelido, o pipeline resolve na agenda). `contact_source` ("whatsapp" = agenda do WhatsApp | "saved" = contatos salvos do Neo) só quando o usuário disser a fonte EXPLICITAMENTE; senão omita.
 - **HOME_ASSISTANT**: a casa inteligente do usuário — luz, tomada/interruptor, clima/termostato, persiana, cena, script, automação ("acende a luz da sala", "ativa o modo cinema", "qual a temperatura do termostato?"). É uma SKILL: use `intent=HOME_ASSISTANT`, `skill_name="home_assistant"` e PARE — NÃO escolha tools `ha_*`, NÃO preencha `entity_id`/`tool_arguments` (a skill resolve o dispositivo sozinha) e nunca invente entity_id. NÃO confundir com `list_connected_devices`, que é dos dispositivos do PRÓPRIO Neo (desktop/celular).
 
 ## Mídia: preencha `midia` (só o rótulo; o trilho é do código)
 `fala` = o que é DITO (transcrever, legenda .srt, ata, "o que ele fala no vídeo"); `tela` = o TEXTO na imagem (gravação de tela de chat, slides, OCR), mesmo se ele disser "transcrever"; `editar` = cortar, converter, juntar, extrair o áudio como arquivo; `tocar` = tocar/pausar/abrir vídeo ou música; `nenhuma` = o resto (falar SOBRE um vídeo, placa de vídeo, mover arquivos).
+
+## Conjunto: `conjunto` (só o rótulo)
+`pasta` = TODO arquivo de uma pasta dele ("lê os .txt da pasta X"); `anexos` = TODO anexo desta mensagem; `busca_imagem`/`busca_audio`/`busca_pagina` = uma busca por item ("uma foto de cada raça"); `nao` = o resto, inclusive achar UM arquivo da pasta.
 
 ## Ato de fala (decida ANTES do intent)
 Classifique o **ato de fala** e preencha `speech_act`:
@@ -805,6 +954,8 @@ REGRA DURA: só use HOME_ASSISTANT ou WHATSAPP_MESSAGING quando `speech_act=impe
 - `needs_plan=true` para CLIENT_TOOL com 2+ passos dependentes, E TAMBÉM quando o alvo é um arquivo/recurso que o usuário só DESCREVEU (sem nome exato) — aí o primeiro passo do plano é sempre uma sondagem read-only (`ls`/`find`), nunca um comando que já assume o nome. Sempre `false` fora de CLIENT_TOOL.
 - **Cascata (`pipeline_plan`)**: SOMENTE quando a mensagem tem 2+ ações CLARAMENTE INDEPENDENTES ligadas por "e"/"depois". Preencha a lista ordenada de steps `{{intent, input, skill_name}}`, cada `input` uma ordem imperativa, limpa e auto-contida. Uma ação só, ou ação condicional/baseada em hábito → `null`. Na dúvida, `null`.
 
+- `pede_arquivo`: gerar/alterar arquivo no passo atual. Ler ou entregar existente → false.
+
 ## Output — valid JSON only, no markdown:
 {{
   "speech_act": "imperative"|"question"|"conditional"|"definition"|"chitchat",
@@ -819,8 +970,10 @@ REGRA DURA: só use HOME_ASSISTANT ou WHATSAPP_MESSAGING quando `speech_act=impe
   "knowledge_keywords": [],
   "needs_plan": false,
   "tipo_tarefa": "simples|multi_etapas|analitica|criacao",
+  "pede_arquivo": false,
   "onde": "sandbox"|"maquina"|"navegador"|"nenhum",
   "midia": "fala"|"tela"|"editar"|"tocar"|"nenhuma",
+  "conjunto": "nao"|"pasta"|"anexos"|"busca_imagem"|"busca_audio"|"busca_pagina",
   "skill_name": "whatsapp_messaging, home_assistant or null",
   "pipeline_plan": null,
   "gravity": "normal"|"alta"|"critica",
@@ -854,7 +1007,7 @@ User: "apaga todas as luzes da casa e manda um whatsapp pro porteiro avisando qu
 
 # WHATSAPP_MESSAGING — extração
 User: "manda uma mensagem para minha mãe que vou chegar mais tarde" → tool_arguments {{"text": "vou chegar mais tarde", "recipient": "minha mãe"}}
-User: "manda whatsapp pro 5511988217222: oi tudo bem?" → {{"text": "oi tudo bem?", "recipient": "5511988217222"}}
+User: "manda whatsapp pro 5511990000001: oi tudo bem?" → {{"text": "oi tudo bem?", "recipient": "5511990000001"}}
 User: "pede uma pizza no Domino's" → {{"text": "Olá, gostaria de fazer um pedido", "recipient": "Domino's"}}
 User: "procura o João na lista do WhatsApp e manda um oi" → {{"text": "oi", "recipient": "João", "contact_source": "whatsapp"}}
 
@@ -872,6 +1025,15 @@ def _onde(valor: Any) -> str | None:
     """O campo ``onde`` do classificador, normalizado (``máquina`` → ``maquina``)."""
     texto = str(valor or "").strip().lower().replace("á", "a")
     return texto if texto in _ONDE else None
+
+
+_CONJUNTO = frozenset({"nao", "pasta", "anexos", "busca_imagem", "busca_audio", "busca_pagina"})
+
+
+def _conjunto(valor: Any) -> str | None:
+    """O campo ``conjunto`` do classificador, normalizado. Valor fora da lista = não disse."""
+    texto = _strip_accents(str(valor or "").strip().lower()).replace("-", "_").replace(" ", "_")
+    return texto if texto in _CONJUNTO else None
 
 
 _MIDIA = frozenset({"fala", "tela", "editar", "tocar", "nenhuma"})
@@ -955,6 +1117,138 @@ class IntentRouter:
             )
             return DEFAULT_CLASSIFIER["provider"], DEFAULT_CLASSIFIER["model"]
         return provider_name, model_name
+
+    @staticmethod
+    def _mensagens_do_historico(
+        conversation_history: list[dict[str, str]] | None, user_message: str,
+    ) -> list[Message]:
+        """As últimas mensagens e o pedido, como a rota e o rótulo do índice as recebem."""
+        messages: list[Message] = []
+        if conversation_history:
+            # Nota técnica como `system` à parte, nunca rodapé do assistente
+            # (core.session.tool_note).
+            for msg in expand_tool_notes(conversation_history[-6:]):
+                role = MessageRole(msg["role"]) if msg["role"] in ("user", "assistant", "system") else MessageRole.USER
+                messages.append(Message(role=role, content=msg["content"]))
+
+        # Only append current message if not already the last in history
+        last_hist = conversation_history[-1] if conversation_history else None
+        if not last_hist or last_hist.get("content") != user_message or last_hist.get("role") != "user":
+            messages.append(Message(role=MessageRole.USER, content=user_message))
+        return messages
+
+    @staticmethod
+    def _config_rotulo() -> tuple[int, float]:
+        """``[indice] rotulo_max_tokens`` e ``rotulo_temperatura`` do neo.toml."""
+        from shared.ajustes import ajustes
+
+        config = ajustes().indice
+        return config.rotulo_max_tokens, config.rotulo_temperatura
+
+    async def rotular_indice(
+        self,
+        user_message: str,
+        conversation_history: list[dict[str, str]] | None,
+        data_indice: date,
+        *,
+        prazo_s: float,
+        por_partes: bool = False,
+        assuntos_preferencias: tuple[str, ...] = (),
+        arquivos: bool = False,
+    ) -> RotuloDoModelo:
+        """Rótulo do índice numa chamada própria ao modelo do classificador. Nunca levanta.
+
+        Recebe o mesmo histórico da rota e só o bloco do índice, sem o catálogo de tools.
+        ``prazo_s`` (``[indice] rotulo_prazo_s``) limita a chamada inteira. Prazo vencido,
+        falha do provedor e resposta vazia ou inválida deixam o rótulo ``None`` (falha
+        fechado), e ``falha`` diz qual foi. Cancelamento passa direto.
+        """
+        inicio = time.monotonic()
+        bruto, rotulo, falha = "", None, None
+        try:
+            opcoes = {"por_partes": True} if por_partes else {}
+            if assuntos_preferencias:
+                opcoes["assuntos_preferencias"] = assuntos_preferencias
+            if arquivos:
+                opcoes["arquivos"] = True
+            bruto = await asyncio.wait_for(
+                self._chamar_rotulo(user_message, conversation_history, data_indice, **opcoes), prazo_s,
+            )
+            rotulo = self._ler_rotulo(bruto)
+            if rotulo is None:
+                falha = "invalido" if bruto.strip() else "vazio"
+        except (asyncio.TimeoutError, TimeoutError):
+            falha = "prazo"
+        except Exception as exc:  # noqa: BLE001 — o rótulo nunca derruba quem o chamou
+            falha = type(exc).__name__
+        if falha:
+            logger.warning("Índice: rótulo sem resultado (%s)", falha)
+        return RotuloDoModelo(rotulo, bruto, round((time.monotonic() - inicio) * 1000, 1), falha)
+
+    async def _chamar_rotulo(
+        self,
+        user_message: str,
+        conversation_history: list[dict[str, str]] | None,
+        data_indice: date,
+        *,
+        por_partes: bool = False,
+        assuntos_preferencias: tuple[str, ...] = (),
+        arquivos: bool = False,
+    ) -> str:
+        """A chamada do rótulo, sem prazo nem tratamento: a resposta crua do modelo."""
+        max_tokens, temperatura = self._config_rotulo()
+        provider_name, model_name = await self._resolve_classifier()
+        provider = self.llm_router.get_provider(provider_name)
+        partes = _PARTES_DO_INDICE if por_partes else ""
+        catalogo = _ARQUIVOS_DO_INDICE if arquivos else ""
+        preferencias = ""
+        if assuntos_preferencias:
+            opcoes = json.dumps(assuntos_preferencias, ensure_ascii=False)
+            preferencias = (
+                "\nPreencha assuntos_preferencias com os assuntos realmente pertinentes à tarefa atual, "
+                "mesmo em N0. Use o significado do pedido, inclusive em outro idioma, e escolha apenas "
+                "rótulos específicos cuja ação ou entrega faça parte do pedido. Uma pergunta que só "
+                "explica um conceito não pede a ação correspondente. Se nenhum couber, devolva []. "
+                f"Assuntos disponíveis: {opcoes}.\n"
+            )
+        messages = [Message(
+            role=MessageRole.SYSTEM,
+            content=f"{_INDICE_SOMBRA}{catalogo}{partes}{preferencias}Data local de referência: {data_indice.isoformat()}.",
+        )]
+        messages.extend(self._mensagens_do_historico(conversation_history, user_message))
+        resposta = await provider.complete(
+            messages=messages,
+            tools=None,
+            model=model_name,
+            temperature=temperatura,
+            max_tokens=max_tokens,
+            disable_thinking=True,
+            teto_raciocinio=_teto_raciocinio(),
+            response_format=_schema_do_rotulo(
+                por_partes=por_partes, assuntos_preferencias=assuntos_preferencias,
+            ),
+        )
+        return resposta.get_content() or ""
+
+    @staticmethod
+    def _ler_rotulo(texto: str) -> RotuloIndice | None:
+        """O objeto ``indice`` da resposta (ou os campos soltos), validado; senão None."""
+        texto = (texto or "").strip()
+        inicio, fim = texto.find("{"), texto.rfind("}")
+        if inicio < 0 or fim <= inicio:
+            return None
+        try:
+            dados = json.loads(texto[inicio:fim + 1])
+        except ValueError:
+            return None
+        if not isinstance(dados, dict):
+            return None
+        if isinstance(dados.get("indice"), dict):
+            dados = dados["indice"]
+        try:
+            return RotuloIndice.model_validate(dados)
+        except ValidationError:
+            return None
 
     async def classify(
         self,
@@ -1069,6 +1363,9 @@ class IntentRouter:
         brain_note = self._skills_brain_note()
         if brain_note:
             base_prompt += f"\n\n{brain_note}"
+        catalogo = regra_catalogo_indexado()
+        if catalogo:
+            base_prompt += f"\n\n{catalogo}"
 
         # Estado emocional do Neo (§3.7 do modo-birra-plan). Bloco CONDICIONAL: só
         # existe quando ele está fora do repouso, então o caminho quente de todo
@@ -1087,16 +1384,22 @@ class IntentRouter:
             Message(role=MessageRole.SYSTEM, content=system_prompt),
         ]
 
-        # Add last few messages of history for context
-        if conversation_history:
-            for msg in conversation_history[-6:]:
-                role = MessageRole(msg["role"]) if msg["role"] in ("user", "assistant") else MessageRole.USER
-                messages.append(Message(role=role, content=msg["content"]))
-
-        # Only append current message if not already the last in history
-        last_hist = conversation_history[-1] if conversation_history else None
-        if not last_hist or last_hist.get("content") != user_message or last_hist.get("role") != "user":
-            messages.append(Message(role=MessageRole.USER, content=user_message))
+        messages.extend(self._mensagens_do_historico(conversation_history, user_message))
+        modo = modo_consulta(user_message)
+        if modo in {"anterior", "ultima", "atualizar", "contestar"} or is_conversation_recall_request(user_message):
+            respostas = [m["_message_id"] for m in (conversation_history or [])[-6:]
+                         if m.get("role") == "assistant" and m.get("_message_id")]
+            if respostas:
+                messages[0].content += (
+                    "\n\nSe o pedido se refere a uma consulta conjunta no chat, pode incluir `consulta_anterior` "
+                    "no JSON. Use modo `anterior` para a consulta anterior à que motiva o pedido, `ultima` para "
+                    "a última que vimos, `atualizar` para consultar o estado atual e `arquivo` para pedido sobre "
+                    "avisos ou outras sessões. Inclua o assunto se estiver claro. Para as falas que identificar, "
+                    "copie `referencia_id` e `referencia_trecho` (a conferência que dá o limite), e "
+                    "`ancora_id` e `ancora_trecho` (a resposta que comprova o que vimos). Os trechos são literais "
+                    "e os campos podem ser omitidos quando faltarem. IDs das respostas na ordem em que foram "
+                    "enviadas acima: " + ", ".join(respostas)
+                )
 
         try:
             # Classifier provider/model are configurable (neo-panel → intent
@@ -1243,6 +1546,7 @@ class IntentRouter:
             )
             decision = self._reject_classifier_file_authoring(decision, user_message)
             decision = self._reject_recall_shortcut(decision, user_message)
+            decision = self._reject_tool_as_program(decision)
             # Attach raw classifier response + the prompt/messages sent for later inspection
             decision.classifier_raw = raw_text
             decision.classifier_payload = {
@@ -1372,6 +1676,27 @@ class IntentRouter:
         """
         return {t.name for t in self.tool_registry.get_all() if t.execution == "client-side"}
 
+    def _valid_server_tool_names(self) -> set[str]:
+        """Nomes que o agente do SERVER_TOOL pode receber.
+
+        A mesma regra de ``ai_service._server_tool_toolset``: tool do registry que
+        ``server_tool_can_run`` aceita, sem as do Claude com a chave desligada e sem
+        as do Zion com a consulta desligada, mais as de liberação, que aquele trilho
+        acrescenta por fora do registry. Tool só do cérebro (``conversation_recall``,
+        ``wm_*``) não está no registry e fica de fora.
+        """
+        from core.claude_code import chave
+        from core.zion import visivel as zion_visivel
+        from modules.release.tools import RELEASE_TOOL_NAMES
+
+        return {
+            t.name
+            for t in self.tool_registry.get_all()
+            if server_tool_can_run(t.name, execution=getattr(t, "execution", None))
+            and (t.name not in chave.TOOLS or chave.ligado())
+            and zion_visivel(t.name)
+        } | set(RELEASE_TOOL_NAMES)
+
     def _format_tools(self, execution_type: str) -> str:
         """Format tool list for the system prompt.
 
@@ -1489,6 +1814,13 @@ class IntentRouter:
         if isinstance(raw_keywords, list):
             knowledge_keywords = [str(k).lower().strip() for k in raw_keywords if k] or None
 
+        raw_consulta = data.get("consulta_anterior")
+        consulta = {
+            key: value for key, value in raw_consulta.items()
+            if key in {"modo", "assunto", "referencia_id", "referencia_trecho", "ancora_id", "ancora_trecho"}
+            and isinstance(value, str)
+        } if isinstance(raw_consulta, dict) else None
+
         pipeline_plan = self._parse_pipeline_plan(data.get("pipeline_plan"), intent_map)
 
         speech_act = str(data.get("speech_act", "imperative")).lower().strip()
@@ -1508,6 +1840,11 @@ class IntentRouter:
         tool_name = data.get("tool_name")
         # Lido aqui porque as guardas abaixo zeram `tool_name`.
         pediu_navegador = tool_name == "browser_local_task"
+        from core.browser_local.gate import server_browser_requested
+
+        # A ferramenta escolhida não prova que o usuário pediu a tela dele.
+        # 66c0355f: uma continuação sem esse pedido ganhou visible=true por isso.
+        pediu_navegador_do_usuario = pediu_navegador and not server_browser_requested(user_message)
         tool_arguments = data.get("tool_arguments")
         raw_command = data.get("raw_command")
         if intent == IntentType.HOME_ASSISTANT:
@@ -1554,6 +1891,32 @@ class IntentRouter:
             logger.warning(
                 "Router: CLIENT_TOOL com tool_name desconhecido %r (fora do catálogo) — "
                 "rebaixando para DIRECT_RESPONSE",
+                tool_name,
+            )
+            intent = IntentType.DIRECT_RESPONSE
+            tool_name = None
+            tool_arguments = None
+            raw_command = None
+
+        # A mesma falha fechada no SERVER_TOOL: o agente desse trilho só recebe as
+        # tools que ele executa (`ai_service._server_tool_toolset`). Um nome fora
+        # dessa lista não chega ao agente, que então improvisa com outras tools.
+        # O classificador tira o nome do histórico, não da lista que recebeu. Sessão
+        # 690dd6ba (05/12, fai_20261205_ibeh): depois de um turno de recall, "não era
+        # essa conversa, procura outra" saiu SERVER_TOOL/`conversation_recall`, que
+        # só o cérebro tem. O agente chamou `search_pks` duas vezes e respondeu "não
+        # tenho acesso à ferramenta conversation_recall neste turno". Quem tem a tool
+        # é o cognitivo; o turno vai para ele.
+        if (
+            intent == IntentType.SERVER_TOOL
+            and tool_name
+            and tool_name != "agent"
+            and getattr(self, "tool_registry", None) is not None
+            and tool_name not in self._valid_server_tool_names()
+        ):
+            logger.warning(
+                "Router: SERVER_TOOL com tool_name %r fora do que esse trilho executa — "
+                "devolvendo ao cognitivo",
                 tool_name,
             )
             intent = IntentType.DIRECT_RESPONSE
@@ -1743,7 +2106,7 @@ class IntentRouter:
         # ESPECÍFICO (com extensão) que não apareceu em lugar nenhum da conversa é
         # quase sempre o classificador inventando um nome plausível em vez de admitir
         # que não sabe (sessão bd7a304d: "relatorio de financas em csv" virou
-        # `read_file("/Users/daniel/Desktop/relatorio.csv")` — arquivo que não existia
+        # `read_file("/Users/usuario/Desktop/relatorio.csv")` — arquivo que não existia
         # e nunca foi citado — o desktop travou ~2min30s tentando ler algo que não
         # existe). Comandos exploratórios (ls, find, df) não citam extensão → passam
         # direto. Path fundamentado (usuário disse o nome, ou apareceu no histórico,
@@ -1809,17 +2172,20 @@ class IntentRouter:
             intent=intent,
             confidence=float(data.get("confidence", 0.8)),
             tool_name=tool_name,
-            navegador_do_usuario=pediu_navegador,
+            navegador_do_usuario=pediu_navegador_do_usuario,
             tool_arguments=tool_arguments,
             explanation=data.get("explanation"),
             requires_approval=data.get("requires_approval", intent == IntentType.CLIENT_TOOL),
             raw_command=raw_command,
             needs_memory=data.get("needs_memory", True),
             knowledge_keywords=knowledge_keywords,
+            consulta_anterior=consulta,
             needs_plan=needs_plan or needs_plan_forced,
             tipo_tarefa=data.get("tipo_tarefa", "simples"),
+            pede_arquivo=data["pede_arquivo"] if isinstance(data.get("pede_arquivo"), bool) else None,
             onde=_onde(data.get("onde")),
             midia=_midia(data.get("midia")),
+            conjunto=_conjunto(data.get("conjunto")),
             skill_name=data.get("skill_name"),
             pipeline_plan=pipeline_plan,
             speech_act=speech_act,
@@ -1973,7 +2339,8 @@ class IntentRouter:
 
         if not chave.ligado():
             return decision
-        if not re.search(r"\bclaude\b", _strip_accents((user_message or "").lower())):
+        # "chamado": "abre a correção do chamado" também pertence ao cérebro (chamado_abrir).
+        if not re.search(r"\b(claude|chamados?)\b", _strip_accents((user_message or "").lower())):
             return decision
         logger.info(
             "Intent: %s → COGNITIVE (falou do Claude; conf=%.2f)",
@@ -2655,7 +3022,12 @@ class IntentRouter:
         return sum(1 for t in tokens if re.search(rf"\b{re.escape(t)}\b", text))
 
     def _fallback_classify(self, message: str) -> RoutingDecision:
-        """Keyword-based fallback when LLM is unavailable."""
+        """Rota quando o classificador não respondeu (provider fora, JSON ilegível).
+
+        Sempre o núcleo cognitivo. Os detectores abaixo só ajustam como ele recebe o
+        turno (memória, treino, música…). Nenhum ramo escolhe tool, skill ou comando:
+        sem o classificador, quem lê o pedido e decide a ação é o cérebro.
+        """
         # Training messages are never a tool call, regardless of keywords.
         if self._is_training_message(message):
             return self._training_decision(message)
@@ -2688,99 +3060,22 @@ class IntentRouter:
         if self._is_music_request(message):
             return self._music_decision(message)
 
-        text = (message or "").lower()
-        # Normalize accents
-        for src, dst in {
-            "á": "a", "à": "a", "â": "a", "ã": "a",
-            "é": "e", "ê": "e", "í": "i",
-            "ó": "o", "ô": "o", "õ": "o",
-            "ú": "u", "ç": "c",
-        }.items():
-            text = text.replace(src, dst)
-
-        # Client-side indicators
-        client_tokens = [
-            "arquivos", "files", "pastas", "folders", "diretorio", "directory",
-            "downloads", "desktop", "home", "disco", "disk", "espaco", "space",
-            "tamanho", "size", "processos", "processes", "versao", "version",
-            "conteudo", "listar", "lista", "mostra", "terminal", "comando",
-        ]
-        # Multi-step file task: "leia ... e crie" or "ler ... escrever"
-        file_read_write = (
-            ("leia" in text or "ler" in text or "leia" in text or "read" in text)
-            and ("crie" in text or "escreva" in text or "criar" in text or "write" in text or "salve" in text)
-        )
-        if file_read_write:
-            return RoutingDecision(
-                intent=IntentType.CLIENT_TOOL,
-                confidence=0.7,
-                explanation="Fallback: leitura + escrita de arquivos detectada",
-                requires_approval=False,
-                needs_plan=True,
-            )
-        if self._token_hits(text, client_tokens) >= 2:
-            return RoutingDecision(
-                intent=IntentType.CLIENT_TOOL,
-                confidence=0.6,
-                raw_command='ls -la "$HOME"',
-                explanation="Fallback: detectado pedido de operação local",
-                requires_approval=True,
-            )
-
-        # Home Assistant indicators (smart-home control/query). Checked before
-        # the weather/server block so "qual a temperatura do termostato" and
-        # control phrases ("acende a luz") don't fall into weather.
-        ha_strong_nouns = [
-            "luz", "luzes", "lampada", "tomada", "interruptor", "termostato",
-            "persiana", "cortina", "cena", "cinema", "home assistant", "automacao", "script",
-        ]
-        ha_control_verbs = [
-            "acende", "acender", "apaga", "apagar", "liga", "ligar",
-            "desliga", "desligar", "ativa", "ativar", "abre", "abrir",
-            "fecha", "fechar", "ajusta", "ajustar",
-        ]
-        ha_rooms = ["sala", "quarto", "cozinha", "garagem", "casa", "banheiro", "escritorio"]
-        has_ha_noun = self._token_hits(text, ha_strong_nouns) >= 1
-        has_ha_verb = self._token_hits(text, ha_control_verbs) >= 1
-        has_room = self._token_hits(text, ha_rooms) >= 1
-        if has_ha_noun or (has_ha_verb and has_room):
-            return RoutingDecision(
-                intent=IntentType.HOME_ASSISTANT,
-                confidence=0.6,
-                skill_name="home_assistant",
-                explanation="Fallback: detectado controle/consulta da casa inteligente (Home Assistant)",
-            )
-
-        # Server-side indicators
-        server_tokens = [
-            "clima", "tempo", "weather", "temperatura", "previsao",
-            "cotacao", "dolar", "bitcoin", "busca", "search", "pesquisa",
-        ]
-        if self._token_hits(text, server_tokens) >= 1:
-            return RoutingDecision(
-                intent=IntentType.SERVER_TOOL,
-                confidence=0.5,
-                explanation="Fallback: detectado pedido de dados externos",
-            )
-
-        # WhatsApp indicators
-        whatsapp_tokens = [
-            "whatsapp", "wpp", "zap", "mensagem", "mensagens",
-            "manda", "mandar", "envia", "enviar", "texto",
-            "contato", "telefone", "celular",
-        ]
-        if self._token_hits(text, whatsapp_tokens) >= 1:
-            return RoutingDecision(
-                intent=IntentType.WHATSAPP_MESSAGING,
-                confidence=0.7,
-                skill_name="whatsapp_messaging",
-                explanation="Fallback: detectado pedido via WhatsApp",
-            )
-
+        # Sem classificador, quem escolhe a ação é o cérebro (fai_20261209_4khj).
+        # Aqui havia ramos por palavra-chave que escolhiam a ação sozinhos: um
+        # `ls -la "$HOME"` fixo para pedido "local", a skill de WhatsApp para
+        # "manda"/"envia"/"texto", busca na web para "tempo"/"busca" e a skill de
+        # casa para "luz"/"liga". Nos diários de prod (até 09/12/2026) o WhatsApp
+        # acertou 0 de 4 ("faz um relatório… e envia para o meu email"), os dados
+        # externos 0 de 3 ("abre o mercadolivre e pesquisa…"), o comando fixo 0 de 1
+        # (session-3ae88152, card de permissão para um `ls` que não respondia o
+        # pedido). A casa acertou 9 de 9, mas ia direto à skill com efeito, sem a
+        # trava do `_bias_to_brain`. O cérebro lê o pedido inteiro, tem
+        # `run_command`, busca, navegador e aciona as skills por
+        # `[[HANDOFF:home_assistant]]` / WhatsApp com o estado da casa no prompt.
         decision = RoutingDecision(
             intent=IntentType.DIRECT_RESPONSE,
             confidence=0.5,
-            explanation="Fallback: resposta direta",
+            explanation="Fallback: resposta direta (classificador indisponível; o cérebro escolhe a ação)",
         )
         self._apply_memory_heuristics(decision, message)
         return decision
@@ -2901,6 +3196,39 @@ class IntentRouter:
         decision.requires_approval = False
         decision.needs_memory = True
         decision.explanation = f"classificação descartada: {motivo}"
+        return decision
+
+    @staticmethod
+    def _reject_tool_as_program(decision: RoutingDecision) -> RoutingDecision:
+        """Comando que chama ferramenta do Neo como programa não vai ao shell.
+
+        Sessão 818af8d0: o pedido citava ``wm_read`` e o classificador montou
+        ``wm_read ficha.txt && cat ficha.txt``, que abriu card de permissão no Mac e
+        saiu com 127. Quem tem a ferramenta é o cognitivo. Sem plano e sem cascata:
+        os dois partiriam do mesmo pedido para escrever outro comando.
+        """
+        args = decision.tool_arguments if isinstance(decision.tool_arguments, dict) else {}
+        nome = ferramenta_como_programa(decision.raw_command) or ferramenta_como_programa(
+            args.get("command")
+        )
+        if nome is None:
+            return decision
+        logger.warning(
+            "[Router] comando descartado: %r é ferramenta do Neo, não programa de shell "
+            "— caindo no cognitivo. comando=%.160s",
+            nome, decision.raw_command or args.get("command"),
+        )
+        decision.intent = IntentType.DIRECT_RESPONSE
+        decision.tool_name = None
+        decision.tool_arguments = None
+        decision.raw_command = None
+        decision.requires_approval = False
+        decision.needs_plan = False
+        decision.pipeline_plan = None
+        decision.needs_memory = True
+        decision.explanation = (
+            f"classificação descartada: `{nome}` é ferramenta do Neo, não comando de terminal"
+        )
         return decision
 
     @staticmethod

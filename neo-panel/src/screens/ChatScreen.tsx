@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../ui/Icon';
+import NeoMark from '../ui/NeoMark';
 import ChatMessageBubble from '../ChatMessageBubble';
 import {
   streamChat,
@@ -38,7 +39,14 @@ function humanSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function loadOrCreateSessionId(): string {
+  // `/chat?session=<id>` abre uma conversa específica (ex.: a de uma tarefa da
+  // agenda, pelo "Abrir conversa"). Não vira a conversa guardada do painel: sem o
+  // parâmetro, o chat volta para a de sempre.
+  const pedida = new URLSearchParams(window.location.search).get('session');
+  if (pedida && UUID_RE.test(pedida)) return pedida;
   const existing = localStorage.getItem(SESSION_STORAGE_KEY);
   if (existing) return existing;
   const created = crypto.randomUUID();
@@ -133,6 +141,7 @@ const ChatScreen = () => {
             content: evt.data.content || '',
             messageType: 'text',
             files: evt.data.files,
+            delivery: evt.data.delivery,
           })];
         });
         break;
@@ -189,6 +198,7 @@ const ChatScreen = () => {
             messageType: mission ? 'mission' : (evt.data.success ? 'result' : 'error'),
             mission,
             files: evt.data.files,
+            delivery: evt.data.delivery,
           })];
         });
         break;
@@ -374,7 +384,7 @@ const ChatScreen = () => {
             <div className="chat-empty">Carregando conversa…</div>
           ) : messages.length === 0 ? (
             <div className="chat-empty">
-              <div className="chat-empty-icon">🤖</div>
+              <NeoMark className="chat-empty-icon" size={56} />
               <h2>Olá! Sou o Neo</h2>
               <p>Fale comigo direto por aqui — mesmo agente do neo-desktop-tauri.</p>
             </div>

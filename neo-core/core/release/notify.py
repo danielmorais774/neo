@@ -31,7 +31,19 @@ _ACTIONS = [
 _CONFIG = {"persistent": True, "position": "bottom_right", "play_sound": True}
 
 
+def _classe_do_card() -> str:
+    """``liberacao`` (fura janela, silêncio e ausência) ou, desligada, ``awaits_owner``."""
+    try:
+        from shared.ajustes import ajustes
+
+        return "liberacao" if ajustes().liberacao.card_fura_silencio else "awaits_owner"
+    except Exception:  # noqa: BLE001
+        return "liberacao"
+
+
 def _titulo(row: ReleaseRequest) -> str:
+    if getattr(row, "tool", None) == "email_watch_rule":
+        return "Alterar uma regra do vigia?"
     campos = ", ".join(_rotulo_curto(c) for c in (row.campos or [])) or "um dado"
     return f"Liberar {campos}?"
 
@@ -42,6 +54,8 @@ def _rotulo_curto(campo: str) -> str:
 
 
 def _corpo(row: ReleaseRequest, preview: str = "") -> str:
+    if getattr(row, "tool", None) == "email_watch_rule":
+        return f"{row.finalidade}\n{preview}"
     linhas: list[str] = []
     campos = ", ".join(_rotulo_curto(c) for c in (row.campos or [])) or "—"
     linhas.append(f"Dado: {campos}")
@@ -78,26 +92,21 @@ def _corpo(row: ReleaseRequest, preview: str = "") -> str:
     return "\n".join(linhas)
 
 
-async def _push(db: Any, user_id: UUID, mensagem: dict) -> int:
-    """Empurra a mensagem para todos os aparelhos vivos do dono. Nunca levanta."""
-    try:
-        from core.notifications.device_notif_broadcaster import (
-            get_device_notif_broadcaster,
-        )
+async def _push(db: Any, user_id: UUID, mensagem: dict, *, notification_class: str) -> int:
+    """Empurra a mensagem aos aparelhos vivos do dono, pelo portão de atenção. Nunca levanta.
 
-        broadcaster = get_device_notif_broadcaster()
-        devices = await db.get_connected_devices(user_id)
-        enviados: set[str] = set()
-        for device in devices:
-            for chave in (device.device_id, device.ws_connection_id):
-                if chave and chave not in enviados:
-                    if await broadcaster.send_notification(chave, mensagem):
-                        enviados.add(chave)
-        return len(enviados)
+    Só WebSocket por aparelho, como sempre foi (a liberação nunca usou o broker).
+    Segurada pelo portão = 0 aparelhos agora; sai no contato da volta.
+    """
+    from core.notifications.delivery import deliver
+
+    try:
+        d = await deliver(db, user_id, mensagem, notification_class=notification_class,
+                          broker=None, devices=True)
+        return d.sent
     except Exception:  # noqa: BLE001 — sem WS a linha ainda está no banco
         logger.exception("[release] falha ao empurrar notificação")
         return 0
-
 
 def build_decision_announcer(db: Any) -> Any:
     """Devolve ``async (row) -> None``: a decisão aparece no chat da sessão.
@@ -147,6 +156,7 @@ def build_decision_announcer(db: Any) -> Any:
                     "payload": payload,
                     "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
                 },
+                notification_class="result",
             )
         except Exception:  # noqa: BLE001 — o aviso é conveniência, não a decisão
             logger.exception("[release] falha ao anunciar decisão de %s", row.id)
@@ -188,6 +198,7 @@ def build_text_announcer(db: Any) -> Any:
                     "payload": payload,
                     "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
                 },
+                notification_class="result",
             )
         except Exception:  # noqa: BLE001
             logger.exception("[release] falha ao publicar continuação de %s", row.id)
@@ -202,13 +213,16 @@ def build_release_notifier(db: Any) -> Any:
         titulo, corpo = _titulo(row), _corpo(row, preview)
         payload = {
             "release_id": str(row.id),
+            # A conversa do pedido: o portão reconhece que ele está esperando
+            # (`delivery._awaited`) e o desktop prende o card à conversa.
+            "session_id": str(row.session_id) if row.session_id else "",
             "campos": list(row.campos or []),
             "destino": row.destino,
             "destino_tipo": row.destino_tipo,
             "finalidade": row.finalidade,
             "origem": row.origem,
             "origem_ref": row.origem_ref,
-            "evidencia": (row.origem_evidencia or "")[:300],
+            "evidencia": "" if getattr(row, "tool", None) == "email_watch_rule" else (row.origem_evidencia or "")[:300],
             "risco": row.risco,
             "preview": (preview or "")[:600],
             "expira_em": row.expires_at.isoformat() if row.expires_at else None,
@@ -235,7 +249,7 @@ def build_release_notifier(db: Any) -> Any:
             "config": _CONFIG,
             "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
         }
-        enviados = await _push(db, user_id, mensagem)
+        enviados = await _push(db, user_id, mensagem, notification_class=_classe_do_card())
         logger.info(
             "[release] card do pedido %s entregue a %d aparelho(s)", row.id, enviados
         )

@@ -5,7 +5,7 @@ rodadas: 12 delas repetindo a mesma chamada, e a última, sem tools e sem aviso,
 devolvendo só "\\n\\n". Estes testes fixam o que mudou:
 
 * a rodada sem tools leva um aviso de que as tools acabaram;
-* resposta só com espaço volta como vazia (o chamador aplica o fallback);
+* resposta só com espaço, depois de tool, vira a resposta de recurso do código;
 * a chamada repetida mostra ao modelo O QUE ele repetiu e o resultado que deu;
 * rodadas seguidas só com repetição encerram o turno com o aviso;
 * o lote de chamadas é decidido junto, então a contaminação de uma chamada não
@@ -29,11 +29,13 @@ from core.authority import (
     reset_authority,
 )
 from core.cognitive import cognitive_tools_for
+from core.entrega.turno import SEM_CONCLUSAO_PREFIXO
 from modules.desktop.ai_service import (
     AIService,
     _AVISO_FIM_DAS_RODADAS,
     _aviso_de_repeticao,
 )
+from modules.desktop.tools import DESKTOP_TOOLS
 from shared import ToolCall, ToolResult
 from shared.types import Message, MessageRole
 
@@ -136,8 +138,28 @@ async def test_turno_sem_tools_nao_ganha_aviso():
 
 
 @pytest.mark.asyncio
-async def test_resposta_so_com_espaco_volta_vazia():
-    """O "\\n\\n" da session-3229310a virava bolha em branco: agora é vazio."""
+async def test_busca_local_explicita_nao_aceita_arquivo_lembrado_sem_busca():
+    class Provider:
+        async def complete(self, *, tools, tool_choice, **kwargs):
+            assert [t.name for t in tools] == ["buscar_arquivos"]
+            assert tool_choice == "required"
+            return _Resp(content="Encontrei o PDF em outro turno.")
+
+    executor = _Executor()
+    busca = next(t for t in DESKTOP_TOOLS if t.name == "buscar_arquivos")
+    resposta = await _svc()._run_cognitive_tool_loop(
+        provider=Provider(), messages=[Message(role=MessageRole.USER, content="procure meu PDF")],
+        req_model=None, model_name="m", provider_name="p",
+        tools=[*cognitive_tools_for(uuid4()), busca], tool_executor=executor, slog=None, trace=None,
+        primeira_tool="buscar_arquivos",
+    )
+    assert "não chegou a executar" in resposta
+    assert executor.calls == []
+
+
+@pytest.mark.asyncio
+async def test_resposta_so_com_espaco_depois_de_tool_vira_resposta_de_recurso():
+    """O "\\n\\n" da session-3229310a virava bolha em branco: agora o código conta o que rodou."""
     svc = _svc(max_rounds=1)
     provider = _Provider([
         _Resp(tool_calls=[_bash("1")]),
@@ -145,7 +167,8 @@ async def test_resposta_so_com_espaco_volta_vazia():
         _Resp(content="\n\n"),  # a retentativa de resposta vazia
     ])
     out = await _rodar(svc, provider, _Executor())
-    assert out == ""
+    assert out.startswith(SEM_CONCLUSAO_PREFIXO)
+    assert "search_pks" in out
 
 
 # ── chamada repetida ────────────────────────────────────────────────────────
@@ -194,9 +217,21 @@ async def test_chamada_repetida_nao_roda_e_mostra_o_que_repetiu():
     assert "(1, 'Índia')" in resultado
 
 
+def _sem_troca_de_fonte(monkeypatch):
+    """Fim por repetição quando não há outra fonte: a troca (`search_pks` é da
+    família `memoria`) tem teste próprio em tests/test_troca_de_fonte.py."""
+    import modules.desktop.ai_service as ai
+    from shared.ajustes import ajustes
+
+    base = ajustes()
+    cfg = base.model_copy(update={"cerebro": base.cerebro.model_copy(update={"trocas_de_fonte_max": 0})})
+    monkeypatch.setattr(ai, "ajustes", lambda: cfg)
+
+
 @pytest.mark.asyncio
-async def test_repeticao_seguida_encerra_com_aviso():
+async def test_repeticao_seguida_encerra_com_aviso(monkeypatch):
     """3 rodadas seguidas só com a mesma chamada → a 4ª vai sem tools."""
+    _sem_troca_de_fonte(monkeypatch)
     svc = _svc()
     execu = _Executor()
     provider = _Provider([
@@ -350,3 +385,65 @@ async def test_loop_julga_o_lote_com_a_contaminacao_de_antes_dele():
         assert a.tainted is True
     finally:
         reset_authority(token)
+
+
+@pytest.mark.asyncio
+async def test_o_codigo_rele_so_o_anexo_sem_evidencia_no_fim_das_rodadas():
+    from core.files.tools import FILE_TOOLS
+
+    svc = _svc(max_rounds=1)
+    tool = next(tool for tool in FILE_TOOLS if tool.name == "file_olhar")
+    provider = _Provider([
+        _Resp(tool_calls=[ToolCall(name="file_olhar", arguments={"file_id": "a", "pergunta": "Leia."})]),
+        _Resp(content="Já li todas."),
+        _Resp(content="Li a primeira imagem."),
+    ])
+
+    class Executor(_Executor):
+        async def execute_tool_call(self, call):
+            if call.arguments.get("file_id") == "a":
+                self._result = {"imagens": 1, "arquivos": [{"file_id": "a"}]}
+            else:
+                self._result = {"imagens": 0, "arquivos": [], "falhas": [{"file_id": "b"}]}
+            return await super().execute_tool_call(call)
+
+    executor = Executor()
+    pendentes = {"a": "primeira.png", "b": "outra.png"}
+    saida = await svc._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Leia.")],
+        req_model=None, model_name="m", provider_name="p",
+        tools=[tool], tool_executor=executor, slog=None, trace=None,
+        pedido="Leia.", imagens_pendentes=pendentes,
+    )
+
+    assert saida == "Li a primeira imagem."
+    assert executor.calls == [
+        ("file_olhar", {"file_id": "a", "pergunta": "Leia."}),
+        ("file_olhar", {"file_ids": ["b"], "pergunta": "Leia."}),
+    ]
+    assert pendentes == {"b": "outra.png"}
+    assert "outra.png" in provider.rodadas[-1][-1].content
+
+
+@pytest.mark.asyncio
+async def test_busca_com_outra_consulta_e_mesmos_resultados_conta_como_repeticao():
+    from modules.web_search.tools import WEB_SEARCH_TOOLS
+
+    svc = _svc(max_rounds=3)
+    tool = next(tool for tool in WEB_SEARCH_TOOLS if tool.name == "web_search")
+    provider = _Provider([
+        _Resp(tool_calls=[ToolCall(name="web_search", arguments={"query": "inventário local"})]),
+        _Resp(tool_calls=[ToolCall(name="web_search", arguments={"query": "itens do inventário"})]),
+        _Resp(content="A fonte confirmou o inventário."),
+    ])
+    executor = _Executor({"results": [{"url": "https://example.com/inventario", "snippet": "Cinco itens"}]})
+    trace = []
+    saida = await svc._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Confira.")],
+        req_model=None, model_name="m", provider_name="p",
+        tools=[tool], tool_executor=executor, slog=None, trace=None, tool_trace=trace,
+    )
+
+    assert saida == "A fonte confirmou o inventário."
+    assert len(executor.calls) == 2 and len(trace) == 1
+    assert "mesmos resultados" in provider.rodadas[-1][-1].content

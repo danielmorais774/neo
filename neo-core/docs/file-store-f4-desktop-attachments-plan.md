@@ -308,7 +308,7 @@ corrigidos; suíte: **945 passando** (+6 testes).
 ### 🔴 Follow-up virava leitura de arquivo inventado no disco do usuário
 
 Turno 2 (*"de qual instituição de ensino?"*, sem reanexar) foi classificado como
-`CLIENT_TOOL` / `read_file` com `path=/Users/daniel/Downloads/form.html` —
+`CLIENT_TOOL` / `read_file` com `path=/Users/usuario/Downloads/form.html` —
 **caminho que não existe** (o arquivo real estava em `~/Documents`), confiança
 1.0, sem aprovação. O classificador confabulou o path a partir do nome que viu no
 histórico.

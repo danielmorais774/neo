@@ -201,7 +201,7 @@ async def corpo(ev, cmd):
     confere("...e o fim de um enunciado recortado também", b.get("achados", 0) >= 1, str(b)[:160])
     avisos = s.get("avisos") or []
     confere("sem aviso na página, a barra do topo não vira aviso",
-            not any("Fale com mediador" in (a.get("texto") or "") for a in avisos), str(avisos)[:200])
+            not any("Fale com o suporte" in (a.get("texto") or "") for a in avisos), str(avisos)[:200])
     for caso, rotulo in (("1", "com aria-live"), ("2", "só a camada fixed")):
         await abrir(url("lista-recortada-e-aviso.html") + f"?aviso={caso}", 1600, 1000)
         s = await snap()

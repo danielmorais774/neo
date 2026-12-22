@@ -80,6 +80,7 @@
 <body>
 <header>
   <div class="brand"><span class="dot"></span> neo-voice</div>
+  <a href="/config" style="color:inherit">Configuração de voz</a>
   <div class="pills">
     <div id="pill-ws" class="pill"><span class="s"></span> WS <b id="ws-state">off</b></div>
     <div id="pill-stt" class="pill"><span class="s"></span> STT <b id="stt-state">—</b></div>
@@ -109,6 +110,14 @@
       </button>
       <div class="meter"><i id="meter"></i></div>
       <div id="hint" class="hint">Clique no microfone e comece a falar.</div>
+      <label><input id="capture-preview" type="checkbox"> Ouvir o áudio enviado ao transcritor</label>
+    </div>
+    <div id="voice-comparison" class="card" hidden>
+      <div>Último trecho recebido</div>
+      <audio id="capture-audio" controls preload="none" style="width:100%"></audio>
+      <div class="hint" id="capture-text"></div>
+      <button class="btn" id="compare-audio" type="button">Comparar com OpenRouter</button>
+      <div class="hint" id="comparison-text" role="status"></div>
     </div>
     <div class="live">
       <div class="lbl">Ao vivo</div>
@@ -174,14 +183,15 @@
 </main>
 
 <footer>
-  STT (Parakeet v3) + TTS (Qwen3-TTS) processados no PC gamer na GPU. Mic exige
-  <code>http://localhost:5002</code> (contexto seguro).
+  A rota de STT aparece no topo. Este painel exibe transcrições. Para conversar com o Neo,
+  use o Modo Live do Desktop.
 </footer>
 
 <script>
 const $ = (id)=>document.getElementById(id);
 const TARGET_SR = 16000, CHUNK = 1600;
 let ws=null, ctx=null, stream=null, node=null, src=null, recording=false;
+let stopTimer=null;
 
 // ---- tabs ----
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
@@ -196,8 +206,10 @@ async function loadHealth(){
   try{
     const h = await (await fetch('/health')).json();
     const e=h.engine||{}, t=h.tts||{};
-    const sttOk=e.on_gpu===true;
-    $('stt-state').textContent = sttOk?(e.gpu||'GPU'):(e.error?'offline':'cpu');
+    // o selo mostra quem recebe a PROXIMA fala, nao so o engine do PC gamer
+    const next=h.stt_route&&h.stt_route.next;
+    const sttOk=next?true:e.on_gpu===true;
+    $('stt-state').textContent = next?sttName(next):(sttOk?(e.gpu||'GPU'):(e.error?'offline':'cpu'));
     $('pill-stt').className='pill '+(sttOk?'ok':'bad');
     const ttsOk = t && t.status==='ok';
     $('tts-state').textContent = ttsOk?(t.gpu?'GPU':'ok'):(t.error?'offline':(t.status||'—'));
@@ -224,6 +236,27 @@ async function loadHealth(){
 }
 loadHealth(); setInterval(loadHealth, 8000);
 
+function sttName(src){ return ({'local':'PC gamer','local-cpu':'LXC CPU','local-phone':'celular','openrouter':'OpenRouter'})[src]||src; }
+function sttMeta(m){
+  const sec=(ms)=>(ms/1000).toFixed(2).replace('.',',')+' s', out=[];
+  if(m.asr_engine) out.push(sttName(m.asr_engine));
+  if(m.asr_model) out.push(m.asr_model);
+  if(m.end_reason) out.push(({silence:'silêncio',smart_turn:'Smart Turn',max_pause:'pausa máxima',max_duration:'duração máxima',flush:'fechamento manual',silence_fallback:'reserva por silêncio'})[m.end_reason] || m.end_reason);
+  if(m.stt_ms!=null) out.push('⚡ transcreveu em '+sec(m.stt_ms));
+  else if(m.infer_ms) out.push('⚡ '+Math.round(m.infer_ms)+'ms');
+  if(m.audio_seconds) out.push('fala de '+String(m.audio_seconds).replace('.',',')+' s');
+  if(m.on_gpu) out.push('GPU');
+  if(m.correction_status) {
+    const labels = {applied:'texto corrigido', suggested:'sugestões disponíveis', kept:'texto preservado', rejected:'trocas descartadas',
+      no_candidates:'sem variante cadastrada', missing_key:'chave ausente', failed:'falhou'};
+    const label = labels[m.correction_status] || m.correction_status;
+    const reviewed = m.correction_model || m.correction_status === 'failed' || m.correction_status.startsWith('http_');
+    const duration = reviewed && m.correction_ms != null ? ' em '+sec(m.correction_ms) : '';
+    out.push('LLM: '+label+duration);
+  }
+  return escapeHtml(out.join('  ·  '));
+}
+
 function escapeHtml(s){ return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 /* =========================== STT =========================== */
@@ -246,62 +279,269 @@ function makeResampler(inRate){
 }
 let pend=[], pendLen=0, resample=null;
 function f2i(x){ x=Math.max(-1,Math.min(1,x)); return x<0?x*32768:x*32767; }
-function onFrame(f){
-  let s=0; for(let i=0;i<f.length;i++) s+=f[i]*f[i];
-  $('meter').style.width=Math.min(100,Math.sqrt(s/f.length)*320)+'%';
-  const r=resample(f); pend.push(r); pendLen+=r.length;
-  while(pendLen>=CHUNK){
-    const out=new Int16Array(CHUNK); let filled=0;
-    while(filled<CHUNK){ const head=pend[0],need=CHUNK-filled;
-      if(head.length<=need){ for(let i=0;i<head.length;i++) out[filled+i]=f2i(head[i]); filled+=head.length; pend.shift(); }
-      else { for(let i=0;i<need;i++) out[filled+i]=f2i(head[i]); pend[0]=head.subarray(need); filled+=need; } }
-    pendLen-=CHUNK; if(ws&&ws.readyState===1) ws.send(out.buffer);
+function sendSamples(count) {
+  const output = new Int16Array(count);
+  let filled = 0;
+  while (filled < count) {
+    const head = pend[0], used = Math.min(head.length, count - filled);
+    for (let i = 0; i < used; i++) output[filled + i] = f2i(head[i]);
+    filled += used;
+    if (used === head.length) pend.shift();
+    else pend[0] = head.subarray(used);
   }
+  pendLen -= count;
+  ws.send(output.buffer);
 }
+function onFrame(f) {
+  if (!recording || !f.length || ws?.readyState !== WebSocket.OPEN) return;
+  let sum = 0;
+  for (const sample of f) sum += sample * sample;
+  $('meter').style.width = Math.min(100, Math.sqrt(sum / f.length) * 320) + '%';
+  const frame = resample(f);
+  if (frame.length) {
+    pend.push(frame);
+    pendLen += frame.length;
+  }
+  while (pendLen >= CHUNK) sendSamples(CHUNK);
+}
+
 function setLive(t){ $('live').innerHTML=(t?escapeHtml(t):'')+'<span class="cursor"></span>'; }
 function clearLive(){ $('live').innerHTML='<span class="cursor" style="display:none"></span>'; }
-function addItem(text,meta,cls){
+function addItem(text,meta,cls,original,suggestions){
   const box=$('items'); const e=box.querySelector('.empty'); if(e) e.remove();
   const d=document.createElement('div'); d.className='item'+(cls?' '+cls:'');
   d.innerHTML='<div class="t">'+escapeHtml(text)+'</div>'+(meta?'<div class="m">'+meta+'</div>':'');
+  if(original && original.trim() !== text){
+    const details=document.createElement('details');
+    const label=document.createElement('summary');
+    label.textContent='Texto original';
+    details.append(label, document.createTextNode(original));
+    d.appendChild(details);
+  }
+  if(suggestions?.length){
+    const details=document.createElement('details');
+    const label=document.createElement('summary');
+    const list=document.createElement('ul');
+    label.textContent='Sugestões do LLM';
+    for(const suggestion of suggestions){
+      const item=document.createElement('li');
+      item.textContent=suggestion.from+' → '+suggestion.to;
+      list.appendChild(item);
+    }
+    details.append(label,list);
+    d.appendChild(details);
+  }
   box.appendChild(d); box.scrollTop=box.scrollHeight;
 }
 $('mic').addEventListener('click',()=> recording?stopRec():startRec());
-$('clear-stt').addEventListener('click',()=>{ $('items').innerHTML='<div class="empty">Nada ainda — fale algo.</div>'; });
+$('clear-stt').addEventListener('click',()=>{
+  $('items').innerHTML='<div class="empty">Nada ainda — fale algo.</div>';
+  clearAudioPreview();
+});
 
-async function startRec(){
-  if(!navigator.mediaDevices?.getUserMedia){ $('hint').textContent='Navegador sem getUserMedia (use localhost/https).'; return; }
-  try{
-    ws=new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws/panel');
-    ws.binaryType='arraybuffer';
-    ws.onopen=()=>{ $('ws-state').textContent='on'; $('pill-ws').className='pill ok'; startAudio(); };
-    ws.onclose=()=>{ $('ws-state').textContent='off'; $('pill-ws').className='pill'; };
-    ws.onerror=()=>{ $('hint').textContent='Erro de WebSocket.'; };
-    ws.onmessage=(ev)=>{ let m; try{m=JSON.parse(ev.data)}catch(_){return}
-      if(m.type==='partial') setLive(m.text);
-      else if(m.type==='final'){ clearLive(); const meta=(m.infer_ms?'⚡ '+Math.round(m.infer_ms)+'ms':'')+(m.on_gpu?'  ·  GPU':''); addItem(m.text,meta); }
-      else if(m.type==='response') addItem(m.text,'neo','resp');
+const droppedHint = {
+  too_short: 'A fala foi curta demais para transcrever.',
+  wakeword_echo: 'A captura continha apenas o chamado do Neo.',
+  empty: 'O transcritor não retornou texto.',
+};
+let displayedFinal = false;
+let lastCaptureIssue = '';
+let previewPcm = null, previewUrl = null;
+
+function clearAudioPreview() {
+  previewPcm = null;
+  $('capture-audio').removeAttribute('src');
+  $('capture-audio').load();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  $('voice-comparison').hidden = true;
+}
+
+function showAudioPreview(pcm, final) {
+  clearAudioPreview();
+  previewPcm = pcm;
+  const wav = new DataView(new ArrayBuffer(44));
+  for (const [offset, tag] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']]) {
+    for (let i = 0; i < 4; i++) wav.setUint8(offset + i, tag.charCodeAt(i));
+  }
+  wav.setUint32(4, 36 + pcm.byteLength, true);
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, TARGET_SR, true);
+  wav.setUint32(28, TARGET_SR * 2, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  wav.setUint32(40, pcm.byteLength, true);
+  previewUrl = URL.createObjectURL(new Blob([wav, pcm], {type:'audio/wav'}));
+  $('capture-audio').src = previewUrl;
+  $('capture-text').textContent = 'Texto bruto · ' + (final.raw_text || '∅');
+  const tooLong = pcm.byteLength > 20 * TARGET_SR * 2;
+  $('compare-audio').disabled = tooLong;
+  $('comparison-text').textContent = tooLong
+    ? 'Use uma fala de até 20 segundos para comparar.' : 'Ao comparar, este áudio será enviado ao OpenRouter.';
+  $('voice-comparison').hidden = false;
+}
+
+$('compare-audio').addEventListener('click', async () => {
+  const pcm = previewPcm;
+  if (!pcm) return;
+  $('compare-audio').disabled = true;
+  $('comparison-text').textContent = 'Transcrevendo a mesma fala no OpenRouter…';
+  try {
+    const response = await fetch('/api/voice/config/test-transcription?raw=true', {
+      method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:pcm
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Falha na comparação.');
+    if (pcm === previewPcm) {
+      $('comparison-text').textContent = data.asr_model + ' · ' + (data.raw_text || '∅');
+    }
+  } catch (error) {
+    if (pcm === previewPcm) $('comparison-text').textContent = error.message;
+  } finally {
+    if (pcm === previewPcm) $('compare-audio').disabled = false;
+  }
+});
+
+async function startRec() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('hint').textContent = 'Microfone indisponível. Abra o painel em localhost ou HTTPS.';
+    return;
+  }
+  $('mic').disabled = true;
+  displayedFinal = false;
+  lastCaptureIssue = '';
+  clearAudioPreview();
+  $('hint').textContent = 'Conectando ao microfone…';
+  try {
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)({sampleRate: TARGET_SR});
+    ctx = audioContext;
+    const ready = audioContext.resume().then(() => null, error => error);
+    const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const query = $('capture-preview').checked ? '?audio_preview=1' : '';
+    const socket = new WebSocket(wsProtocol + '//' + location.host + '/ws/panel' + query);
+    socket.binaryType = 'arraybuffer';
+    let pendingPreview = null;
+    ws = socket;
+    socket.onopen = async () => {
+      $('ws-state').textContent = 'on';
+      $('pill-ws').className = 'pill ok';
+      try {
+        const resumeError = await ready;
+        if (resumeError) throw resumeError;
+        if (ws === socket) await startAudio(socket, audioContext);
+      } catch (error) {
+        finishCapture(socket, 'Falha ao abrir o microfone: ' + error.message);
+      }
     };
-  }catch(e){ $('hint').textContent='Falha ao conectar: '+e.message; }
+    socket.onclose = () => {
+      if (ws === socket) finishCapture(socket, 'A conexão com o transcritor caiu.');
+    };
+    socket.onerror = () => finishCapture(socket, 'Falha na conexão com o transcritor.');
+    socket.onmessage = event => {
+      if (ws !== socket) return;
+      if (event.data instanceof ArrayBuffer && pendingPreview) {
+        showAudioPreview(event.data, pendingPreview);
+        pendingPreview = null;
+        return;
+      }
+      let message;
+      try { message = JSON.parse(event.data); } catch (_) { return; }
+      if (message.type === 'partial' && recording) setLive(message.text);
+      else if (message.type === 'final') {
+        clearLive();
+        if (message.audio_preview) pendingPreview = message;
+        if (message.text) {
+          displayedFinal = true;
+          lastCaptureIssue = '';
+          addItem(message.text, sttMeta(message), '', message.raw_text, message.suggestions);
+          if (recording) $('hint').textContent = 'Ouvindo…';
+        } else if (droppedHint[message.dropped]) {
+          lastCaptureIssue = droppedHint[message.dropped];
+          $('hint').textContent = lastCaptureIssue;
+        }
+      } else if (message.type === 'stt_error') {
+        clearLive();
+        lastCaptureIssue = message.message;
+        $('hint').textContent = lastCaptureIssue;
+      } else if (message.type === 'response') {
+        addItem(message.text, 'neo', 'resp');
+      } else if (message.type === 'flush_done') {
+        const failure = lastCaptureIssue || droppedHint[message.outcome];
+        finishCapture(socket, failure || (displayedFinal
+          ? 'Captura concluída. Clique para falar novamente.'
+          : 'Nenhuma fala foi detectada. Confira o nível do microfone e tente de novo.'));
+      }
+    };
+  } catch (error) {
+    finishCapture(ws, 'Falha ao iniciar a captura: ' + error.message);
+  }
 }
-async function startAudio(){
-  try{ stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); }
-  catch(e){ $('hint').textContent='Permissão de microfone negada.'; cleanupRec(); return; }
-  ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:TARGET_SR});
-  await ctx.audioWorklet.addModule(workletURL);
-  resample=makeResampler(ctx.sampleRate); pend=[]; pendLen=0;
-  src=ctx.createMediaStreamSource(stream);
-  node=new AudioWorkletNode(ctx,'pcm-capture'); node.port.onmessage=(e)=>onFrame(e.data);
-  src.connect(node); node.connect(ctx.destination);
-  recording=true; $('mic').classList.add('rec'); $('hint').textContent='Ouvindo… fale. (clique para parar)';
-  $('live').querySelector('.cursor').style.display='inline-block';
+async function startAudio(socket, audioContext) {
+  const captured = await navigator.mediaDevices.getUserMedia({
+    audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}
+  });
+  if (ws !== socket) {
+    captured.getTracks().forEach(track => track.stop());
+    return;
+  }
+  stream = captured;
+  await audioContext.audioWorklet.addModule(workletURL);
+  if (ws !== socket) return;
+  resample = makeResampler(audioContext.sampleRate);
+  pend = [];
+  pendLen = 0;
+  src = audioContext.createMediaStreamSource(stream);
+  node = new AudioWorkletNode(audioContext, 'pcm-capture');
+  node.port.onmessage = event => onFrame(event.data);
+  src.connect(node);
+  node.connect(audioContext.destination);
+  recording = true;
+  $('mic').disabled = false;
+  $('mic').classList.add('rec');
+  $('hint').textContent = 'Ouvindo… fale e clique para concluir a captura.';
+  setLive('');
 }
-function stopRec(){ if(ws&&ws.readyState===1){ try{ws.send('flush')}catch(_){} } cleanupRec(); $('hint').textContent='Parado. Clique para falar.'; }
-function cleanupRec(){
-  recording=false; $('mic').classList.remove('rec'); $('meter').style.width='0';
-  try{node&&node.disconnect()}catch(_){}; try{src&&src.disconnect()}catch(_){}
-  try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(_){}; try{ctx&&ctx.close()}catch(_){}
-  setTimeout(()=>{ try{ws&&ws.close()}catch(_){} },300); clearLive();
+function stopRec() {
+  const socket = ws;
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    finishCapture(socket, 'A conexão com o transcritor caiu.');
+    return;
+  }
+  try {
+    if (pendLen) sendSamples(pendLen);
+    releaseMicrophone();
+    $('mic').disabled = true;
+    $('hint').textContent = 'Aguardando a última transcrição…';
+    socket.send('flush_with_ack');
+    stopTimer = setTimeout(() => finishCapture(socket, 'O transcritor demorou para encerrar a captura.'), 45000);
+  } catch (_) {
+    finishCapture(socket, 'Falha ao concluir a captura.');
+  }
+}
+function releaseMicrophone() {
+  recording = false;
+  $('mic').classList.remove('rec');
+  $('meter').style.width = '0';
+  if (node) node.disconnect();
+  if (src) src.disconnect();
+  stream?.getTracks().forEach(track => track.stop());
+  ctx?.close().catch(() => {});
+  node = src = stream = ctx = null;
+}
+function finishCapture(socket, hint) {
+  if (ws !== socket) return;
+  clearTimeout(stopTimer);
+  stopTimer = null;
+  ws = null;
+  releaseMicrophone();
+  socket?.close();
+  $('ws-state').textContent = 'off';
+  $('pill-ws').className = 'pill';
+  $('mic').disabled = false;
+  $('hint').textContent = hint;
+  clearLive();
 }
 
 /* =========================== TTS =========================== */

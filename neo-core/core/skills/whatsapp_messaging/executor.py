@@ -254,8 +254,6 @@ class WhatsAppMessagingExecutor:
             },
         )
         try:
-            from core.notifications.device_notif_broadcaster import get_device_notif_broadcaster
-
             notification = {
                 "id": str(notif.id),
                 "user_id": str(user_id),
@@ -276,14 +274,12 @@ class WhatsAppMessagingExecutor:
                 "config": config,
                 "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
             }
-            broadcaster = get_device_notif_broadcaster()
-            devices = await self.db.get_connected_devices(user_id)
-            sent_to: set[str] = set()
-            for device in devices:
-                for key in (device.device_id, device.ws_connection_id):
-                    if key and key not in sent_to:
-                        if await broadcaster.send_notification(key, notification):
-                            sent_to.add(key)
+            # Portão de atenção (core/notifications/delivery.py): só WebSocket por
+            # aparelho, como sempre. O card espera a decisão do Daniel.
+            from core.notifications.delivery import deliver
+
+            await deliver(self.db, user_id, notification, notification_class="awaits_owner",
+                          broker=None, devices=True)
         except Exception:
             pass
 

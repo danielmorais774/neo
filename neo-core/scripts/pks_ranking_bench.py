@@ -39,7 +39,7 @@ from core.pks.ranking import DEFAULT_WEIGHTS, RankConfig, build_workspace_index,
 from core.pks.retriever import _block_entities, _count_tokens  # noqa: E402
 from shared.config import get_settings  # noqa: E402
 
-OWNER = UUID("5a998544-c3f3-423f-bebb-1cc42fca6063")
+OWNER = UUID("00000000-0000-4000-8000-000000000001")
 GOLDEN = Path(__file__).resolve().parents[1] / "tests" / "pks_ranking" / "golden.yaml"
 WRAP = "## Conhecimento do Usuário\n"
 _CONTAINER_FROM = {"has_member", "has_exercise", "contains", "includes"}
@@ -123,7 +123,7 @@ async def main() -> None:
     ap.add_argument("--json", default="", help="grava o resultado completo neste caminho")
     args = ap.parse_args()
 
-    from core.llm.router import LLMRouter
+    from modules.llm_catalog.store import roteador_como_o_servidor
     from core.pks.service import PKSService
     from db.async_client import AsyncPostgresClient
 
@@ -133,7 +133,7 @@ async def main() -> None:
         sys.exit(f"gabarito não encontrado em {GOLDEN} (fica só na máquina do dono: conversas reais)")
     cases = yaml.safe_load(GOLDEN.read_text())["cases"]
     db = AsyncPostgresClient()
-    svc = PKSService(db, LLMRouter())
+    svc = PKSService(db, (await roteador_como_o_servidor())[0])
     retriever = svc.retriever
 
     # SÓ LEITURA: o caminho antigo grava last_used_at a cada busca.

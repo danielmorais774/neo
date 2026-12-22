@@ -4,6 +4,9 @@ import asyncio
 from typing import Any, Callable, Protocol
 
 from core.authority import gate_tool_call, note_tool_result
+from core.authority.turn import PRINCIPAL_ADMIN, current_authority
+from core.workbench.saidas_servidor import SaidasServidor, referencia_servidor
+from shared.ajustes import ajustes
 from core.tools.registry import ToolRegistry
 from core.tools.validator import ToolValidator
 from shared import ToolCall, ToolExecutionError, ToolResult, get_settings
@@ -27,7 +30,7 @@ class ToolExecutor:
     Para server-side tools, executa diretamente.
     """
 
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(self, registry: ToolRegistry, *, db: Any = None) -> None:
         """
         Inicializa o executor.
 
@@ -37,6 +40,7 @@ class ToolExecutor:
         self.registry = registry
         self.validator = ToolValidator()
         self.settings = get_settings()
+        self._saidas_servidor = SaidasServidor(db) if db is not None else None
 
         # Executores específicos por módulo (injetados)
         self._module_executors: dict[str, ToolExecutorProtocol] = {}
@@ -90,8 +94,19 @@ class ToolExecutor:
                     details={"tool": tool_call.name, "efeito": decisao.efeito},
                 )
 
-            # Executa baseado no tipo
-            if tool.execution == "server-side":
+            # A referência privada nunca é interpretada como caminho do workspace.
+            autoridade = current_authority()
+            dono = autoridade.user_id if autoridade and autoridade.principal == PRINCIPAL_ADMIN else None
+            saidas = self._saidas_servidor
+            config = ajustes().tool_output if saidas is not None else None
+            consulta_privada = tool.name == "output_query" and referencia_servidor(validated_args.get("output"))
+            if consulta_privada:
+                result = await saidas.consultar(dono=dono, argumentos=validated_args, config=config) if (
+                    saidas is not None and config is not None
+                ) else {"ok": False, "error": "Saída indisponível."}
+                if autoridade is not None and result.get("ok") and result.get("text"):
+                    autoridade.taint("saida_servidor")
+            elif tool.execution == "server-side":
                 result = await self._execute_server_side(
                     tool_call.name, validated_args, tool_call.id
                 )
@@ -107,12 +122,12 @@ class ToolExecutor:
 
             execution_time = asyncio.get_event_loop().time() - start_time
 
-            return ToolResult(
+            return await self.preparar_envio(ToolResult(
                 tool_call_id=tool_call.id,
                 name=tool_call.name,
                 result=result,
                 execution_time=execution_time,
-            )
+            ))
 
         except Exception as e:
             execution_time = asyncio.get_event_loop().time() - start_time
@@ -125,6 +140,22 @@ class ToolExecutor:
                 error=error_msg,
                 execution_time=execution_time,
             )
+
+    async def preparar_envio(self, resultado: ToolResult) -> ToolResult:
+        """Prepara uma prévia para o próximo prompt e conserva o resultado para o código."""
+        saidas = self._saidas_servidor
+        autoridade = current_authority()
+        if saidas is None or not autoridade or autoridade.principal != PRINCIPAL_ADMIN or not autoridade.user_id:
+            return resultado
+        if resultado.error or not self.registry.exists("output_query"):
+            return resultado
+        guardada = await saidas.guardar(
+            dono=autoridade.user_id, sessao_id=autoridade.session_id, tool=resultado.name, resultado=resultado.result,
+            config=ajustes().tool_output,
+        )
+        if guardada is None:
+            return resultado
+        return resultado.model_copy(update={"prompt_preview": guardada.previa, "output_ref": guardada.referencia})
 
     async def _dispatch(
         self,

@@ -27,7 +27,8 @@
   color: var(--neo-text-muted);
   gap: 6px;
 }
-.chat-empty-icon { font-size: 40px; margin-bottom: 4px; }
+.chat-empty-icon { margin-bottom: 4px; }
+.chat-neo-mark { flex-shrink: 0; }
 .chat-empty h2 { margin: 0; color: var(--neo-text); font-size: 19px; }
 .chat-empty p { margin: 0; font-size: 13.5px; max-width: 360px; }
 

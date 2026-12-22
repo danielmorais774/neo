@@ -120,14 +120,14 @@ def test_entrada_ao_vivo_tem_o_marcador_que_o_resultado_substitui():
     from core.working_memory.render import marcador_ao_vivo, render_job_progress_entry
 
     entrada = render_job_progress_entry(
-        title="Portal", kind="browser_local", job_id="abc",
+        title="Sistema", kind="browser_local", job_id="abc",
         linhas=["Progresso — Questão: 3 de 10 respondidas", "- Questão 1 ✓ respondida — marquei «A»"],
     )
-    assert entrada.startswith("Em andamento — job de segundo plano (browser_local): Portal")
+    assert entrada.startswith("Em andamento — job de segundo plano (browser_local): Sistema")
     assert marcador_ao_vivo("abc") in entrada
     # O backstop do turno cita o mesmo id em "abri o job … (job abc)": o marcador
     # não pode casar com aquela linha, senão ela some junto.
-    assert marcador_ao_vivo("abc") not in "abri o job 'Portal' via browser_local_task (job abc) — ele ainda"
+    assert marcador_ao_vivo("abc") not in "abri o job 'Sistema' via browser_local_task (job abc) — ele ainda"
 
 
 # ── a linha do índice (o que entra no prompt TODO turno) ────────────────────
@@ -183,7 +183,7 @@ def test_turno_que_abriu_job_nao_afirma_mais_que_esta_enfileirado():
 
 
 def test_recusa_da_tool_assincrona_preserva_o_motivo():
-    """`deep_research` desligado devolve `{"ok": False, "error": ...}` — sem job.
+    """`web_pesquisa` desligado devolve `{"ok": False, "error": ...}` — sem job.
 
     Tratar isso como enfileiramento jogaria fora o motivo da recusa, que é a
     única informação que o turno produziu.
@@ -192,9 +192,9 @@ def test_recusa_da_tool_assincrona_preserva_o_motivo():
 
     class _TR:
         error = None
-        result = {"ok": False, "error": "deep_research está desligado na config."}
+        result = {"ok": False, "error": "web_pesquisa está desligado na config."}
 
-    resumo = _summarize_tool_call("deep_research", {}, _TR())
+    resumo = _summarize_tool_call("web_pesquisa", {}, _TR())
     assert not resumo.get("async_job")
     assert "desligado" in resumo["summary"]
 
@@ -252,9 +252,10 @@ class _CadernoFalso:
 
 def _dispatcher(caderno):
     from core.jobs.dispatcher import ProactiveDispatcher
+    from unittest.mock import AsyncMock
 
     return ProactiveDispatcher(
-        db=None, broker=None, llm_router=None, working_memory=caderno
+        db=AsyncMock(), broker=None, llm_router=None, working_memory=caderno
     )
 
 
@@ -400,10 +401,10 @@ def test_entrada_lista_todas_as_urls_tocadas_sem_repetir():
 def test_entrada_registra_arquivos_duracao_e_diario():
     entrada = render_job_entry(
         title="t", kind="browser_local", status="completed", job_id="j",
-        summary="ok", arquivos=["nota.pdf · /Users/daniel/Downloads/nota.pdf"],
+        summary="ok", arquivos=["nota.pdf · /Users/usuario/Downloads/nota.pdf"],
         duracao_s=74.5, diario="logs/browser_local/j",
     )
-    assert "Arquivo: nota.pdf · /Users/daniel/Downloads/nota.pdf" in entrada
+    assert "Arquivo: nota.pdf · /Users/usuario/Downloads/nota.pdf" in entrada
     assert "Durou: 74s" in entrada
     assert "(diário completo: logs/browser_local/j)" in entrada
 

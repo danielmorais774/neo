@@ -1,11 +1,15 @@
 mod commands;
+mod core_url;
+mod entrada;
 mod ext_bridge;
 mod grpc_gen;
 mod notch_host;
 mod notifications;
+mod profile;
 mod services;
 mod websocket;
 
+pub(crate) use crate::core_url::neo_core_http_url;
 use crate::services::system_info::collect_system_info;
 use crate::websocket::DeviceWsManager;
 use log::{info, warn};
@@ -15,6 +19,60 @@ use tauri::{
     tray::TrayIconBuilder,
     Emitter, Listener, Manager, RunEvent,
 };
+
+#[cfg(target_os = "macos")]
+fn native_host_brand_icon() -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    STANDARD.encode(include_bytes!("../icons/128x128.png"))
+}
+
+#[cfg(target_os = "macos")]
+mod display_watch {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Emitter};
+
+    type CGDirectDisplayID = u32;
+    type CGDisplayChangeSummaryFlags = u32;
+    const K_CG_DISPLAY_BEGIN_CONFIGURATION_FLAG: u32 = 1 << 0;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayRegisterReconfigurationCallback(
+            callback: extern "C" fn(CGDirectDisplayID, CGDisplayChangeSummaryFlags, *mut c_void),
+            user_info: *mut c_void,
+        ) -> i32;
+    }
+
+    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    extern "C" fn on_display_reconfigured(
+        _display: CGDirectDisplayID,
+        flags: CGDisplayChangeSummaryFlags,
+        _user_info: *mut c_void,
+    ) {
+        if (flags & K_CG_DISPLAY_BEGIN_CONFIGURATION_FLAG) != 0 {
+            return;
+        }
+        if let Some(app) = APP_HANDLE.get() {
+            let _ = app.emit("display-changed", ());
+        }
+    }
+
+    pub fn register(app: AppHandle) {
+        if APP_HANDLE.set(app).is_ok() {
+            // SAFETY: `on_display_reconfigured` é uma função `extern "C"` estática e
+            // `user_info` é nulo (nunca desreferenciado); o `AppHandle` vive em `OnceLock`.
+            unsafe {
+                CGDisplayRegisterReconfigurationCallback(
+                    on_display_reconfigured,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 use crate::notch_host::{start_notch_host, stop_notch_host, NotchHostState};
@@ -48,26 +106,12 @@ struct ResolveDeviceResponse {
     found: bool,
 }
 
-fn neo_core_http_url() -> String {
-    std::env::var("NEO_CORE_HTTP_URL")
-        .or_else(|_| std::env::var("NEO_CORE_API_URL"))
-        .ok()
-        .or_else(|| {
-            std::env::var("NEO_CORE_URL")
-                .ok()
-                .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:8000".to_string())
-        .trim_end_matches('/')
-        .to_string()
-}
-
 /// Diretório onde o device guarda sua identidade (`device-id`) e, agora, seu
 /// token de pareamento (`device-token`).
 fn device_config_dir() -> std::path::PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("neo-desktop")
+        .join(profile::STORAGE_DIR)
 }
 
 /// Token de pareamento deste device, se já pareado.
@@ -125,8 +169,20 @@ pub fn with_device_token(req: reqwest::RequestBuilder) -> reqwest::RequestBuilde
 /// jeito que o `device-token`. Nada o expira: ele identifica a extensão instalada,
 /// e trocá-lo é apagar o arquivo (aí a extensão precisa colar o novo).
 pub fn ext_bridge_token() -> Result<String, String> {
+    token_local("ext-token")
+}
+
+/// Credencial da entrada externa (`POST http://127.0.0.1:17873/v1/input`, ver
+/// `entrada.rs`): quem a tem põe mensagem no chat como se fosse o Daniel. Mesmo
+/// arquivo-0600-sem-expiração da ponte da extensão; trocar = apagar o arquivo.
+pub fn input_token() -> Result<String, String> {
+    token_local("input-token")
+}
+
+/// Token local guardado em `device_config_dir()/<nome>`: lê o existente ou cria um.
+fn token_local(nome: &str) -> Result<String, String> {
     let dir = device_config_dir();
-    let path = dir.join("ext-token");
+    let path = dir.join(nome);
 
     if let Ok(existente) = std::fs::read_to_string(&path) {
         let existente = existente.trim().to_string();
@@ -143,7 +199,24 @@ pub fn ext_bridge_token() -> Result<String, String> {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    std::fs::write(&path, &token).map_err(|e| format!("não consegui gravar o token: {}", e))?;
+    // Nasce 0600: gravar e só depois trocar a permissão deixava o token legível
+    // por um instante. O `set_permissions` cobre o arquivo que já existia vazio.
+    let mut opcoes = std::fs::OpenOptions::new();
+    opcoes.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opcoes.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut arquivo = opcoes
+            .open(&path)
+            .map_err(|e| format!("não consegui gravar o token: {}", e))?;
+        arquivo
+            .write_all(token.as_bytes())
+            .map_err(|e| format!("não consegui gravar o token: {}", e))?;
+    }
 
     #[cfg(unix)]
     {
@@ -243,10 +316,7 @@ fn resolve_existing_device_id(hardware_id: &str) -> Option<String> {
 /// Um follow-up depois de reabrir o app ("tenta de novo", "converte o preço da
 /// ponte que eu tinha pedido") caía numa conversa em branco.
 fn session_id_path() -> std::path::PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("neo-desktop")
-        .join("session-id")
+    device_config_dir().join("session-id")
 }
 
 /// Grava o id da sessão ativa. Chamado pelo `reset_agent`, que é por onde passam
@@ -281,9 +351,7 @@ fn get_or_create_session_id() -> String {
 }
 
 fn get_or_create_device_id(hardware_id: &str) -> String {
-    let config_dir = dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("neo-desktop");
+    let config_dir = device_config_dir();
     let id_path = config_dir.join("device-id");
 
     if let Ok(id) = std::fs::read_to_string(&id_path) {
@@ -363,6 +431,9 @@ pub fn run() {
             wake: crate::services::wake::WakeManager::new(),
         })
         .invoke_handler(tauri::generate_handler![
+            services::busca_arquivos::argus_local_accounts,
+            services::busca_arquivos::argus_set_local_account,
+            services::busca_arquivos::argus_open_hosted_drive,
             commands::execute_with_loop,
             commands::system_idle_seconds,
             commands::pick_attachment_files,
@@ -372,12 +443,12 @@ pub fn run() {
             commands::reveal_local_file,
             commands::stat_local_file,
             commands::reveal_in_folder,
+            commands::open_external_url,
             commands::stop_execution,
             commands::respond_to_command,
             commands::respond_file_change,
             commands::undo_file_change,
             commands::reset_agent,
-            commands::execute_command,
             commands::get_history,
             commands::clear_history,
             commands::get_neo_core_status,
@@ -408,6 +479,9 @@ pub fn run() {
             commands::pair_device,
             commands::wake_tts_state,
             commands::notch_live_ui,
+            commands::get_notch_theme,
+            commands::set_notch_theme,
+            commands::noticias_player_disponivel,
             commands::wake_set_test_mode,
             commands::get_conversation_history,
             commands::clear_conversation_history,
@@ -417,6 +491,7 @@ pub fn run() {
             commands::get_model_catalog,
             commands::mission_command,
             commands::ext_bridge_token,
+            entrada::external_input_ack,
             commands::get_session_id,
             commands::list_working_notes,
             commands::read_working_note,
@@ -424,6 +499,18 @@ pub fn run() {
             commands::open_jobs_window,
             commands::open_claude_terminal,
             commands::list_jobs,
+            commands::list_pending_releases,
+            commands::decide_release,
+            commands::list_agenda,
+            commands::channels::channels_request,
+            commands::crew::crew_request,
+            commands::crew::crew_probe,
+            commands::crew::crew_provider_settings,
+            commands::crew::crew_local_task,
+            commands::crew_files::crew_open_text,
+            commands::crew_files::crew_open_plan_copy,
+            commands::crew_files::crew_open_in_vscode,
+            commands::crew_files::crew_save_text,
             commands::get_job,
             commands::get_job_logs,
             commands::cancel_job,
@@ -448,28 +535,55 @@ pub fn run() {
             // O handle vai para a ponte porque o pareamento da extensão pede um
             // DIÁLOGO NATIVO (ver `confirmar_pareamento`): consentimento em página
             // web seria alcançável por qualquer aba.
-            app.state::<AppState>()
-                .ext_bridge
-                .set_app(app.handle().clone());
-            tauri::async_runtime::spawn(ext_bridge::run(
-                app.state::<AppState>().ext_bridge.clone(),
-            ));
+            if !profile::DEV {
+                app.state::<AppState>()
+                    .ext_bridge
+                    .set_app(app.handle().clone());
+                tauri::async_runtime::spawn(ext_bridge::run(
+                    app.state::<AppState>().ext_bridge.clone(),
+                ));
+
+                // Entrada externa (POST 127.0.0.1:17873/v1/input). Ver entrada.rs.
+                tauri::async_runtime::spawn(entrada::run(app.handle().clone()));
+            }
 
             // Wake word (Estagio 1 do Modo Live): sobe o sidecar local se o
             // ambiente pedir (NEO_WAKE_ENABLED=1). A UI tambem pode ligar/desligar
             // depois via wake_start/wake_stop. Ver services/wake.rs.
-            if crate::services::wake::WakeManager::autostart_requested() {
+            if !profile::DEV && crate::services::wake::WakeManager::autostart_requested() {
                 app.state::<AppState>().wake.start(app.handle().clone());
             }
 
             // Show the main window on startup
             if let Some(window) = app.get_webview_window("main") {
+                if profile::DEV {
+                    let _ = window.set_title(profile::NAME);
+                }
                 // Force a transparent webview background. Without this, macOS
                 // WKWebView defaults to white, which flashes through the rounded
                 // corners while the window is being dragged (same fix as the
                 // notification window below). This keeps the glass/transparent
                 // look intact — it only stops the opaque white repaint flicker.
                 let _ = window.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
+                // Abre preenchendo a área útil do monitor (sem barra de menus/Dock),
+                // como o app do Claude. A janela nasce oculta (tauri.conf) para
+                // não piscar no tamanho pequeno antes de crescer.
+                let monitor = window
+                    .primary_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| window.current_monitor().ok().flatten());
+                if let Some(m) = monitor {
+                    let area = m.work_area();
+                    let _ = window.set_position(tauri::PhysicalPosition::new(
+                        area.position.x,
+                        area.position.y,
+                    ));
+                    let _ = window.set_size(tauri::PhysicalSize::new(
+                        area.size.width,
+                        area.size.height,
+                    ));
+                }
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -482,14 +596,6 @@ pub fn run() {
                 let _ = notif_window.set_focusable(false);
                 let _ = notif_window.set_ignore_cursor_events(true);
             }
-
-            // Get icon path
-            let icon_path = app
-                .path()
-                .resource_dir()
-                .unwrap_or_default()
-                .join("icons")
-                .join("icon.png");
 
             // Create system tray with menu
             let open_item = MenuItem::with_id(app, "open", "💬 Abrir Chat", true, None::<&str>)?;
@@ -504,14 +610,15 @@ pub fn run() {
                 &[&open_item, &agent_item, &help_item, &separator, &quit_item],
             )?;
 
+            let tray_icon_bytes: &[u8] = if profile::DEV {
+                include_bytes!("../icons/32x32-dev.png")
+            } else {
+                include_bytes!("../icons/32x32.png")
+            };
+            let tray_icon = tauri::image::Image::from_bytes(tray_icon_bytes)?;
             let _tray = TrayIconBuilder::new()
-                .icon(
-                    tauri::image::Image::from_path(&icon_path).unwrap_or_else(|_| {
-                        tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
-                            .unwrap()
-                    }),
-                )
-                .tooltip("Neo Assistant")
+                .icon(tray_icon)
+                .tooltip(profile::NAME)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
@@ -568,8 +675,14 @@ pub fn run() {
                 ws_manager_clone.connect().await;
             });
 
+            // Presença (docs/presence-attention-plan.md, F0): manda `app_opened` e
+            // sobe o worker que leva ao core os sinais do notch.
+            crate::services::presence::start();
+
             #[cfg(target_os = "macos")]
-            {
+            if !profile::DEV {
+                display_watch::register(app.handle().clone());
+
                 let app_handle = app.handle().clone();
                 let notch_state = app.state::<NotchHostState>();
                 start_notch_host(app_handle, &notch_state);

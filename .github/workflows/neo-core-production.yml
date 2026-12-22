@@ -1,0 +1,59 @@
+name: Neo Core Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neo-core-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: neo-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the approved commit
+        run: |
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "neo-core-production:$GITHUB_SHA" neo-core
+      - name: Validate the packaged Core
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE/neo-core/tests:/app/tests:ro" \
+            "neo-core-production:$GITHUB_SHA" sh -ec '
+              alembic heads
+              python -c "import api.main"
+              uv pip install --system pytest pytest-asyncio
+              python -m pytest -q -p no:cacheprovider tests/skills/test_datasets.py tests/auth/test_route_coverage.py
+            '
+      - name: Deliver the image to the VPS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEO_PRODUCTION_SSH_TARGET: ${{ secrets.NEO_PRODUCTION_SSH_TARGET }}
+          NEO_PRODUCTION_SSH_KEY: ${{ secrets.NEO_PRODUCTION_SSH_KEY }}
+          NEO_PRODUCTION_KNOWN_HOSTS: ${{ secrets.NEO_PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            exit 0
+          fi
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          chmod 700 "$temp"
+          printf '%s\n' "$NEO_PRODUCTION_SSH_KEY" >"$temp/key"
+          printf '%s\n' "$NEO_PRODUCTION_KNOWN_HOSTS" >"$temp/known-hosts"
+          chmod 600 "$temp/key"
+          image="neo-core-production:$GITHUB_SHA"
+          image_id="$(docker image inspect "$image" --format '{{.Id}}')"
+          docker save "$image" | gzip -1 | ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$temp/known-hosts" \
+            -i "$temp/key" "$NEO_PRODUCTION_SSH_TARGET" "deploy $GITHUB_SHA $image_id"

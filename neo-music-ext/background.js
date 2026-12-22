@@ -407,6 +407,17 @@ async function collectTabs() {
     }
     out.push(base);
   }
+  // A guia da playlist autônoma leva o resumo dela: o Neo responde "o que está
+  // tocando / o que vem depois" lendo o contexto, sem perguntar nada à extensão.
+  try {
+    const pl = await plLer();
+    if (pl && pl.itens.length && pl.tabId != null) {
+      const aba = out.find((t) => t.tabId === pl.tabId);
+      if (aba) aba.playlist = plResumo(pl);
+    }
+  } catch {
+    /* sem playlist legível: o snapshot vale sem ela */
+  }
   return out;
 }
 
@@ -419,7 +430,8 @@ function wsOpen() {
 // que esta aba está sob controle do neo-core.
 function setBadge(connected) {
   try {
-    const controlado = !!watchState;
+    const playlist = !!(plCache && plCache.estado === "ativa");
+    const controlado = !!watchState || playlist;
     chrome.action.setBadgeText({
       text: controlado ? "▶" : connected ? "●" : "○",
     });
@@ -427,9 +439,11 @@ function setBadge(connected) {
       color: controlado ? "#8b5cf6" : connected ? "#22c55e" : "#6b7280",
     });
     chrome.action.setTitle({
-      title: controlado
+      title: watchState
         ? "Neo Music Bridge — fila do Neo tocando nesta janela"
-        : "Neo Music Bridge",
+        : playlist
+          ? "Neo Music Bridge — playlist do Neo tocando"
+          : "Neo Music Bridge",
     });
   } catch {
     /* action API may be briefly unavailable during worker spin-up */
@@ -558,6 +572,19 @@ function vigiaDeFaixa(cfg) {
     }
   };
 
+  // `local` = vigia da PLAYLIST AUTÔNOMA (seção "Playlist autônoma" abaixo), não
+  // da fila do neo-core. Muda quatro coisas, e só quatro:
+  //   • o fim da faixa vira `faixa_terminou` NA HORA da trava (pausa + recuo):
+  //     quem emenda a próxima é a extensão, e esperar um `ended` que a trava
+  //     impede seria esperar para sempre;
+  //   • avisa `faixa_erro` quando o YouTube mostra a tela de erro do player
+  //     (vídeo removido, privado, bloqueado) — sem isso a playlist ficava parada
+  //     numa faixa que nunca vai tocar;
+  //   • não mexe no switch de autoplay: a aba navega para a próxima logo depois
+  //     da trava, o documento some sem passar pelo `desarmar`, e o switch ficaria
+  //     desligado para sempre na conta do usuário;
+  //   • não manda batida: ninguém do lado de lá depende do socket para seguir.
+  const local = !!cfg.local;
   try {
     // Documento errado: o `watch` chega ANTES do `play` (o desktop re-arma antes
     // de mandar tocar), então na primeira tentativa a aba ainda mostra a faixa
@@ -589,6 +616,8 @@ function vigiaDeFaixa(cfg) {
       // cutucar o worker, e fica só com a TRAVA até o fim desta faixa.
       solta: false,
       morta: false,
+      errou: false,
+      erroDesde: 0,
       timer: null,
       video: null,
     };
@@ -669,6 +698,12 @@ function vigiaDeFaixa(cfg) {
       // Solta = calada. Um evento agora falaria de uma fila que já acabou.
       if (g.solta) return;
       if (!vivo()) return desarmar();
+      // A duração vai junto (a playlist mostra o tempo de cada faixa já tocada);
+      // a fila do neo-core ignora o campo.
+      const dur =
+        g.video && isFinite(g.video.duration) && g.video.duration > 0
+          ? Math.round(g.video.duration)
+          : null;
       try {
         chrome.runtime.sendMessage(
           {
@@ -676,6 +711,7 @@ function vigiaDeFaixa(cfg) {
             evento,
             videoId: videoId || g.videoId,
             codigo: g.codigo,
+            dur,
           },
           (resp) => {
             // Worker dormindo/ocupado: ler o lastError é o que evita o barulho
@@ -715,9 +751,38 @@ function vigiaDeFaixa(cfg) {
       // A batida vem ANTES de qualquer outro `return`: comercial longo, vídeo
       // sem metadados e faixa pausada também precisam manter o worker acordado —
       // é o socket dele que segura a vigia do lado do desktop.
-      if (!g.solta && Date.now() - g.batida > cfg.batidaMs) {
+      if (!local && !g.solta && Date.now() - g.batida > cfg.batidaMs) {
         g.batida = Date.now();
         avisar("batida");
+      }
+
+      // Vídeo que não toca (removido, privado, bloqueado). Vem ANTES de procurar
+      // o <video>: numa faixa assim não existe vídeo com duração, e o `return`
+      // logo abaixo calaria o vigia para sempre.
+      //
+      // Dois jeitos de o YouTube dizer isso, medidos no Chrome em 23/11:
+      //   • vídeo removido ("Este vídeo não está mais disponível", a página
+      //     inteira): o `ytd-watch-flexy` ganha `player-unavailable` e o
+      //     `.ytp-error` NÃO aparece — era só ele que esta guarda olhava, e a
+      //     faixa morta ficava 90 s parada até a rede de segurança;
+      //   • erro dentro do player: `.ytp-error` visível.
+      // Só vale se continuar assim por 1,5 s e sem <video> com duração: um
+      // atributo de passagem no carregamento não pula música boa.
+      if (local && !g.errou && g.fase === "armada") {
+        const visivel = (el) => !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
+        const indisponivel =
+          !!document.querySelector("ytd-watch-flexy[player-unavailable]") ||
+          visivel(document.querySelector(".ytp-error"));
+        if (indisponivel && !achaVideo()) {
+          if (!g.erroDesde) g.erroDesde = Date.now();
+          if (Date.now() - g.erroDesde >= 1500) {
+            g.errou = true;
+            avisar("faixa_erro");
+            return;
+          }
+        } else {
+          g.erroDesde = 0;
+        }
       }
 
       const v = achaVideo();
@@ -742,7 +807,7 @@ function vigiaDeFaixa(cfg) {
       // substitui a pausa — mas quando existe, desligar é de graça e evita a
       // corrida no fim da faixa. Uma decisão só por vigia: se o usuário religar
       // no meio, ele ganha, não ficamos brigando com a UI dele.
-      if (!g.autonav.tratado && !g.solta) {
+      if (!local && !g.autonav.tratado && !g.solta) {
         const botao = document.querySelector(".ytp-autonav-toggle-button");
         if (botao) {
           g.autonav.tratado = true;
@@ -811,6 +876,12 @@ function vigiaDeFaixa(cfg) {
         // Vigia solto já fez o que tinha para fazer: segurou o fim da última
         // faixa. Some agora, sem esperar TTL nenhum.
         if (g.solta) return desarmar();
+        // Playlist: a trava É o fim. O motor emenda a próxima a partir daqui;
+        // o vigia fica de pé segurando o player até a aba navegar.
+        if (local && g.fase !== "terminou") {
+          g.fase = "terminou";
+          avisar("faixa_terminou");
+        }
       }
 
       if (v.ended && g.fase !== "terminou") {
@@ -832,8 +903,10 @@ function vigiaDeFaixa(cfg) {
   }
 }
 
-async function instalarVigia(tabId) {
-  if (!watchState) return "sem-vigia";
+// `alvo` é a vigia da fila do neo-core (`watchState`, o padrão) ou a da playlist
+// autônoma (`{ codigo: "pl:…", videoId, local: true }`).
+async function instalarVigia(tabId, alvo = watchState) {
+  if (!alvo) return "sem-vigia";
   try {
     const res = await chrome.scripting.executeScript({
       target: { tabId },
@@ -841,14 +914,15 @@ async function instalarVigia(tabId) {
       func: vigiaDeFaixa,
       args: [
         {
-          codigo: watchState.codigo,
-          videoId: watchState.videoId,
+          codigo: alvo.codigo,
+          videoId: alvo.videoId,
+          local: !!alvo.local,
           pausaS: PAUSE_BEFORE_END_S,
           recuoS: PARK_BEFORE_END_S,
           fimS: ENDING_WINDOW_S,
           tickMs: GUARD_TICK_MS,
           batidaMs: GUARD_HEARTBEAT_MS,
-          ttlMs: GUARD_TTL_MS,
+          ttlMs: alvo.local ? PL_VIGIA_TTL_MS : GUARD_TTL_MS,
         },
       ],
     });
@@ -866,16 +940,24 @@ async function instalarVigia(tabId) {
 //     a trava nesse instante devolvia o fim da música ao autoplay do YouTube.
 //   duro (default) — some agora. Para vigia de faixa passada, órfão, ou aba que
 //     já trocou de vídeo: nesses casos não há faixa nossa tocando para proteger.
-async function desarmarVigia(tabId, { solta = false } = {}) {
+//
+// Cada dono só mexe na vigia DELE (`playlist`: true = quem chama é a playlist
+// autônoma). Não é zelo: o desktop manda `unwatch` a cada comando de música que
+// não traz `observar` — um simples "pausa" — e esse `unwatch` vira
+// `desarmarTodas`. Sem a separação, qualquer comando avulso matava a vigia da
+// playlist, e a faixa seguinte nunca vinha.
+async function desarmarVigia(tabId, { solta = false, playlist = false } = {}) {
   if (tabId == null) return;
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
       world: "ISOLATED",
-      args: [solta],
-      func: (soltar) => {
+      args: [solta, playlist],
+      func: (soltar, daPlaylist) => {
         const g = window.__neoVigia;
         if (!g) return "sem-vigia";
+        const ehDaPlaylist = String(g.codigo || "").startsWith("pl:");
+        if (ehDaPlaylist !== !!daPlaylist) return "de-outro-dono";
         if (soltar && typeof g.soltar === "function") {
           g.soltar();
           return "solta";
@@ -903,6 +985,9 @@ async function desarmarTodas(opcoes) {
 }
 
 function startWatch(tabId, videoId, codigo) {
+  // A fila do neo-core vai tocar: a playlist autônoma sai de cena (e PAUSA).
+  // Duas músicas tocando em guias diferentes é o pior desfecho.
+  plCederPlayer("a fila do Neo assumiu o player");
   const anterior = watchState;
   let alvo = typeof tabId === "number" ? tabId : null;
   // A FILA NÃO TROCA DE GUIA NO MEIO: se ela já tem aba, é nela. O id que vem
@@ -1062,6 +1147,11 @@ function receberDaVigia(msg, sender) {
   const codigo = msg && msg.codigo ? String(msg.codigo) : "";
   const evento = msg && msg.evento ? String(msg.evento) : "";
   const tabId = sender && sender.tab ? sender.tab.id : null;
+
+  // Vigia da PLAYLIST AUTÔNOMA: quem decide é o motor daqui, não o neo-core.
+  // Nada disto vai para o socket. Volta uma Promise (o motor lê o estado
+  // guardado — o worker pode ter acabado de acordar justamente por este aviso).
+  if (codigo.startsWith(PL_PREFIXO)) return plDaVigia(msg, tabId);
 
   // Vigia de uma faixa VELHA (o worker já está em outro despacho): mandamos ela
   // sumir em vez de deixar um evento fora de hora mexer na fila.
@@ -1330,6 +1420,25 @@ async function applyMediaAction(action) {
       // Tolerância: a API guarda inteiro, o elemento guarda float.
       return estado(agora !== null && Math.abs(agora - alvo) <= 2, { de: antes, para: alvo });
     }
+    // Só a playlist usa estas duas: "anterior" com a faixa já andando volta ao
+    // começo dela (como todo player), e para decidir precisa saber o tempo.
+    case "tempo": {
+      const t = v
+        ? v.currentTime
+        : api && typeof api.getCurrentTime === "function"
+          ? api.getCurrentTime()
+          : null;
+      return estado(t !== null, { tempo: t });
+    }
+    case "restart": {
+      if (api && typeof api.seekTo === "function") api.seekTo(0, true);
+      else if (v) v.currentTime = 0;
+      if (api && typeof api.playVideo === "function") api.playVideo();
+      else if (v) v.play();
+      await espera(150);
+      const t = v ? v.currentTime : 0;
+      return estado(t < 3, { tempo: t });
+    }
     case "next":
     case "previous": {
       const metodo = action === "next" ? "nextVideo" : "previousVideo";
@@ -1368,11 +1477,16 @@ async function controlYoutube(action, tabId = null) {
     (await resolveYoutubeTab(tabId, { fila: !!watchState })) ||
     (await resolveYoutubeTab(tabId));
   if (!yt) throw new Error("nenhuma aba do YouTube aberta");
+  return aplicarNaAba(yt.id, action);
+}
+
+// A injeção + conferência, numa guia já escolhida.
+async function aplicarNaAba(tabId, action) {
   let resultado = null;
   for (const world of ["MAIN", "ISOLATED"]) {
     try {
       const res = await chrome.scripting.executeScript({
-        target: { tabId: yt.id },
+        target: { tabId },
         func: applyMediaAction,
         args: [action],
         world,
@@ -1394,7 +1508,7 @@ async function controlYoutube(action, tabId = null) {
       (resultado && resultado.error) || "o player não confirmou a ação"
     );
   }
-  return { ...resultado, tabId: yt.id };
+  return { ...resultado, tabId };
 }
 
 async function handleCommand(msg) {
@@ -1411,7 +1525,31 @@ async function handleCommand(msg) {
         fila,
         novaAba: msg.novaAba === true || msg.reuseTab === false,
       });
+      // Pedido avulso ("toca X") com a playlist tocando: se caiu em OUTRA
+      // guia, a playlist pausa e sai de cena; se caiu na guia dela, a
+      // navegação já a solta (`plAoAtualizarAba`).
+      if (!fila) plAposPlayAvulso(r.tabId);
       reply(id, true, "", r.tabId);
+      return;
+    }
+    // Com a playlist autônoma tocando, "próxima/anterior" é a próxima DA
+    // PLAYLIST — o `nextVideo` do player pularia para o que o YouTube sugere.
+    // E controle sem alvo vai para a guia dela, não para a primeira do YouTube.
+    //
+    // "Próxima/anterior" vai para a playlist MESMO com o Neo apontando outra
+    // guia: na session-21a04c95 o `next` saiu com o `tabId` do vídeo que o
+    // usuário estava vendo e pulou o vídeo DELE. Com playlist tocando, não há
+    // outra leitura de "próxima".
+    const pl = await plLer();
+    const plAtiva = !watchState && pl && pl.estado === "ativa" && pl.tabId != null;
+    if (plAtiva && (action === "next" || action === "previous")) {
+      const rp = await plOp(action);
+      reply(id, true, "", rp.tabId);
+      return;
+    }
+    if (plAtiva && (tabId == null || tabId === pl.tabId)) {
+      const rc = await controlYoutube(action, pl.tabId);
+      reply(id, true, "", rc && rc.tabId != null ? rc.tabId : null);
       return;
     }
     const r = await controlYoutube(action, tabId);
@@ -1419,6 +1557,919 @@ async function handleCommand(msg) {
   } catch (e) {
     reply(id, false, e && e.message ? e.message : String(e));
   }
+}
+
+// ===========================================================================
+// PLAYLIST AUTÔNOMA (neo-core/docs/musica-playlist-ext-plan.md)
+// ===========================================================================
+//
+// A fila do neo-core faz QUATRO saltos por faixa (página → desktop → core →
+// desktop → extensão) e morre com o Neo fechado. Aqui a extensão recebe a lista
+// inteira e toca sozinha: terminou a faixa, ela mesma navega a guia para a
+// próxima. Sem LLM, sem servidor. O Neo só chama MÉTODOS (`plOp`: load, add,
+// remove, clear, play, pause, resume, next, previous, move, repeat, status).
+//
+// Onde mora cada coisa, e por quê:
+//   • o ESTADO em `chrome.storage.local` (`neoPlaylist`): o worker do MV3 morre
+//     a qualquer hora e leva as variáveis junto;
+//   • o MOTOR aqui, acordado pelo próprio aviso do vigia da página (que já é o
+//     mesmo da fila do neo-core, em modo `local`);
+//   • o RELÓGIO e o CHIP na página (`chip.js`), lendo o `<video>` direto — o
+//     tempo ao vivo não passa por mensagem nenhuma.
+//
+// Só o worker ESCREVE a playlist; o chip lê do storage e pede ações por
+// mensagem (validada: só vale vindo da guia da playlist).
+//
+// Posições para o Neo são 1-based (`posicao`); `indice` (0-based) e `item` (id)
+// também valem.
+
+const PL_KEY = "neoPlaylist";
+const PL_PREFIXO = "pl:";
+// Teto de itens (cabe folgado no storage.local).
+const PL_MAX_ITENS = 200;
+// Ritmo do laço que (re)instala vigia e chip e confere a guia.
+const PL_LOOP_MS = 2000;
+// Faixas seguidas sem tocar antes de desistir — senão uma lista de links
+// quebrados vira um laço de navegação.
+const PL_ERROS_SEGUIDOS_MAX = 3;
+// Rede de segurança: navegou e a faixa não COMEÇOU (sem tela de erro, sem nada).
+// Generoso de propósito — dois comerciais seguidos passam de 30 s.
+const PL_SEM_INICIO_MS = 90000;
+// "Anterior" com a faixa passada disto volta ao começo dela.
+const PL_ANTERIOR_REINICIA_S = 3;
+// A vigia da playlist vive o quanto a faixa durar (mix de 1 h é comum); o laço
+// reinstala se ela expirar.
+const PL_VIGIA_TTL_MS = 6 * 60 * 60 * 1000;
+const PL_PROXIMAS_NO_RESUMO = 3;
+
+// Espelho do storage. `undefined` = ainda não lido neste worker; `null` = não há.
+let plCache = undefined;
+// As operações são SERIALIZADAS: aviso do vigia, clique no chip e comando do Neo
+// chegam juntos, e duas leituras-escritas cruzadas pulariam duas faixas.
+// ⚠️ Função que roda DENTRO de `comPlaylist` não chama `comPlaylist` (trava).
+let plTrava = Promise.resolve();
+let plTimer = null;
+
+async function plLer() {
+  if (plCache !== undefined) return plCache;
+  try {
+    const g = await chrome.storage.local.get(PL_KEY);
+    const pl = g && g[PL_KEY];
+    plCache = pl && Array.isArray(pl.itens) ? pl : null;
+  } catch {
+    plCache = null;
+  }
+  return plCache;
+}
+
+async function plGravar(pl) {
+  if (pl) {
+    pl.rev = (pl.rev || 0) + 1;
+    pl.atualizadaEm = Date.now();
+  }
+  plCache = pl;
+  try {
+    if (pl) await chrome.storage.local.set({ [PL_KEY]: pl });
+    else await chrome.storage.local.remove(PL_KEY);
+  } catch (e) {
+    console.warn("[neo-music] playlist: não consegui gravar", e);
+  }
+  setBadge(wsOpen());
+  scheduleReport();
+  plChipNoInicio(!!(pl && pl.itens.length && pl.tabId != null));
+}
+
+// O chip PISCAVA a cada faixa: trocar de faixa é navegar a guia, o documento
+// velho morre com o chip, e o novo só o recebia quando a página terminava de
+// carregar ou no giro seguinte do laço (~1,5 s medido no Chrome). Enquanto há
+// playlist, o `chip.js` fica registrado como content script em `document_start`
+// das páginas de vídeo: ele monta com a primeira pintura da página nova. Numa
+// guia que não é a da playlist ele pergunta "quem sou eu", vê que não é e some
+// sem desenhar nada. Sem playlist, o registro sai.
+const PL_CHIP_SCRIPT = "neo-playlist-chip";
+let plChipRegistrado = null; // null = ainda não conferido neste worker
+
+async function plChipNoInicio(ligar) {
+  if (plChipRegistrado === ligar) return;
+  try {
+    const ja = await chrome.scripting.getRegisteredContentScripts({ ids: [PL_CHIP_SCRIPT] });
+    if (ligar && !ja.length) {
+      await chrome.scripting.registerContentScripts([
+        {
+          id: PL_CHIP_SCRIPT,
+          matches: ["*://*.youtube.com/watch*"],
+          js: ["chip.js"],
+          runAt: "document_start",
+          persistAcrossSessions: false,
+        },
+      ]);
+    } else if (!ligar && ja.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: [PL_CHIP_SCRIPT] });
+    }
+    plChipRegistrado = ligar;
+  } catch (e) {
+    // Sem a API (navegador velho, teste): o laço continua injetando como antes.
+    plChipRegistrado = null;
+  }
+}
+
+function comPlaylist(fn) {
+  const p = plTrava.then(async () => fn(await plLer()));
+  plTrava = p.catch(() => {});
+  return p;
+}
+
+const PL_ID_VIDEO = /^[A-Za-z0-9_-]{11}$/;
+
+function plNovoId(prefixo) {
+  return prefixo + Math.random().toString(36).slice(2, 8) + (Date.now() % 1296).toString(36);
+}
+
+function plTexto(v, max) {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+// Aceita id puro, watch?v=, youtu.be/, /shorts/, /embed/, /live/ e music.youtube.
+function plVideoIdDe(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (PL_ID_VIDEO.test(s)) return s;
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return "";
+  }
+  let id = "";
+  if (/(^|\.)youtu\.be$/.test(u.hostname)) id = u.pathname.slice(1).split("/")[0];
+  else if (/(^|\.)youtube\.com$/.test(u.hostname)) {
+    id = idsFromUrl(s).videoId;
+    const m = u.pathname.match(/^\/(?:embed|live|v)\/([^/?#]+)/);
+    if (!id && m) id = m[1];
+  }
+  return PL_ID_VIDEO.test(id) ? id : "";
+}
+
+function plItem(raw) {
+  if (typeof raw === "string") raw = { url: raw };
+  if (!raw || typeof raw !== "object") return null;
+  const videoId = plVideoIdDe(raw.videoId || raw.url || raw.link || "");
+  if (!videoId) return null;
+  const dur = Number(raw.dur);
+  return {
+    id: plNovoId("i_"),
+    videoId,
+    titulo: plTexto(raw.titulo || raw.title, 200),
+    canal: plTexto(raw.canal || raw.artista || raw.channel, 120),
+    dur: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : null,
+    estado: "pendente",
+    erro: null,
+  };
+}
+
+// Converte a lista que veio do Neo. Item inválido é DESCARTADO e contado — a
+// resposta diz quantos, para o Neo não anunciar 12 músicas quando entraram 10.
+function plItens(lista) {
+  const brutos = Array.isArray(lista) ? lista : [];
+  const itens = [];
+  for (const b of brutos) {
+    const it = plItem(b);
+    if (it) itens.push(it);
+  }
+  if (!itens.length) throw new Error("nenhum item válido (preciso de um link ou id de vídeo do YouTube)");
+  return { itens, invalidos: brutos.length - itens.length };
+}
+
+function plRepetir(v) {
+  return v === "tudo" || v === "uma" || v === "nao" ? v : null;
+}
+
+// `item` (id) > `posicao` (1-based) > `indice` (0-based) > `videoId`.
+// `null` quando nada foi pedido; erro quando foi pedido algo que não existe.
+function plAcharIndice(pl, args) {
+  const n = pl.itens.length;
+  let i = null;
+  if (args.item != null && args.item !== "") {
+    i = pl.itens.findIndex((x) => x.id === args.item);
+    if (i < 0) throw new Error("esse item não está na playlist");
+    return i;
+  }
+  if (args.posicao != null && args.posicao !== "") i = Number(args.posicao) - 1;
+  else if (args.indice != null && args.indice !== "") i = Number(args.indice);
+  else if (args.videoId) {
+    const id = plVideoIdDe(args.videoId);
+    i = pl.itens.findIndex((x) => x.videoId === id);
+    if (i < 0) throw new Error("esse vídeo não está na playlist");
+    return i;
+  } else return null;
+  if (!Number.isInteger(i) || i < 0 || i >= n) {
+    throw new Error(n ? "posição fora da playlist (1 a " + n + ")" : "a playlist está vazia");
+  }
+  return i;
+}
+
+function plProximas(pl) {
+  const out = [];
+  for (let i = pl.pos + 1; i < pl.itens.length && out.length < PL_PROXIMAS_NO_RESUMO; i += 1) {
+    if (pl.itens[i].estado !== "erro") out.push(pl.itens[i]);
+  }
+  return out;
+}
+
+// O que o Neo lê (no `result` e no snapshot de abas). `completo` traz a lista.
+function plResumo(pl, completo = false) {
+  if (!pl) return null;
+  const atual = pl.itens[pl.pos] || null;
+  const r = {
+    id: pl.id,
+    nome: pl.nome || "",
+    estado: pl.estado,
+    motivo: pl.motivo || "",
+    posicao: atual ? pl.pos + 1 : 0,
+    total: pl.itens.length,
+    repetir: pl.repetir,
+    tabId: pl.tabId == null ? null : pl.tabId,
+    atual: atual
+      ? {
+          id: atual.id,
+          titulo: atual.titulo,
+          videoId: atual.videoId,
+          dur: atual.dur,
+          estado: atual.estado,
+        }
+      : null,
+    proximas: plProximas(pl).map((i) => ({ titulo: i.titulo, videoId: i.videoId })),
+  };
+  if (completo) {
+    r.itens = pl.itens.map((i, n) => ({
+      posicao: n + 1,
+      id: i.id,
+      titulo: i.titulo,
+      canal: i.canal,
+      videoId: i.videoId,
+      dur: i.dur,
+      estado: i.estado,
+      erro: i.erro || null,
+    }));
+  }
+  return r;
+}
+
+async function plAbaViva(pl) {
+  if (!pl || pl.tabId == null) return null;
+  try {
+    return await chrome.tabs.get(pl.tabId);
+  } catch {
+    return null;
+  }
+}
+
+// A guia da playlist é UMA SÓ, como a da fila: a que ela já tem; senão o pin que
+// veio do Neo (se for do YouTube); senão uma guia NOVA. Nunca a primeira guia do
+// YouTube que aparecer — pode ser o vídeo que o usuário está vendo.
+async function plEscolherAba(pl, { tabId = null, novaAba = false } = {}) {
+  const viva = await plAbaViva(pl);
+  if (viva) return viva;
+  if (!novaAba && tabId != null) {
+    try {
+      const t = await chrome.tabs.get(tabId);
+      if (t && /youtube\.com/.test(t.url || "")) return t;
+    } catch {
+      /* pin velho: abre guia nova */
+    }
+  }
+  return null;
+}
+
+function plTituloLimpo(titulo) {
+  return plTexto(String(titulo || "").replace(/^\(\d+\)\s*/, "").replace(/\s*-\s*YouTube( Music)?$/, ""), 200);
+}
+
+// Executa uma ação do player NA GUIA DA PLAYLIST, e só nela. Não usa o
+// `controlYoutube`: o fallback dele (a primeira guia do YouTube) pausaria o
+// vídeo do usuário quando a guia da playlist já foi fechada.
+async function plPlayer(tabId, acao) {
+  if (tabId == null) throw new Error("a playlist não tem guia aberta");
+  try {
+    await chrome.tabs.get(tabId);
+  } catch {
+    throw new Error("a guia da playlist foi fechada");
+  }
+  return aplicarNaAba(tabId, acao);
+}
+
+// Toca o item `idx`: marca, GRAVA e só então navega. A ordem importa: o
+// `tabs.onUpdated` da navegação chega a qualquer momento e precisa encontrar a
+// faixa nova — senão seria lido como "o usuário trocou de vídeo".
+async function plTocar(pl, idx, { ativar = false, tabId = null, novaAba = false } = {}) {
+  const item = pl.itens[idx];
+  if (!item) throw new Error("posição fora da playlist");
+  pl.despacho = (pl.despacho || 0) + 1;
+  pl.pos = idx;
+  pl.estado = "ativa";
+  pl.motivo = "";
+  item.estado = "tocando";
+  item.erro = null;
+  pl.faixa = {
+    codigo: PL_PREFIXO + pl.despacho,
+    itemId: item.id,
+    videoId: item.videoId,
+    desde: Date.now(),
+    iniciou: false,
+    confirmada: false,
+  };
+  const url = "https://www.youtube.com/watch?v=" + encodeURIComponent(item.videoId);
+  const aba = await plEscolherAba(pl, { tabId, novaAba });
+  if (aba) pl.tabId = aba.id;
+  await plGravar(pl);
+  if (aba) {
+    await chrome.tabs.update(aba.id, ativar ? { active: true, url } : { url });
+    if (ativar && aba.windowId != null) {
+      try {
+        await chrome.windows.update(aba.windowId, { focused: true });
+      } catch {
+        /* janela sumiu: a guia já foi navegada */
+      }
+    }
+  } else {
+    // Guia nova nasce ATIVA: o Chrome adia a mídia de uma guia de fundo que
+    // nunca foi exibida, e a faixa não começaria.
+    const nova = await chrome.tabs.create({ active: true, url });
+    pl.tabId = nova && nova.id != null ? nova.id : null;
+    await plGravar(pl);
+  }
+  plLigarLaco();
+  return pl.tabId;
+}
+
+function plProximoIndice(pl, motivo) {
+  const n = pl.itens.length;
+  if (!n) return null;
+  if (pl.repetir === "uma" && motivo === "fim" && pl.itens[pl.pos]) return pl.pos;
+  for (let k = 1; k <= n; k += 1) {
+    let i = pl.pos + k;
+    if (i >= n) {
+      if (pl.repetir !== "tudo") return null;
+      i -= n;
+    }
+    if (pl.itens[i].estado !== "erro") return i;
+  }
+  return null;
+}
+
+// `motivo`: "fim" (acabou), "pular" (próxima) ou "erro".
+async function plAvancar(pl, motivo) {
+  const atual = pl.itens[pl.pos];
+  if (atual && atual.estado === "tocando") {
+    atual.estado = motivo === "fim" ? "tocada" : motivo === "erro" ? "erro" : "pulada";
+  }
+  const prox = plProximoIndice(pl, motivo);
+  if (prox == null) {
+    // A trava já pausou no fim; "próxima" na última pausa aqui.
+    await plParar(pl, "fim da playlist", { pausar: motivo !== "fim" });
+    return pl.tabId;
+  }
+  return plTocar(pl, prox);
+}
+
+async function plParar(pl, motivo, { pausar = false, solta = false } = {}) {
+  const atual = pl.itens[pl.pos];
+  // Interrompida no meio (guia fechada, parar): ela volta a ser a próxima.
+  if (atual && atual.estado === "tocando") atual.estado = "pendente";
+  const estavaAtiva = pl.estado === "ativa";
+  pl.estado = "parada";
+  pl.motivo = motivo;
+  pl.faixa = null;
+  await plGravar(pl);
+  plDesligarLaco();
+  if (estavaAtiva && pl.tabId != null) {
+    if (pausar) {
+      try {
+        await plPlayer(pl.tabId, "pause");
+      } catch {
+        /* sem player para pausar (guia fechada, página sem vídeo) */
+      }
+    }
+    // `solta` segura a trava até esta faixa acabar (o "limpar" não corta a
+    // música no meio, mas também não a entrega ao autoplay).
+    desarmarVigia(pl.tabId, { solta, playlist: true });
+  }
+}
+
+// O usuário (ou outro dono) assumiu a guia: a playlist larga o player e NÃO
+// briga por ele. Volta por "Retomar" no chip ou `play` do Neo.
+async function plSoltar(pl, motivo) {
+  const atual = pl.itens[pl.pos];
+  if (atual && atual.estado === "tocando") atual.estado = "pendente";
+  pl.estado = "solta";
+  pl.motivo = motivo;
+  pl.faixa = null;
+  await plGravar(pl);
+  plDesligarLaco();
+  if (pl.tabId != null) desarmarVigia(pl.tabId, { playlist: true });
+}
+
+async function plErro(pl, motivo) {
+  const atual = pl.itens[pl.pos];
+  if (atual) {
+    atual.estado = "erro";
+    atual.erro = motivo;
+  }
+  pl.erros = (pl.erros || 0) + 1;
+  console.warn("[neo-music] playlist: faixa", pl.pos + 1, "não tocou —", motivo);
+  if (pl.erros >= PL_ERROS_SEGUIDOS_MAX) {
+    await plParar(pl, PL_ERROS_SEGUIDOS_MAX + " faixas seguidas não tocaram", { pausar: true });
+    return pl.tabId;
+  }
+  return plAvancar(pl, "erro");
+}
+
+// De onde "tocar" sem argumento retoma: a atual se ainda não terminou; senão a
+// primeira pendente adiante; senão do começo (tudo tocado = tocar de novo).
+function plIndiceParaRetomar(pl) {
+  const n = pl.itens.length;
+  const tocavel = (i) => pl.itens[i] && (pl.itens[i].estado === "pendente" || pl.itens[i].estado === "tocando");
+  if (tocavel(pl.pos)) return pl.pos;
+  for (let i = pl.pos + 1; i < n; i += 1) if (tocavel(i)) return i;
+  for (let i = 0; i < n; i += 1) if (tocavel(i)) return i;
+  for (const it of pl.itens) if (it.estado !== "erro") it.estado = "pendente";
+  const primeira = pl.itens.findIndex((it) => it.estado !== "erro");
+  return primeira >= 0 ? primeira : 0;
+}
+
+// ── o laço ──────────────────────────────────────────────────────────────────
+
+function plLigarLaco() {
+  if (plTimer) return;
+  plTimer = setInterval(() => {
+    plManter().catch((e) => console.warn("[neo-music] playlist: laço", e));
+  }, PL_LOOP_MS);
+}
+
+function plDesligarLaco() {
+  if (plTimer) clearInterval(plTimer);
+  plTimer = null;
+}
+
+// Confere a guia, (re)instala vigia e chip, e pega a faixa que não abriu. Não
+// decide o fim da faixa: isso é o aviso do vigia (`plDaVigia`).
+function plManter() {
+  return comPlaylist(async (pl) => {
+    if (!pl || pl.estado !== "ativa" || !pl.faixa) {
+      plDesligarLaco();
+      return;
+    }
+    if (watchState) {
+      await plParar(pl, "a fila do Neo assumiu o player");
+      return;
+    }
+    const aba = await plAbaViva(pl);
+    if (!aba) {
+      await plParar(pl, "a guia da playlist foi fechada");
+      return;
+    }
+    const f = pl.faixa;
+    const atual = idsFromUrl(aba.url || "").videoId || "";
+    if (atual !== f.videoId) {
+      if (f.confirmada) await plSoltar(pl, "você trocou o vídeo");
+      else if (Date.now() - f.desde > ARRIVAL_GRACE_MS) await plErro(pl, "a faixa não abriu");
+      return;
+    }
+    if (!f.confirmada) {
+      f.confirmada = true;
+      await plGravar(pl);
+    }
+    await instalarVigia(aba.id, { codigo: f.codigo, videoId: f.videoId, local: true });
+    plGarantirChip(aba.id);
+    if (!f.iniciou && Date.now() - f.desde > PL_SEM_INICIO_MS) {
+      await plErro(pl, "a faixa não começou a tocar");
+    }
+  });
+}
+
+// O chip é injetado SÓ na guia da playlist, e uma vez por documento.
+async function plGarantirChip(tabId) {
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => !!(window.__neoChip && window.__neoChip.vivo()),
+    });
+    if (res && res[0] && res[0].result === true) return;
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["chip.js"] });
+  } catch {
+    /* guia carregando ou sem permissão: o laço tenta de novo */
+  }
+}
+
+// ── avisos do vigia ─────────────────────────────────────────────────────────
+
+function plDaVigia(msg, tabId) {
+  return comPlaylist(async (pl) => {
+    const f = pl && pl.faixa;
+    // Vigia de um despacho velho (a playlist já seguiu, parou ou foi trocada).
+    if (!pl || pl.estado !== "ativa" || !f || f.codigo !== msg.codigo) {
+      return { ok: false, desarmar: true };
+    }
+    if (tabId != null && pl.tabId !== tabId) return { ok: false, desarmar: true };
+    const item = pl.itens[pl.pos];
+    const dur = Number(msg.dur);
+    let mudou = false;
+    if (item && Number.isFinite(dur) && dur > 0 && item.dur !== Math.round(dur)) {
+      item.dur = Math.round(dur);
+      mudou = true;
+    }
+    switch (msg.evento) {
+      case "faixa_iniciou": {
+        f.iniciou = true;
+        f.confirmada = true;
+        pl.erros = 0;
+        if (item && !item.titulo && tabId != null) {
+          try {
+            item.titulo = plTituloLimpo((await chrome.tabs.get(tabId)).title);
+          } catch {
+            /* sem título: o chip mostra o id */
+          }
+        }
+        await plGravar(pl);
+        return { ok: true };
+      }
+      case "faixa_terminou": {
+        // Outro vídeo nesta guia: alguém trocou. Larga, não briga.
+        if (msg.videoId && msg.videoId !== f.videoId) {
+          await plSoltar(pl, "você trocou o vídeo");
+          return { ok: true };
+        }
+        await plAvancar(pl, "fim");
+        return { ok: true };
+      }
+      case "faixa_erro":
+        await plErro(pl, "o YouTube não tocou esta faixa");
+        return { ok: true };
+      default:
+        if (mudou) await plGravar(pl);
+        return { ok: true };
+    }
+  });
+}
+
+// ── a guia ──────────────────────────────────────────────────────────────────
+
+function plAoAtualizarAba(tabId, changeInfo) {
+  if (plCache === undefined) {
+    plLer().then(() => plAoAtualizarAba(tabId, changeInfo));
+    return;
+  }
+  const pl = plCache;
+  if (!pl || pl.tabId !== tabId || !changeInfo) return;
+  if (changeInfo.url && pl.estado === "ativa") {
+    comPlaylist(async (p) => {
+      // Relido DENTRO da trava: um avanço enfileirado antes pode ter trocado a
+      // faixa — e a navegação dele não é "o usuário trocou".
+      const f = p && p.faixa;
+      if (!p || p.estado !== "ativa" || !f || p.tabId !== tabId) return;
+      const atual = idsFromUrl(changeInfo.url).videoId || "";
+      if (atual === f.videoId) {
+        if (!f.confirmada) {
+          f.confirmada = true;
+          await plGravar(p);
+        }
+        return;
+      }
+      if (f.confirmada) await plSoltar(p, "você trocou o vídeo");
+    });
+  }
+  if (changeInfo.status === "complete" && pl.itens.length) {
+    plGarantirChip(tabId);
+    if (pl.estado === "ativa") plManter();
+  }
+}
+
+function plAoFecharAba(tabId) {
+  if (plCache === undefined) {
+    plLer().then(() => plAoFecharAba(tabId));
+    return;
+  }
+  if (!plCache || plCache.tabId !== tabId) return;
+  comPlaylist(async (p) => {
+    if (!p || p.tabId !== tabId) return;
+    if (p.estado === "ativa") await plParar(p, "a guia da playlist foi fechada");
+    p.tabId = null;
+    await plGravar(p);
+  });
+}
+
+// Outro dono vai tocar (a fila do neo-core): a playlist para e PAUSA.
+function plCederPlayer(motivo) {
+  if (!plCache || plCache.estado !== "ativa") return;
+  comPlaylist(async (p) => {
+    if (p && p.estado === "ativa") await plParar(p, motivo, { pausar: true });
+  });
+}
+
+// "Toca X" avulso caiu em outra guia: a playlist para e pausa. Na guia dela,
+// quem resolve é a navegação (`plAoAtualizarAba` → solta).
+function plAposPlayAvulso(tabIdUsado) {
+  comPlaylist(async (p) => {
+    if (!p || p.estado !== "ativa" || p.tabId == null || p.tabId === tabIdUsado) return;
+    await plParar(p, "o Neo tocou outra música", { pausar: true });
+  });
+}
+
+// Worker recém-acordado: se a playlist estava tocando, o laço volta.
+function plRetomarLaco() {
+  plLer().then((pl) => {
+    if (pl && pl.estado === "ativa") plLigarLaco();
+    plChipNoInicio(!!(pl && pl.itens.length && pl.tabId != null));
+  });
+}
+
+// ── os métodos ──────────────────────────────────────────────────────────────
+
+const PL_OPS = {
+  async load(pl, a) {
+    const { itens, invalidos } = plItens(a.itens);
+    const tocar = a.tocar !== false;
+    if (a.modo === "acrescentar" && pl && pl.itens.length) {
+      const cabem = Math.max(0, PL_MAX_ITENS - pl.itens.length);
+      const novos = itens.slice(0, cabem);
+      const primeiro = pl.itens.length;
+      pl.itens.push(...novos);
+      let tabId = pl.tabId;
+      if (tocar && pl.estado !== "ativa" && novos.length) tabId = await plTocar(pl, primeiro, a);
+      else await plGravar(pl);
+      return { pl, tabId, extra: { adicionados: novos.length, invalidos, cortados: itens.length - novos.length } };
+    }
+    // Substituir: a playlist velha sai — mas a GUIA fica (uma guia só).
+    const velha = pl;
+    const nova = {
+      v: 1,
+      id: plNovoId("pl_"),
+      nome: plTexto(a.nome, 120),
+      tabId: velha ? velha.tabId : null,
+      estado: "parada",
+      motivo: "",
+      pos: 0,
+      repetir: plRepetir(a.repetir) || "nao",
+      itens: itens.slice(0, PL_MAX_ITENS),
+      faixa: null,
+      erros: 0,
+      despacho: velha ? velha.despacho || 0 : 0,
+      criadaEm: Date.now(),
+    };
+    const comeco = plAcharIndice(nova, { posicao: a.comecarEm }) ?? 0;
+    let tabId = nova.tabId;
+    if (tocar) {
+      tabId = await plTocar(nova, comeco, {
+        ativar: a.ativar !== false,
+        tabId: a.tabId,
+        novaAba: !!a.novaAba,
+      });
+    } else {
+      nova.pos = comeco;
+      // Montar sem tocar não deixa a faixa velha órfã no fim.
+      if (velha && velha.estado === "ativa" && velha.tabId != null) {
+        desarmarVigia(velha.tabId, { solta: true, playlist: true });
+      }
+      await plGravar(nova);
+      plDesligarLaco();
+    }
+    return {
+      pl: nova,
+      tabId,
+      extra: { adicionados: nova.itens.length, invalidos, cortados: itens.length - nova.itens.length },
+    };
+  },
+
+  async add(pl, a) {
+    // Sem playlist (ou vazia): "adiciona X" vira "toca X" — e a guia de antes
+    // continua sendo a da playlist.
+    if (!pl || (!pl.itens.length && pl.estado !== "ativa")) {
+      return PL_OPS.load(pl, { ...a, modo: "substituir", tocar: a.tocar !== false });
+    }
+    const { itens, invalidos } = plItens(a.itens);
+    const cabem = Math.max(0, PL_MAX_ITENS - pl.itens.length);
+    const novos = itens.slice(0, cabem);
+    let em = pl.itens.length;
+    if (a.onde === "proxima") em = Math.min(pl.pos + 1, pl.itens.length);
+    else if (a.onde != null && a.onde !== "fim") {
+      const p = Number(a.onde);
+      if (!Number.isInteger(p) || p < 1) throw new Error("`onde` é fim, proxima ou uma posição (1…)");
+      em = Math.min(p - 1, pl.itens.length);
+    }
+    pl.itens.splice(em, 0, ...novos);
+    if (em <= pl.pos && pl.itens.length > novos.length) pl.pos += novos.length;
+    let tabId = pl.tabId;
+    if (a.tocar === true && novos.length) tabId = await plTocar(pl, em, a);
+    else await plGravar(pl);
+    return { pl, tabId, extra: { adicionados: novos.length, invalidos, cortados: itens.length - novos.length } };
+  },
+
+  async remove(pl, a) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist");
+    const idx = plAcharIndice(pl, a);
+    if (idx == null) throw new Error("diga qual item tirar (item, posicao ou indice)");
+    const eraAtual = idx === pl.pos;
+    const [removido] = pl.itens.splice(idx, 1);
+    if (idx < pl.pos) pl.pos -= 1;
+    const tocando = eraAtual && pl.estado === "ativa";
+    if (!pl.itens.length) {
+      pl.pos = 0;
+      if (tocando) await plParar(pl, "playlist vazia", { pausar: true });
+      else await plGravar(pl);
+      return { pl, tabId: pl.tabId, extra: { removido: removido.titulo || removido.videoId } };
+    }
+    if (tocando) {
+      // A que estava tocando saiu: toca a que ficou no lugar dela.
+      pl.pos = idx - 1;
+      const prox = plProximoIndice(pl, "pular");
+      pl.pos = Math.max(0, Math.min(idx, pl.itens.length - 1));
+      if (prox == null) await plParar(pl, "fim da playlist", { pausar: true });
+      else await plTocar(pl, prox);
+    } else {
+      pl.pos = Math.max(0, Math.min(pl.pos, pl.itens.length - 1));
+      await plGravar(pl);
+    }
+    return { pl, tabId: pl.tabId, extra: { removido: removido.titulo || removido.videoId } };
+  },
+
+  async clear(pl, a) {
+    if (!pl) return { pl: null, tabId: null };
+    if (pl.estado === "ativa") await plParar(pl, "playlist limpa", { pausar: a.parar === true, solta: a.parar !== true });
+    pl.itens = [];
+    pl.pos = 0;
+    pl.estado = "parada";
+    pl.motivo = "playlist limpa";
+    pl.faixa = null;
+    await plGravar(pl);
+    return { pl, tabId: pl.tabId };
+  },
+
+  async play(pl, a) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist para tocar");
+    let idx = plAcharIndice(pl, a);
+    if (idx == null) {
+      if (pl.estado === "ativa") {
+        const r = await plPlayer(pl.tabId, "resume");
+        return { pl, tabId: r.tabId };
+      }
+      idx = plIndiceParaRetomar(pl);
+    }
+    const atual = pl.itens[pl.pos];
+    if (atual && atual.estado === "tocando" && idx !== pl.pos) atual.estado = "pulada";
+    const tabId = await plTocar(pl, idx, { ativar: a.ativar === true, tabId: a.tabId, novaAba: !!a.novaAba });
+    return { pl, tabId };
+  },
+
+  async pause(pl) {
+    if (!pl || pl.estado !== "ativa") throw new Error("a playlist não está tocando");
+    const r = await plPlayer(pl.tabId, "pause");
+    return { pl, tabId: r.tabId };
+  },
+
+  async resume(pl, a) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist para retomar");
+    if (pl.estado !== "ativa") return PL_OPS.play(pl, {});
+    const r = await plPlayer(pl.tabId, "resume");
+    return { pl, tabId: r.tabId };
+  },
+
+  async next(pl) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist");
+    if (pl.estado !== "ativa") {
+      const prox = plProximoIndice(pl, "pular");
+      if (prox == null) throw new Error("não há próxima na playlist");
+      const tabId = await plTocar(pl, prox);
+      return { pl, tabId };
+    }
+    const tabId = await plAvancar(pl, "pular");
+    return { pl, tabId };
+  },
+
+  async previous(pl) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist");
+    if (pl.estado === "ativa") {
+      let tempo = 0;
+      try {
+        tempo = (await plPlayer(pl.tabId, "tempo")).tempo || 0;
+      } catch {
+        /* sem leitura de tempo: vai para a anterior */
+      }
+      if (tempo > PL_ANTERIOR_REINICIA_S) {
+        const r = await plPlayer(pl.tabId, "restart");
+        return { pl, tabId: r.tabId };
+      }
+    }
+    const atual = pl.itens[pl.pos];
+    if (atual && atual.estado === "tocando") atual.estado = "pendente";
+    const tabId = await plTocar(pl, Math.max(0, pl.pos - 1));
+    return { pl, tabId };
+  },
+
+  async move(pl, a) {
+    if (!pl || !pl.itens.length) throw new Error("não há playlist");
+    const de = plAcharIndice(pl, a);
+    if (de == null) throw new Error("diga qual item mover");
+    const para = Number(a.para) - 1;
+    if (!Number.isInteger(para) || para < 0 || para >= pl.itens.length) {
+      throw new Error("`para` é a posição nova (1 a " + pl.itens.length + ")");
+    }
+    const atualId = pl.itens[pl.pos] && pl.itens[pl.pos].id;
+    const [it] = pl.itens.splice(de, 1);
+    pl.itens.splice(para, 0, it);
+    pl.pos = Math.max(0, pl.itens.findIndex((x) => x.id === atualId));
+    await plGravar(pl);
+    return { pl, tabId: pl.tabId };
+  },
+
+  async repeat(pl, a) {
+    if (!pl) throw new Error("não há playlist");
+    const modo = plRepetir(a.modo);
+    if (!modo) throw new Error("repetir: nao, tudo ou uma");
+    pl.repetir = modo;
+    await plGravar(pl);
+    return { pl, tabId: pl.tabId };
+  },
+
+  async status(pl) {
+    return { pl, tabId: pl ? pl.tabId : null };
+  },
+};
+
+// Porta única dos métodos: WS (Neo), chip, popup e console do worker.
+async function plOp(op, args = {}) {
+  const fn = Object.prototype.hasOwnProperty.call(PL_OPS, op) ? PL_OPS[op] : null;
+  if (!fn) throw new Error("operação de playlist desconhecida: " + op);
+  return comPlaylist(async (pl) => {
+    const r = await fn(pl, args || {});
+    const final = r.pl === undefined ? plCache : r.pl;
+    return {
+      tabId: r.tabId == null ? null : r.tabId,
+      playlist: plResumo(final, op === "status" || args.completo === true),
+      ...(r.extra || {}),
+    };
+  });
+}
+
+// Atalho para o console do service worker:
+//   playlist("load", { itens: ["dQw4w9WgXcQ", "https://youtu.be/kJQP7kiw5Fk"] })
+//   playlist("next") · playlist("status")
+function playlist(op, args) {
+  return plOp(op, args).then(
+    (r) => {
+      console.log("[neo-music] playlist", op, r);
+      return r;
+    },
+    (e) => {
+      console.warn("[neo-music] playlist", op, "falhou:", e.message);
+      throw e;
+    }
+  );
+}
+
+// `{"type":"playlist","id":…,"op":…}` vindo do Neo Desktop. A resposta é o
+// `result` de sempre, com o resumo da playlist junto.
+async function handlePlaylist(msg) {
+  const { id } = msg;
+  let r = null;
+  let erro = "";
+  try {
+    r = await plOp(String(msg.op || ""), msg);
+  } catch (e) {
+    erro = e && e.message ? e.message : String(e);
+  }
+  if (!wsOpen()) return;
+  ws.send(
+    JSON.stringify({
+      type: "result",
+      id,
+      success: !erro,
+      error: erro,
+      tabId: r ? r.tabId : null,
+      playlist: r ? r.playlist : null,
+      ...(r && r.adicionados != null ? { adicionados: r.adicionados, invalidos: r.invalidos, cortados: r.cortados } : {}),
+    })
+  );
+}
+
+// Pedidos do chip. Só valem vindos da GUIA da playlist — o chip só existe lá, e
+// nenhuma outra guia tem por que mandar nisso.
+const PL_OPS_DO_CHIP = new Set(["play", "pause", "resume", "next", "previous", "remove", "clear", "repeat", "move"]);
+
+async function plDoChip(msg, sender) {
+  const tabId = sender && sender.tab ? sender.tab.id : null;
+  if (msg.op === "quem") return { ok: true, tabId };
+  const pl = await plLer();
+  if (!pl || tabId == null || pl.tabId !== tabId) {
+    return { ok: false, error: "esta guia não é a da playlist" };
+  }
+  if (!PL_OPS_DO_CHIP.has(msg.op)) return { ok: false, error: "operação não permitida" };
+  const r = await plOp(msg.op, {
+    item: typeof msg.item === "string" ? msg.item : undefined,
+    para: msg.para,
+    modo: msg.modo,
+    parar: msg.parar === true,
+  });
+  return { ok: true, playlist: r.playlist };
 }
 
 async function connect() {
@@ -1471,6 +2522,7 @@ async function connect() {
       return;
     }
     if (msg && msg.type === "command") handleCommand(msg);
+    else if (msg && msg.type === "playlist") handlePlaylist(msg);
     else if (msg && msg.type === "watch") startWatch(msg.tabId, msg.videoId, msg.codigo);
     else if (msg && msg.type === "unwatch") stopWatch({ solta: true });
     else if (msg && msg.type === "pair_code") redimirCodigo(msg);
@@ -1739,6 +2791,9 @@ chrome.tabs.onUpdated.addListener(scheduleReport);
 // A aba observada navegou: reinstala o vigia (documento novo) ou reporta que a
 // faixa trocou sem ser por nós. Ver `vigiarNavegacao`.
 chrome.tabs.onUpdated.addListener(vigiarNavegacao);
+// A guia da playlist: navegou (solta / reinstala chip e vigia) ou fechou (para).
+chrome.tabs.onUpdated.addListener(plAoAtualizarAba);
+chrome.tabs.onRemoved.addListener(plAoFecharAba);
 chrome.tabs.onActivated.addListener(scheduleReport);
 chrome.tabs.onRemoved.addListener(scheduleReport);
 chrome.tabs.onCreated.addListener(scheduleReport);
@@ -1760,6 +2815,8 @@ chrome.alarms.onAlarm.addListener((a) => {
     watchTimer = setInterval(manterVigia, WATCH_LOOP_MS);
     manterVigia();
   }
+  // Mesma coisa para a playlist autônoma.
+  if (!plTimer) plRetomarLaco();
 });
 
 // Status API for the popup UI.
@@ -1767,12 +2824,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // O vigia da página. Resposta SÍNCRONA de propósito: é ela que manda um vigia
   // órfão se desarmar.
   if (msg && msg.type === "neo-vigia") {
-    sendResponse(receberDaVigia(msg, sender));
+    const r = receberDaVigia(msg, sender);
+    // Vigia da playlist: o motor responde depois de ler o estado guardado.
+    if (r && typeof r.then === "function") {
+      r.then(sendResponse, () => sendResponse({ ok: false }));
+      return true;
+    }
+    sendResponse(r);
     return;
   }
+  // O chip da playlist (chip.js), de dentro da guia dela.
+  if (msg && msg.type === "neo-chip") {
+    plDoChip(msg, sender).then(sendResponse, (e) =>
+      sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
+    );
+    return true;
+  }
+  // Popup: os mesmos métodos que o Neo usa (o "Testar playlist" e os botões).
+  if (msg && msg.type === "playlistOp") {
+    plOp(String(msg.op || ""), msg.args || {}).then(
+      (r) => sendResponse({ ok: true, ...r }),
+      (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
+    );
+    return true;
+  }
   if (msg && msg.type === "getStatus") {
-    collectTabs().then((tabs) => {
+    Promise.all([collectTabs(), plLer()]).then(([tabs, pl]) => {
       sendResponse({
+        playlist: plResumo(pl),
         connected: wsOpen(),
         connecting: !!ws && ws.readyState === WebSocket.CONNECTING,
         wsUrl: WS_URL,
@@ -1870,6 +2949,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
+// Navegador reaberto com a playlist "tocando": a guia dela não existe mais (ids
+// de guia não sobrevivem ao reinício). Ela fica PARADA, esperando um "toca".
+chrome.runtime.onStartup.addListener(() => {
+  comPlaylist(async (p) => {
+    if (!p) return;
+    if (p.estado === "ativa") await plParar(p, "o navegador foi reiniciado");
+    p.tabId = null;
+    await plGravar(p);
+  });
+});
 
 // Connect as soon as the worker spins up.
 setBadge(false);
@@ -1877,3 +2966,5 @@ connect();
 // O canal do core é independente da ponte: ele sobe mesmo com o Neo Desktop
 // fechado, que é o ponto inteiro dele.
 conectarSuperficie();
+// A playlist não depende de nenhum dos dois: com o worker de pé, ela segue.
+plRetomarLaco();

@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from core.credentials.domain import para_guardar
+
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -114,7 +116,7 @@ CREDENTIAL_KIND_SPECS: tuple[KindSpec, ...] = (
                 name="address",
                 label="Endereço",
                 required=True,
-                placeholder="neo@gmail.com",
+                placeholder="conta1@example.com",
                 help="O endereço em si. É este que o Neo informa quando um site pede um email.",
             ),
             FieldSpec(
@@ -244,6 +246,15 @@ def normalize_fields(kind: str, fields: dict | None) -> dict:
         text = str(value).strip()
         if len(text) > MAX_FIELD_LEN:
             raise FieldError(f"o campo '{fspec.label}' passa de {MAX_FIELD_LEN} caracteres.")
+        if name == _DOMAIN.name:
+            # URL colada vira host aqui; o que não nomeia site nenhum volta para
+            # quem digitou, em vez de falhar calado na hora do login.
+            host = para_guardar(text)
+            if not host:
+                raise FieldError(
+                    f"o campo '{fspec.label}' precisa ser o endereço de um site (ex.: github.com)."
+                )
+            text = host
         out[name] = text
     return out
 

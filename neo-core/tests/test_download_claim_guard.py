@@ -5,7 +5,7 @@ mensagens de assistant do banco de produção, dava 20 disparos: ~7 falsos
 positivos E 11 alegações reais NÃO pegas — ruim nos dois eixos.
 
 O FP mais caro derrubava o turno inteiro: a resposta certa
-`[[IMAGE:/Users/daniel/Downloads/download.png]]` casava pela palavra dentro do
+`[[IMAGE:/Users/usuario/Downloads/download.png]]` casava pela palavra dentro do
 CAMINHO, a guarda forçava `tool_choice="required"` e o DeepSeek em thinking mode
 respondia 400 (sessão 1aec71b8). Na prática: pedir qualquer coisa da pasta
 Downloads quebrava o turno.
@@ -18,8 +18,8 @@ from modules.desktop.ai_service import _claims_downloadable_delivery as claims
 # ── NÃO pode disparar ───────────────────────────────────────────────────────
 NAO_E_ALEGACAO = [
     # (prod) a palavra só existe dentro de caminho/nome de arquivo
-    "Essa aqui:\n\n[[IMAGE:/Users/daniel/Downloads/download.png]]",
-    "Achei o arquivo. Tá aí:\n\n[[IMAGE:/Users/daniel/Downloads/foto.png]]",
+    "Essa aqui:\n\n[[IMAGE:/Users/usuario/Downloads/download.png]]",
+    "Achei o arquivo. Tá aí:\n\n[[IMAGE:/Users/usuario/Downloads/foto.png]]",
     "Claro! Encontrei **20 arquivos de imagem** na sua pasta de Downloads. "
     "Aqui estão eles:\n\n1. `download (1).png`\n2. `IMG_20260601_110121.jpg`",
     "Seu diretório de downloads tem 41 PDFs. O maior é `DANFE.pdf`, com 2,1 MB.",
@@ -115,7 +115,7 @@ def test_mascara_nao_come_prosa():
     assert claims(texto) is True
 
     # ...mas caminho de verdade continua sendo apagado
-    assert "/Users/daniel/Downloads" not in _prose_only("olha em /Users/daniel/Downloads")
+    assert "/Users/usuario/Downloads" not in _prose_only("olha em /Users/usuario/Downloads")
 
 
 def test_negacao_condicional_nao_invalida_alegacao():

@@ -17,6 +17,9 @@ def arquivo(tmp_path, monkeypatch):
     caminho = tmp_path / "neo.toml"
     monkeypatch.setenv("NEO_AJUSTES", str(caminho))
     monkeypatch.setattr(mod, "_cache", None)
+    monkeypatch.setattr(mod, "_ultima_valida", None)
+    monkeypatch.setattr(mod, "_provisorio_ate", None)
+    monkeypatch.setattr(mod, "_avisado", None)
     return caminho
 
 
@@ -35,6 +38,16 @@ def _chaves(dados: dict, prefixo: str = "") -> set[str]:
     return out
 
 
+def _mapas_livres(dados: dict, prefixo: str = "") -> set[str]:
+    """Caminhos de mapas que o modelo deixa vazios: o conteúdo é de quem configura."""
+    out: set[str] = set()
+    for chave, valor in dados.items():
+        if isinstance(valor, dict):
+            nome = f"{prefixo}{chave}"
+            out |= _mapas_livres(valor, f"{nome}.") if valor else {nome}
+    return out
+
+
 def test_o_arquivo_do_repo_documenta_todos_os_ajustes_e_e_valido():
     """Regra da casa: constante nova nasce no modelo E no neo.toml.
 
@@ -43,7 +56,9 @@ def test_o_arquivo_do_repo_documenta_todos_os_ajustes_e_e_valido():
     """
     with ARQUIVO_PADRAO.open("rb") as f:
         dados = tomllib.load(f)
-    assert _chaves(dados) == _chaves(Ajustes().model_dump())
+    padrao = Ajustes().model_dump()
+    livres = tuple(f"{m}." for m in _mapas_livres(padrao))
+    assert {c for c in _chaves(dados) if not c.startswith(livres)} == _chaves(padrao)
     mod.ler(ARQUIVO_PADRAO)
 
 
@@ -64,6 +79,18 @@ def test_editar_vale_sem_reiniciar(arquivo):
     assert ajustes().navegador.decisao.piso == 3000
     _escrever(arquivo, "[navegador.decisao]\npiso = 2500\n")
     assert ajustes().navegador.decisao.piso == 2500
+
+
+def test_sobreposicao_privada_preserva_o_resto_e_recarrega(arquivo, monkeypatch):
+    sobreposicao = arquivo.with_name("overrides.toml")
+    monkeypatch.setenv("NEO_AJUSTES_OVERLAY", str(sobreposicao))
+    _escrever(arquivo, "[navegador.decisao]\npiso = 3000\nmaximo = 7000\n")
+    _escrever(sobreposicao, "[navegador.decisao]\npiso = 2500\n")
+    assert ajustes().navegador.decisao.piso == 2500
+    assert ajustes().navegador.decisao.maximo == 7000
+
+    _escrever(sobreposicao, "[navegador.decisao]\npiso = 2000\n")
+    assert ajustes().navegador.decisao.piso == 2000
 
 
 @pytest.mark.parametrize(
@@ -89,4 +116,35 @@ def test_arquivo_invalido_desde_o_inicio_cai_no_padrao_e_avisa_uma_vez(arquivo, 
     with caplog.at_level(logging.WARNING, logger="shared.ajustes"):
         assert ajustes() == Ajustes()
         assert ajustes() == Ajustes()
+    assert caplog.text.count("[ajustes]") == 1
+
+
+def test_padrao_do_arquivo_invalido_vale_so_por_segundos(arquivo, monkeypatch, caplog):
+    """O sync pode entregar o toml antes do código que o aceita: o core não pode ficar nos
+    padrões até o arquivo mudar de novo (tsk_20261206_7cpg)."""
+    _escrever(arquivo, "[navegador.decisao]\npiso = 3000\n")
+    original = mod.ler
+    aceita = {"ok": False}
+
+    def ler_com_atraso(caminho):
+        if not aceita["ok"]:
+            raise tomllib.TOMLDecodeError("seção que o código ainda não conhece")
+        return original(caminho)
+
+    relogio = {"t": 100.0}
+    monkeypatch.setattr(mod, "ler", ler_com_atraso)
+    monkeypatch.setattr(mod.time, "monotonic", lambda: relogio["t"])
+    with caplog.at_level(logging.WARNING, logger="shared.ajustes"):
+        assert ajustes() == Ajustes()
+        relogio["t"] += 1
+        assert ajustes() == Ajustes()  # dentro da janela: não relê
+        relogio["t"] += 5
+        assert ajustes() == Ajustes()  # 2ª falha seguida: os padrões não viram "versão anterior"
+        relogio["t"] += 5
+        assert ajustes() == Ajustes()  # 3ª falha seguida, fora da janela, relê de novo
+        aceita["ok"] = True
+        relogio["t"] += 5  # arquivo SEM mudar de mtime
+        assert ajustes().navegador.decisao.piso == 3000
+        relogio["t"] += 60
+        assert ajustes().navegador.decisao.piso == 3000
     assert caplog.text.count("[ajustes]") == 1

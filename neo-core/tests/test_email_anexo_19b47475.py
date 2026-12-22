@@ -198,6 +198,7 @@ async def test_email_anexo_guarda_no_catalogo_e_devolve_o_file_id(monkeypatch):
     assert cat.data == JPEG
     assert cat.kw["origin"] == "email" and cat.kw["retention"] == "temp"
     assert cat.kw["source"]["assunto"] == "Foto para PDF"
+    assert "save_generated_file com este file_id" in res.result["note"]
     assert "file_stage" in res.result["note"]
     assert "app-pass" not in str(res.result)
 

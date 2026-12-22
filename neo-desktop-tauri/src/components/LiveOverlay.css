@@ -9,9 +9,9 @@
   flex-direction: column;
   align-items: center;
   background:
-    radial-gradient(120% 90% at 50% 12%, rgba(59, 130, 246, 0.16), transparent 60%),
-    radial-gradient(120% 90% at 50% 100%, rgba(139, 92, 246, 0.14), transparent 55%),
-    rgba(8, 11, 20, 0.92);
+    radial-gradient(120% 90% at 50% 12%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    radial-gradient(120% 90% at 50% 100%, color-mix(in srgb, var(--accent-secondary) 14%, transparent), transparent 55%),
+    var(--modal-bg);
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
   animation: live-overlay-in 0.28s ease;
@@ -62,27 +62,30 @@
 .live-orb {
   width: 116px;
   height: 116px;
+  display: grid;
+  place-items: center;
+  position: relative;
   border-radius: 50%;
   background:
-    radial-gradient(circle at 32% 28%, #93c5fd 0%, #3b82f6 38%, #6366f1 70%, #7c3aed 100%);
+    radial-gradient(circle at 32% 28%, var(--accent-text) 0%, var(--accent) 38%, var(--accent-hover) 70%, var(--accent-secondary) 100%);
   box-shadow:
-    0 0 36px rgba(59, 130, 246, 0.55),
-    0 0 80px rgba(124, 58, 237, 0.35),
+    0 0 36px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 0 80px color-mix(in srgb, var(--accent-secondary) 35%, transparent),
     inset 0 0 30px rgba(255, 255, 255, 0.25);
   transition: transform 0.09s ease-out;
   animation: orb-glow 3.4s ease-in-out infinite;
 }
 
 @keyframes orb-glow {
-  0%, 100% { box-shadow: 0 0 32px rgba(59, 130, 246, 0.5), 0 0 70px rgba(124, 58, 237, 0.3), inset 0 0 30px rgba(255, 255, 255, 0.22); }
-  50% { box-shadow: 0 0 48px rgba(59, 130, 246, 0.7), 0 0 110px rgba(124, 58, 237, 0.45), inset 0 0 36px rgba(255, 255, 255, 0.3); }
+  0%, 100% { box-shadow: 0 0 32px color-mix(in srgb, var(--accent) 50%, transparent), 0 0 70px color-mix(in srgb, var(--accent-secondary) 30%, transparent), inset 0 0 30px rgba(255, 255, 255, 0.22); }
+  50% { box-shadow: 0 0 48px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 110px color-mix(in srgb, var(--accent-secondary) 45%, transparent), inset 0 0 36px rgba(255, 255, 255, 0.3); }
 }
 
 .live-orb-ring {
   position: absolute;
   inset: 26px;
   border-radius: 50%;
-  border: 2px solid rgba(96, 165, 250, 0.5);
+  border: 2px solid color-mix(in srgb, var(--accent-text) 50%, transparent);
   opacity: 0;
   animation: ring-pulse 2.8s ease-out infinite;
 }
@@ -97,16 +100,11 @@
 /* listening — orbe respira (escala inline) + anéis verdes mais vivos */
 .live-overlay.live-listening .live-orb-ring { border-color: rgba(74, 222, 128, 0.5); }
 
-/* thinking — calmo, sem anéis, orbe âmbar girando */
+/* thinking — orbe âmbar sem anéis */
 .live-overlay.live-thinking .live-orb-ring { animation: none; opacity: 0; }
 .live-overlay.live-thinking .live-orb {
   background: radial-gradient(circle at 32% 28%, #fde68a 0%, #f59e0b 42%, #d97706 100%);
-  animation: orb-glow 1.4s ease-in-out infinite, orb-spin 6s linear infinite;
-}
-
-@keyframes orb-spin {
-  from { rotate: 0deg; }
-  to { rotate: 360deg; }
+  animation: orb-glow 1.4s ease-in-out infinite;
 }
 
 /* speaking — anéis rápidos */
@@ -134,7 +132,7 @@
 }
 
 .live-overlay-caption.from-neo {
-  color: #bfdbfe;
+  color: var(--accent-text);
 }
 
 .live-overlay-hint {

@@ -23,6 +23,7 @@ from core.pks.memory_canonicalizer import (
 )
 from core.credentials.guard import credential_violation
 from core.pks.ledger_guard import ledger_violation
+from core.pks.reserved_guard import reserved_violation
 from core.pks.memory_ingestion_planner import (
     BLOCKED_TRAINING_ROUTES,
     MEMORY_TYPE_AGENT_TRAINING,
@@ -231,6 +232,26 @@ class PKSWriter:
                             before=None,
                             after=op.model_dump(mode="json"),
                             reason=ledger_reason,
+                            confidence=op.confidence,
+                            source_message_id=source_message_id,
+                        )
+                        continue
+                    # Política de contato (modo silencioso, janelas) é configuração
+                    # que o código aplica: só tool tipada escreve. O planner que leu
+                    # "durmo às 22h" não pode virar uma janela. Ver reserved_guard.
+                    reserved_reason = reserved_violation(op)
+                    if reserved_reason:
+                        logger.info("[PKS][plan_memory] discard_reserved_op %s", reserved_reason)
+                        await self.audit.log(
+                            session,
+                            workspace_id=workspace_id,
+                            actor_type="agent",
+                            actor_id="pks_writer",
+                            action="discard_reserved_op",
+                            target_type="operation",
+                            before=None,
+                            after=op.model_dump(mode="json"),
+                            reason=reserved_reason,
                             confidence=op.confidence,
                             source_message_id=source_message_id,
                         )

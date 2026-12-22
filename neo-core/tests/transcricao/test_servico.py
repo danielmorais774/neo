@@ -197,7 +197,7 @@ async def test_arquivo_inexistente_e_caminho_de_fora(settings, tmp_path):
     m = _montar(tmp_path)
     r = await m.t.transcrever(caminho="files/nao-existe.mp4")
     assert r["ok"] is False and "não existe" in r["error"]
-    r = await m.t.transcrever(caminho="/Users/daniel/Movies/x.mp4")
+    r = await m.t.transcrever(caminho="/Users/usuario/Movies/x.mp4")
     assert r["ok"] is False and "request_user_file" in r["error"]
 
 

@@ -1,5 +1,7 @@
 # Plano: Deep Research v2 — de "RAG com citações" para pesquisador de verdade
 
+> **Substituído em 01/12/2026** pela [pesquisa na web com o GPT Researcher](pesquisa-web-implementacao-plan.md) (F5). O código do Deep Research (`core/research/`, tool `deep_research`) foi removido; o que segue é histórico. A busca rápida (`web_search`/`web_fetch`) continua.
+
 > **Status:** ✅ **IMPLEMENTADO (F1–F5) em 2026-07-11** — código no repo, 23
 > testes novos verdes (`test_research_agent.py`, `test_research_validate.py`,
 > `test_research_runner.py`, `test_web_search.py`), suíte completa passando.

@@ -27,8 +27,8 @@ from shared import IntentType
 
 # Os comandos reais dos três turnos da sessão.
 CURL_INVENTADO = (
-    'mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios_anuais && '
-    'cd /Users/daniel/Desktop/teste-de-analise/relatorios_anuais && '
+    'mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios_anuais && '
+    'cd /Users/usuario/Desktop/teste-de-analise/relatorios_anuais && '
     'for candidato in relatorio_charlie relatorio_foxtrot; do '
     'curl -sL "https://relatorios.exemplo.com.br/$candidato.pdf" -o "$candidato.pdf"; done'
 )
@@ -102,8 +102,8 @@ def test_caminho_inventado_sem_rede_fica_no_client_tool_com_plano() -> None:
     """
     router = _router()
     decision = router._parse_classification(
-        _raw("cp /Users/daniel/Documents/relatorio_charlie.pdf "
-             "/Users/daniel/Desktop/teste-de-analise/", needs_plan=True),
+        _raw("cp /Users/usuario/Documents/relatorio_charlie.pdf "
+             "/Users/usuario/Desktop/teste-de-analise/", needs_plan=True),
         user_message=PEDIDO,
         conversation_history=[],
     )
@@ -172,18 +172,18 @@ def test_comando_exploratorio_sem_extensao_passa() -> None:
     """``ls``/``find`` não citam extensão — não há o que fundamentar."""
     router = _router()
     decision = router._parse_classification(
-        _raw("ls -la /Users/daniel/Desktop/teste-de-analise", needs_plan=True),
+        _raw("ls -la /Users/usuario/Desktop/teste-de-analise", needs_plan=True),
         user_message="o que tem na pasta teste-de-analise",
         conversation_history=[],
     )
-    assert decision.raw_command == "ls -la /Users/daniel/Desktop/teste-de-analise"
+    assert decision.raw_command == "ls -la /Users/usuario/Desktop/teste-de-analise"
 
 
 def test_needs_plan_false_continua_igual() -> None:
     """Regressão: o caminho que já funcionava não pode mudar de comportamento."""
     router = _router()
     inventado = router._parse_classification(
-        _raw("cat /Users/daniel/Desktop/relatorio.csv", needs_plan=False),
+        _raw("cat /Users/usuario/Desktop/relatorio.csv", needs_plan=False),
         user_message="me mostra meu relatorio de financas em csv",
         conversation_history=[],
     )
@@ -191,9 +191,9 @@ def test_needs_plan_false_continua_igual() -> None:
     assert inventado.needs_plan is True
 
     fundamentado = router._parse_classification(
-        _raw("cat /Users/daniel/Desktop/relatorio.csv", needs_plan=False),
+        _raw("cat /Users/usuario/Desktop/relatorio.csv", needs_plan=False),
         user_message="abre o relatorio.csv que está no desktop",
         conversation_history=[],
     )
-    assert fundamentado.raw_command == "cat /Users/daniel/Desktop/relatorio.csv"
+    assert fundamentado.raw_command == "cat /Users/usuario/Desktop/relatorio.csv"
     assert fundamentado.needs_plan is False

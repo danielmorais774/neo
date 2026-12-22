@@ -86,6 +86,85 @@ async def test_loop_calls_tool_then_answers_from_result():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [True, False])
+async def test_email_watch_closes_after_confirmed_file_save(saved):
+    from core.email_watch.task_context import TaskMail, task_mail
+    from core.files.tools import FILE_TOOLS
+
+    name = "Contas - teste email-watch.xlsx"
+    content = f'A nota de teste foi registrada na planilha "{name}".'
+    responses = [
+        _Resp(tool_calls=[ToolCall(id="save", name="file_save", arguments={"path": f"/workspace/{name}"})]),
+        _Resp(content=content),
+    ]
+    expected = content if saved else "Preciso concluir a gravação."
+    if not saved:
+        responses.append(_Resp(content=expected))
+    receipt = {"name": name, "file_id": str(uuid4()), "size_bytes": 5000} if saved else {"ok": False}
+    token = task_mail.set(TaskMail("owner@example.com", "1", "7"))
+    try:
+        result = await _svc()._run_cognitive_tool_loop(
+            provider=_ScriptedProvider(responses),
+            messages=[Message(role=MessageRole.USER, content="Registre a nota na planilha.")],
+            req_model=None, model_name="m", provider_name="p",
+            tools=[tool for tool in FILE_TOOLS if tool.name == "file_save"],
+            tool_executor=_FakeExecutor(receipt), slog=None, trace=None,
+            tool_trace=[], skill_tool_names={"email_watch_rule_add"},
+        )
+    finally:
+        task_mail.reset(token)
+    assert result == expected
+
+
+def test_saved_spreadsheet_does_not_back_unrelated_action_claim():
+    from modules.desktop.ai_service import _claims_action_without_tool
+
+    name = "Contas.xlsx"
+    assert _claims_action_without_tool(
+        f"Registrei a nota em {name} e paguei a fatura.", saved_files=(name,),
+    )
+
+
+@pytest.mark.asyncio
+async def test_repeated_client_upload_reuses_receipt_and_reads_file():
+    from core.files.tools import FILE_TOOLS
+    from modules.desktop.tools import DESKTOP_TOOLS
+
+    caminho = "/tmp/recibo.png"
+    file_id = str(uuid4())
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[ToolCall(
+            id="pull", name="request_user_file", arguments={"mode": "path", "path": caminho},
+        )]),
+        _Resp(tool_calls=[ToolCall(
+            id="look", name="file_olhar", arguments={"file_ids": [file_id], "pergunta": "Qual o código?"},
+        )]),
+        _Resp(content="VIDRO-472"),
+    ])
+    executor = _FakeExecutor({"ok": True, "texto": "VIDRO-472"})
+    messages = [Message(role=MessageRole.USER, content="Leia o código da foto.")]
+    tools = [
+        tool for tool in (*DESKTOP_TOOLS, *FILE_TOOLS)
+        if tool.name in {"request_user_file", "file_olhar"}
+    ]
+    recibos = {caminho: f"chegou recibo.png (file_id={file_id})"}
+
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=messages, req_model=None, model_name="m",
+        provider_name="p", tools=tools, tool_executor=executor, slog=None,
+        trace=None, recibo_do_arquivo=recibos.get,
+    )
+
+    assert out == "VIDRO-472"
+    assert [name for name, _ in executor.calls] == ["file_olhar"]
+    assert any(
+        "O upload já foi concluído neste turno" in (message.content or "")
+        and file_id in message.content
+        for message in messages
+    )
+
+
+@pytest.mark.asyncio
 async def test_loop_no_tool_call_is_single_pass():
     svc = _svc()
     provider = _ScriptedProvider([_Resp(content="oi, tudo bem?")])
@@ -396,7 +475,7 @@ async def test_loop_artifact_claim_guard_forces_verification_round():
         provider=provider, messages=[Message(role=MessageRole.USER, content="baixa as imagens")],
         req_model=None, model_name="m", provider_name="p",
         tools=cognitive_tools_for(uuid4()), tool_executor=execu, slog=None, trace=None,
-        tool_trace=trace,
+        tool_trace=trace, pede_arquivo=True,
     )
     assert out == "Na verdade não baixei nada: a pasta está vazia, o download falhou."
     assert provider.tool_flags == [True, True, True]   # rodada extra foi forçada
@@ -404,7 +483,7 @@ async def test_loop_artifact_claim_guard_forces_verification_round():
 
 @pytest.mark.asyncio
 async def test_loop_artifact_claim_guard_retries_only_once():
-    """Modelo reafirma a mentira: aceita e segue, sem loop infinito."""
+    """Se o modelo reafirma a alegação sem prova, fecha sem repeti-la."""
     svc = _svc()
     lie = "Baixei as imagens para /workspace/ciclo-prova."
     provider = _ScriptedProvider([_Resp(content=lie), _Resp(content=lie)])
@@ -413,9 +492,9 @@ async def test_loop_artifact_claim_guard_retries_only_once():
         req_model=None, model_name="m", provider_name="p",
         tools=cognitive_tools_for(uuid4()), tool_executor=_FakeExecutor({}), slog=None, trace=None,
         # Trace com uma tool que FALHOU: o turno trabalhou e não produziu nada.
-        tool_trace=[{"tool": "neo_bash", "ok": False, "error": "exit 8"}],
+        tool_trace=[{"tool": "neo_bash", "ok": False, "error": "exit 8"}], pede_arquivo=True,
     )
-    assert out == lie
+    assert out == "Não consegui confirmar que o arquivo foi criado."
     assert provider.tool_flags == [True, True]
 
 
@@ -569,3 +648,212 @@ def test_aviso_de_rota_so_para_sandbox_no_cerebro():
     for onde in ("maquina", "navegador", "nenhum", None):
         assert _aviso_rota(RoutingDecision(intent=IntentType.DIRECT_RESPONSE, onde=onde)) is None
     assert _aviso_rota(RoutingDecision(intent=IntentType.CLIENT_TOOL, onde="sandbox")) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("comando, nome", [
+    ("python3 -c \"wb.save('/workspace/relatorio.xlsx')\"", "relatorio.xlsx"),
+    ("node exportar.js", "inventario.json"),
+])
+async def test_sem_rotulo_de_arquivo_confere_alegacao_depois_de_script(comando, nome):
+    from core.router.intent_router import IntentRouter
+
+    router = object.__new__(IntentRouter)
+    decisao = router._fallback_classify("Prepare a saída calculada.")
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[ToolCall(name="neo_bash", arguments={"command": comando})]),
+        _Resp(content=f"Salvei o arquivo {nome}."),
+        _Resp(content="A execução falhou antes de gravar a saída."),
+    ])
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Prepare a saída calculada.")],
+        req_model=None, model_name="m", provider_name="p", tools=cognitive_tools_for(uuid4()),
+        tool_executor=_FakeExecutor({"ok": False, "exit_code": 1}), slog=None, trace=None,
+        tool_trace=[], pede_arquivo=decisao.pede_arquivo,
+    )
+    assert out == "A execução falhou antes de gravar a saída."
+    assert provider.tool_flags == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_trace_da_visao_leva_o_que_foi_visto_para_o_caderno():
+    from core.files.tools import FILE_TOOLS
+    from modules.desktop.ai_service import _strip_note_detail
+
+    file_id = str(uuid4())
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[ToolCall(name="file_olhar", arguments={"file_id": file_id})]),
+        _Resp(content="A foto foi lida."),
+    ])
+    trace = []
+    await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Leia a foto.")],
+        req_model=None, model_name="m", provider_name="p", tools=FILE_TOOLS,
+        tool_executor=_FakeExecutor({
+            "imagens": 1, "arquivos": [{"file_id": file_id, "o_que_se_ve": "FAROL-619"}],
+            "o_que_se_ve": "foto.png: FAROL-619",
+        }), slog=None, trace=None, tool_trace=trace,
+    )
+    assert trace[0]["imagens_lidas"] == [file_id]
+    assert "FAROL-619" in trace[0].get("note_detail", "")
+    assert "FAROL-619" not in str(_strip_note_detail(trace))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("afirmacao, tool, resposta, chamar", [
+    ("Pronto!\nRegistrei o gasto no mercado.", "fin_registrar",
+     "Não registrei: a categoria não existe.", True),
+    ("Claro!\nVou preparar uma tabela de preços.", "web_search",
+     "Qual moeda devo usar para os preços?", False),
+    ("Beleza!\nVou preparar uma tabela de preços.", "web_search",
+     "A busca falhou, então não encontrei preços.", True),
+])
+async def test_reparo_com_falha_ou_pergunta_substitui_abertura(afirmacao, tool, resposta, chamar):
+    from shared import ToolSchema
+
+    reparo = [_Resp(tool_calls=[ToolCall(name=tool, arguments={})])] if chamar else []
+    provider = _ScriptedProvider([_Resp(content=afirmacao), *reparo, _Resp(content=resposta)])
+    tools = [ToolSchema(name=tool, description="Operação de teste", module="teste", parameters={})]
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Continue.")],
+        req_model=None, model_name="m", provider_name="p", tools=tools,
+        tool_executor=_FakeExecutor({"ok": False, "error": "indisponível"}), slog=None, trace=None,
+        skill_tool_names={tool} if tool == "fin_registrar" else None,
+    )
+    assert out == resposta
+    assert len(provider.tool_flags) == 2 + chamar
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conteudo", [
+    "| Mês | Total |\n| --- | ---: |\n| Janeiro | 42 |",
+    "A amostra tem 12 valores. A mediana é 4.",
+])
+async def test_trava_de_arquivo_preserva_conteudo_quando_verificacao_retorna_dados(conteudo):
+    alegacao = "Salvei o arquivo /workspace/ausente.csv."
+    provider = _ScriptedProvider([
+        _Resp(content=alegacao),
+        _Resp(tool_calls=[ToolCall(name="neo_list_files", arguments={"path": "/workspace"})]),
+        _Resp(content=f"{conteudo}\n\n{alegacao}"),
+    ])
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="Calcule a mediana.")],
+        req_model=None, model_name="m", provider_name="p", tools=cognitive_tools_for(uuid4()),
+        tool_executor=_FakeExecutor({"ok": True, "files": ["outra.csv"]}), slog=None, trace=None,
+        tool_trace=[{"tool": "neo_bash", "ok": True, "exit_code": 0}], pede_arquivo=True,
+    )
+    assert out == f"{conteudo}\n\nNão consegui confirmar que o arquivo foi criado."
+    assert provider.tool_flags == [True, True, True]
+
+
+# ── Anti-mentira na retomada depois de gravar no Mac (fai_20261206_5q53) ────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mac_mudou, rodadas", [(True, 1), (False, 3)])
+async def test_anti_mentira_nao_forca_tool_quando_o_turno_ja_gravou_no_mac(mac_mudou, rodadas):
+    """E2E da F1: "Salvei a fatura ..." depois do recibo virava tool obrigatória, e o
+    modelo regravava o mesmo arquivo até o freio. A gravação é de um passo anterior."""
+    from shared import ToolSchema
+
+    afirmacao = "A fatura do Banco BV foi salva na pasta neo-teste-f1 da sua Área de Trabalho."
+    reparo = [] if mac_mudou else [
+        _Resp(tool_calls=[ToolCall(name="fin_registrar", arguments={})]),
+        _Resp(content="Não registrei nada: só salvei a fatura."),
+    ]
+    provider = _ScriptedProvider([_Resp(content=afirmacao), *reparo])
+    tools = [ToolSchema(name="fin_registrar", description="Operação de teste", module="teste", parameters={})]
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="salva a fatura")],
+        req_model=None, model_name="m", provider_name="p", tools=tools,
+        tool_executor=_FakeExecutor({"ok": True}), slog=None, trace=None,
+        skill_tool_names={"fin_registrar"}, mac_mudou_no_turno=mac_mudou,
+    )
+    assert len(provider.tool_flags) == rodadas
+    if mac_mudou:
+        assert out == afirmacao
+
+
+@pytest.mark.parametrize("passo, esperado", [
+    ({"tool": "save_generated_file", "ok": True, "status": "saved", "name": "a.pdf", "path": "/U/a.pdf"}, True),
+    ({"tool": "save_generated_file", "ok": True, "status": "identical", "name": "a.pdf",
+      "path": "/U/a.pdf", "nao_despachado": True}, True),
+    ({"tool": "write_file", "ok": True, "name": "n.md", "path": "/U/n.md"}, True),
+    ({"tool": "edit_user_file", "command": "edit_user_file /U/n.md", "ok": True}, True),
+    ({"tool": "save_generated_file", "ok": True, "status": "conflict", "name": "a.pdf", "path": "/U/a.pdf"}, False),
+    ({"tool": "save_generated_file", "ok": False, "error": "x"}, False),
+    ({"tool": "edit_user_file", "command": "edit_user_file /U/n.md", "ok": False}, False),
+    ({"command": "ls -la ~/Desktop", "ok": True}, False),
+])
+def test_mac_mudou_no_turno_so_com_recibo_de_gravacao_ou_edicao(passo, esperado):
+    from modules.desktop.ai_service import _mac_mudou_no_turno
+
+    assert _mac_mudou_no_turno([passo]) is esperado
+    assert _mac_mudou_no_turno(None) is False
+
+
+# ── F2 das liberações: aberto o pedido, o turno para ────────────────────────
+_PEDIDO_ABERTO = {"ok": True, "status": "pendente", "pedido_id": "p1", "campos": ["pks:cpf"]}
+
+
+@pytest.mark.asyncio
+async def test_pedido_de_liberacao_aberto_para_o_turno_e_a_proxima_rodada_vai_sem_tools():
+    """Sessão 6d398b86: depois do 1º pedido o modelo seguiu pedindo (4 cards em 2 min)."""
+    from modules.release import RELEASE_TOOLS
+
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[
+            ToolCall(id="1", name="solicitar_dado", arguments={"campos": ["cpf"]}),
+            ToolCall(id="2", name="solicitar_dado", arguments={"campos": ["cpf"]}),  # mesmo lote
+        ]),
+        _Resp(content="Pedi a liberação do CPF; continuo quando você decidir."),
+    ])
+    execu = _FakeExecutor(_PEDIDO_ABERTO)
+    messages = [Message(role=MessageRole.USER, content="abre a fatura")]
+    out = await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=messages, req_model=None, model_name="m", provider_name="p",
+        tools=list(RELEASE_TOOLS), tool_executor=execu, slog=None, trace=None,
+    )
+    assert "continuo quando você decidir" in out
+    assert len(execu.calls) == 1                       # o 2º pedido do lote nem rodou
+    assert provider.tool_flags == [True, False]        # a 2ª rodada vai sem tools
+    assert any(m.role == MessageRole.SYSTEM and "nada anda até ele decidir" in (m.content or "")
+               for m in messages)
+
+
+@pytest.mark.asyncio
+async def test_pedido_recusado_por_necessidade_nao_para_o_turno():
+    from modules.release import RELEASE_TOOLS
+
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[ToolCall(id="1", name="solicitar_dado", arguments={"campos": ["cpf"]})]),
+        _Resp(tool_calls=[ToolCall(id="2", name="solicitar_dado", arguments={"campos": ["cep"]})]),
+        _Resp(content="ok"),
+    ])
+    execu = _FakeExecutor({"ok": False, "erro": "campo_desnecessario"})
+    await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="x")], req_model=None,
+        model_name="m", provider_name="p", tools=list(RELEASE_TOOLS), tool_executor=execu,
+        slog=None, trace=None,
+    )
+    assert provider.tool_flags == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_chave_para_o_turno_desligada_deixa_o_modelo_decidir(monkeypatch):
+    import modules.desktop.ai_service as ai
+    from modules.release import RELEASE_TOOLS
+
+    real = ai.ajustes()
+    falso = real.model_copy(update={"liberacao": real.liberacao.model_copy(update={"para_o_turno": False})})
+    monkeypatch.setattr(ai, "ajustes", lambda: falso)
+    provider = _ScriptedProvider([
+        _Resp(tool_calls=[ToolCall(id="1", name="solicitar_dado", arguments={"campos": ["cpf"]})]),
+        _Resp(content="pedi"),
+    ])
+    await _svc()._run_cognitive_tool_loop(
+        provider=provider, messages=[Message(role=MessageRole.USER, content="x")], req_model=None,
+        model_name="m", provider_name="p", tools=list(RELEASE_TOOLS), tool_executor=_FakeExecutor(_PEDIDO_ABERTO),
+        slog=None, trace=None,
+    )
+    assert provider.tool_flags == [True, True]

@@ -1,10 +1,11 @@
 import os
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 from sqlmodel import SQLModel
 
 from alembic import context
+from shared.config import get_settings
 
 # Import all models so SQLModel.metadata knows about them
 from db.models.user import User  # noqa: F401
@@ -46,12 +47,13 @@ target_metadata = SQLModel.metadata
 # de lá nascem em RUNTIME (DDL do instalador) e por isso não estão no
 # SQLModel.metadata — sem este filtro, o primeiro `alembic revision
 # --autogenerate` proporia DROP TABLE para todo cadastro do usuário.
-DATA_SCHEMA = "neo_data"
+settings = get_settings()
+version_table_schema = settings.database_schema if settings.neo_environment == "development" else None
 
 
 def include_object(obj, name, type_, reflected, compare_to):
     """Mantém o autogenerate cego para tudo que mora em ``neo_data``."""
-    if getattr(obj, "schema", None) == DATA_SCHEMA:
+    if getattr(obj, "schema", None) == settings.datasets_schema:
         return False
     return True
 
@@ -65,6 +67,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         include_object=include_object,
         include_schemas=False,
+        version_table_schema=version_table_schema,
     )
 
     with context.begin_transaction():
@@ -84,9 +87,15 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             include_object=include_object,
             include_schemas=False,
+            version_table_schema=version_table_schema,
         )
 
         with context.begin_transaction():
+            if version_table_schema and not connection.scalar(
+                text("SELECT current_schema() = :schema AND current_user = :schema"),
+                {"schema": version_table_schema},
+            ):
+                raise RuntimeError("O Alembic Dev precisa conectar com a role e o schema neo_dev.")
             context.run_migrations()
 
 

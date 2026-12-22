@@ -2,10 +2,10 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #0a0e1a;
-  border-radius: 12px;
+  background: var(--app-bg);
+  border-radius: var(--app-radius);
   overflow: hidden;
-  border: 1px solid rgba(59, 130, 246, 0.15);
+  border: 1px solid var(--app-border);
   position: relative;
   /* WebKit fix: force the rounded corners to be clipped on a stable
      compositing layer. Without this, the backdrop-filter glass flickers
@@ -35,8 +35,17 @@
 .orb {
   position: absolute;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.8) 0%, rgba(37, 99, 235, 0.4) 50%, transparent 75%);
-  filter: blur(25px);
+  background: var(--orb-bg);
+  /* Sem `filter: blur` de propósito: o gradiente já some em transparente e o
+     backdrop-filter da camada de vidro suaviza o resto. Blur em elemento que
+     anima é re-rasterizado a cada frame. */
+  will-change: transform;
+}
+
+/* Janela sem foco / escondida: o enfeite para (ver lib/pausaVisual.ts). */
+:root[data-pausa-visual] .orb,
+:root[data-pausa-visual][data-theme='glassdark'] .app::before {
+  animation-play-state: paused;
 }
 
 /* Enorme — topo esquerdo, domina o canto */
@@ -132,9 +141,9 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: rgba(15, 20, 35, 0.45);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--app-glass-overlay);
+  backdrop-filter: blur(var(--app-glass-blur));
+  -webkit-backdrop-filter: blur(var(--app-glass-blur));
   pointer-events: none;
   border-radius: inherit;
 }
@@ -226,7 +235,7 @@
 .window-titlebar {
   height: 32px;
   display: grid;
-  grid-template-columns: 96px 1fr 96px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   padding: 0 12px;
   background: var(--window-titlebar-bg);
@@ -241,6 +250,7 @@
 }
 
 .window-controls {
+  justify-self: start;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -297,122 +307,11 @@
   pointer-events: none;
 }
 
-.window-titlebar-spacer {
-  min-width: 0;
-}
-
-/* ========================================
-   HEADER - WhatsApp Style
-   ======================================== */
-
-.titlebar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: 56px;
-  background: transparent;
-  border-bottom: 1px solid rgba(59, 130, 246, 0.12);
-  padding: 0 12px;
-  -webkit-app-region: drag;
-  user-select: none;
-}
-
-.titlebar-drag {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  cursor: grab;
-  user-select: none;
-  min-width: 0;
-}
-
-.titlebar-drag:active {
-  cursor: grabbing;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.header-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #3b82f6, #06b6d4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  flex-shrink: 0;
-}
-
-.header-info {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.header-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #e6edf3;
-  line-height: 1.2;
-}
-
-.header-status {
-  font-size: 11px;
-  color: #22c55e;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  line-height: 1.2;
-}
-
-.status-indicator {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #22c55e;
-  display: inline-block;
-  animation: pulseGreen 2s infinite;
-}
-
-.header-status.checking {
-  color: #facc15;
-}
-
-.header-status.checking .status-indicator {
-  background: #facc15;
-  animation: pulseAmber 1.6s infinite;
-}
-
-.header-status.disconnected {
-  color: #f87171;
-}
-
-.header-status.disconnected .status-indicator {
-  background: #ef4444;
-  animation: none;
-}
-
-@keyframes pulseGreen {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.4); }
-  50% { opacity: 0.8; box-shadow: 0 0 0 4px rgba(34, 197, 94, 0); }
-}
-
-@keyframes pulseAmber {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.35); }
-  50% { opacity: 0.7; box-shadow: 0 0 0 4px rgba(250, 204, 21, 0); }
-}
-
 .executing-badge {
   font-size: 10px;
   font-weight: 600;
-  background: linear-gradient(135deg, var(--accent), #f472b6);
-  color: white;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
   padding: 2px 8px;
   border-radius: 10px;
   white-space: nowrap;
@@ -425,6 +324,7 @@
 }
 
 .titlebar-buttons {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -438,10 +338,10 @@
   gap: 5px;
   margin-left: 4px;
   padding: 5px 12px;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.22);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   border-radius: 16px;
-  color: #93c5fd;
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -450,9 +350,9 @@
 }
 
 .btn-new-chat-header:hover {
-  background: rgba(59, 130, 246, 0.22);
-  border-color: rgba(59, 130, 246, 0.4);
-  color: #bfdbfe;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-text);
 }
 
 /* Sessions button in header */
@@ -514,7 +414,7 @@
   background: transparent;
   border: 1px solid transparent;
   border-radius: 16px;
-  color: rgba(147, 197, 253, 0.6);
+  color: color-mix(in srgb, var(--accent-text) 60%, transparent);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -522,14 +422,14 @@
 }
 
 .tab-btn:hover {
-  background: rgba(59, 130, 246, 0.08);
-  color: rgba(147, 197, 253, 0.9);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: color-mix(in srgb, var(--accent-text) 90%, transparent);
 }
 
 .tab-btn.active {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.3);
-  color: #93c5fd;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent-text);
 }
 
 /* ========================================
@@ -543,349 +443,17 @@
   position: relative;
 }
 
-/* ========================================
-   DEVICES TAB
-   ======================================== */
-
-.devices-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  height: 100%;
-  width: 100%;
-  color: rgba(147, 197, 253, 0.6);
-  font-size: 13px;
-  box-sizing: border-box;
-}
-
-.devices-error {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  height: 100%;
-  width: 100%;
-  color: #f87171;
-  font-size: 13px;
-  box-sizing: border-box;
-}
-
-.devices-error button {
-  padding: 6px 16px;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.22);
-  border-radius: 16px;
-  color: #93c5fd;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.devices-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 100%;
-  width: 100%;
-  color: rgba(147, 197, 253, 0.5);
-  text-align: center;
-  padding: 20px;
-  box-sizing: border-box;
-}
-
-.devices-empty svg {
-  opacity: 0.3;
-}
-
-.devices-empty p {
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(147, 197, 253, 0.7);
-  margin: 0;
-}
-
-.devices-empty span {
-  font-size: 12px;
-  opacity: 0.7;
-}
-
-.devices-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  overflow-y: auto;
-  height: 100%;
-}
-
-.device-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 14px;
-  background: rgba(59, 130, 246, 0.06);
-  border: 1px solid rgba(59, 130, 246, 0.12);
-  border-radius: 12px;
-  transition: all 0.2s;
-}
-
-.device-card:hover {
-  background: rgba(59, 130, 246, 0.1);
-  border-color: rgba(59, 130, 246, 0.25);
-}
-
-.device-card.current {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: rgba(59, 130, 246, 0.35);
-}
-
-.device-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: rgba(59, 130, 246, 0.15);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #60a5fa;
-  flex-shrink: 0;
-}
-
-.device-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.device-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.device-type {
-  font-size: 13px;
-  font-weight: 600;
-  color: #e2e8f0;
-}
-
-.device-badge {
-  font-size: 10px;
-  padding: 2px 6px;
-  background: rgba(34, 197, 94, 0.15);
-  border: 1px solid rgba(34, 197, 94, 0.3);
-  border-radius: 8px;
-  color: #4ade80;
-}
-
-.device-model {
-  font-size: 12px;
-  color: rgba(147, 197, 253, 0.7);
-}
-
-/* ── Pareamento e nome do dispositivo (docs/device-control-plan.md) ── */
-
-.device-badge-control {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.35);
-  color: #93c5fd;
-}
-
-.device-name {
-  cursor: pointer;
-  border-bottom: 1px dashed rgba(147, 197, 253, 0.35);
-}
-
-.device-name:hover {
-  color: rgba(191, 219, 254, 0.95);
-}
-
-.device-name-input,
-.pairing-input {
-  font: inherit;
-  padding: 4px 8px;
-  color: rgba(226, 232, 240, 0.95);
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 6px;
-  outline: none;
-}
-
-.device-name-input:focus,
-.pairing-input:focus {
-  border-color: rgba(59, 130, 246, 0.6);
-}
-
-.pairing-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-/* O código tem 6 dígitos: largura fixa e tabular para não dançar ao digitar. */
-.pairing-input {
-  width: 110px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 2px;
-}
-
-.pairing-input-name {
-  width: 200px;
-  letter-spacing: normal;
-}
-
-.pairing-fields button {
-  padding: 4px 14px;
-  color: #bfdbfe;
-  cursor: pointer;
-  background: rgba(59, 130, 246, 0.2);
-  border: 1px solid rgba(59, 130, 246, 0.4);
-  border-radius: 6px;
-}
-
-.pairing-fields button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.pairing-error {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #fca5a5;
-}
-
-.device-remove {
-  margin-top: 8px;
-  padding: 3px 10px;
-  font-size: 11px;
-  color: rgba(203, 213, 225, 0.75);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 6px;
-}
-
-.device-remove:hover {
-  color: #fca5a5;
-  border-color: rgba(248, 113, 113, 0.5);
-}
-
-.device-remove.danger {
-  color: #fca5a5;
-  background: rgba(248, 113, 113, 0.12);
-  border-color: rgba(248, 113, 113, 0.4);
-}
-
-.device-remove:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.device-remove-confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  font-size: 11px;
-  color: rgba(252, 165, 165, 0.9);
-}
-
-.device-remove-confirm .device-remove {
-  margin-top: 0;
-}
-
-.device-meta {
-  display: flex;
-  gap: 10px;
-  font-size: 11px;
-  color: rgba(147, 197, 253, 0.5);
-  margin-top: 2px;
-}
-
-.device-time {
-  font-size: 10px;
-  color: rgba(147, 197, 253, 0.4);
-  margin-top: 4px;
-}
-
 .spinner {
   width: 24px;
   height: 24px;
-  border: 2px solid rgba(59, 130, 246, 0.2);
-  border-top-color: #3b82f6;
+  border: 2px solid color-mix(in srgb, var(--accent) 20%, transparent);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
-}
-
-/* ── Token da ponte da extensão (aba Dispositivos) ──────────────────────────
-   A credencial que a extensão de música apresenta no handshake da ponte local.
-   Mostrada mascarada por padrão: ela vive numa tela que fica aberta, e um
-   screenshot ou um ombro é o jeito mais banal de uma credencial vazar.
-   Ver neo-core/docs/api-auth-plan.md §11.                                    */
-.ext-token-card {
-  border-style: dashed;
-}
-
-.ext-token-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.ext-token-value {
-  flex: 1;
-  min-width: 200px;
-  padding: 5px 9px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  letter-spacing: 0.5px;
-  word-break: break-all;
-}
-
-.ext-token-error {
-  color: #fca5a5;
-}
-
-/* ── Navegador aninhado na máquina (aba Dispositivos) ───────────────────────
-   Superfície de navegador é uma linha própria no registro de dispositivos, mas
-   mostrá-la solta ao lado do computador convida a revogar a errada — e revogar o
-   computador tira o Neo do ar na máquina. Ver browser-surface-plan.md §12.2.  */
-.device-surface {
-  margin-top: 10px;
-  margin-left: 14px;
-  padding: 8px 10px;
-  border-left: 2px solid rgba(139, 92, 246, 0.35);
-  border-radius: 0 6px 6px 0;
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.device-surface-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.device-surface-tipo {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #a78bfa;
 }
 
 /* ========================================
@@ -911,8 +479,19 @@
   position: relative;
 }
 
-.chat-center--cols > .chat-container {
+.chat-center--cols > .chat-center-chat > .chat-container {
   min-height: 0;
+}
+
+/* Embrulho do chat (cabeçalho + ChatPage): some do layout, para o chat ficar
+   como era; escondido quando um canal está aberto no centro (ChannelView), sem
+   desmontar o ChatPage. */
+.chat-center-chat {
+  display: contents;
+}
+
+.chat-center-chat[hidden] {
+  display: none;
 }
 
 /* Vidro dos temas continua aparecendo: só um véu escuro, não um fundo opaco. */
@@ -1086,13 +665,6 @@ html.neo-resizing-row * {
   color: var(--text-primary);
 }
 
-.titlebar-divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--surface-border);
-}
-
 /* Topo do centro: título da conversa aberta e o selo de tarefas dela. */
 .chat-center-header {
   flex: none;
@@ -1100,7 +672,7 @@ html.neo-resizing-row * {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 8px max(20px, calc((100% - 880px) / 2));
+  padding: 8px max(20px, calc((100% - 1000px) / 2));
   border-bottom: 1px solid var(--surface-border);
 }
 
@@ -1155,4 +727,161 @@ html.neo-resizing-row * {
   .side-right.side-drawer {
     animation: none;
   }
+}
+
+/* Persistent Desktop navigation. The Oficina has its own conversation header. */
+.desktop-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.desktop-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.desktop-workspace[hidden] {
+  display: none;
+}
+.core-offline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  background: color-mix(in srgb, var(--warning) 9%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.core-offline-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.desktop-rail {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 55px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  gap: 14px;
+  padding: 10px 0 9px;
+  background: var(--window-titlebar-bg);
+  border-right: 1px solid var(--surface-border);
+  color: var(--text-secondary);
+}
+.desktop-rail-brand {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+}
+.desktop-rail-indicator {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--window-titlebar-bg);
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.desktop-rail-indicator.connected { background: var(--success); }
+.desktop-rail-indicator.disconnected { background: var(--error); }
+.desktop-rail nav, .desktop-rail-footer {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  width: 100%;
+}
+.desktop-rail nav { overflow-y: auto; }
+.desktop-rail-footer { margin-top: auto; }
+.desktop-rail nav > button, .desktop-rail-footer > button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 37px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.desktop-rail nav > button:hover, .desktop-rail-footer > button:hover { color: var(--text-primary); background: var(--control-bg-hover); }
+.desktop-rail button[aria-current] { color: var(--accent-text); border-color: var(--accent-border); background: var(--selected-bg); }
+.desktop-rail :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.desktop-rail-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  padding: 0 2px;
+  border-radius: 9px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  color: #301f09;
+  background: var(--warning);
+}
+.desktop-profile-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  background: var(--selected-bg);
+  color: var(--accent-text);
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 730;
+}
+.desktop-profile {
+  position: absolute;
+  bottom: 10px;
+  left: calc(100% + 7px);
+  display: grid;
+  gap: 10px;
+  width: min(230px, calc(100vw - 67px));
+  padding: 13px;
+  border: 1px solid var(--modal-border);
+  border-radius: 12px;
+  background: var(--modal-bg);
+  color: var(--text-primary);
+  box-shadow: 0 12px 35px #0007;
+  font-size: 13px;
+}
+.desktop-profile label { display: grid; gap: 5px; color: var(--text-secondary); font-size: 11px; }
+.desktop-profile input {
+  border: 1px solid var(--surface-border);
+  background: var(--sessions-bg);
+  outline: 0;
+  border-radius: 7px;
+  padding: 7px;
+  min-width: 0;
+  color: var(--text-primary);
+}
+.desktop-profile button {
+  justify-self: end;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 650;
+  cursor: pointer;
+}
+@media (max-width: 700px) {
+  .desktop-rail { flex-basis: 46px; }
+  .desktop-rail nav > button, .desktop-rail-footer > button { width: 35px; height: 35px; }
 }

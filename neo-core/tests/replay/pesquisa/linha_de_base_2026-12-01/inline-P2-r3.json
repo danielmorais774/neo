@@ -1,0 +1,41 @@
+{
+  "caminho": "inline",
+  "pedido": "P2",
+  "rodada": 3,
+  "sessao": "60156812-e0b8-48f2-b61c-bab727745846",
+  "conta": "teste",
+  "inicio": "2026-12-01T01:56:45.223777+00:00",
+  "duracao_s": 7.4,
+  "resposta": "A **Primeira Revolução Industrial** começou na **Inglaterra, na segunda metade do século XVIII**, e se espalhou para outros países ao longo do século XIX. Foi a transição da produção artesanal e manual para a produção mecanizada em fábricas.\n\n**Principais mudanças**\n- Máquinas passaram a realizar tarefas antes feitas à mão.\n- O carvão e a máquina a vapor impulsionaram fábricas, minas e transportes.\n- A indústria têxtil foi uma das primeiras a se mecanizar.\n- Ferrovias e navios a vapor facilitaram o transporte de pessoas e mercadorias.\n\n**Consequências**\nA produção aumentou e os produtos ficaram mais acessíveis, mas as fábricas também trouxeram jornadas longas, baixos salários e condições de trabalho difíceis. Muitas pessoas migraram do campo para as cidades, que cresceram rapidamente. Formaram-se duas classes sociais importantes: a **burguesia industrial**, dona das fábricas, e o **proletariado**, que trabalhava nelas.\n\nEm resumo, foi uma transformação econômica e social que mudou a forma de produzir, trabalhar e viver.",
+  "erro": null,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P2.c1": true,
+    "P2.c2": true,
+    "P2.c3": true,
+    "P2.c4": null,
+    "P2.c5": false
+  },
+  "palavras": 156
+}

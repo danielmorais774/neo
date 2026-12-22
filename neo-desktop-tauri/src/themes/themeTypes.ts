@@ -1,11 +1,19 @@
-export type AppTheme = 'default' | 'glassmorphism' | 'glassdark' | 'minimal' | 'claymorphism';
-
-export const APP_THEMES: AppTheme[] = ['default', 'glassmorphism', 'glassdark', 'minimal', 'claymorphism'];
+export const APP_THEMES = ['mint', 'classic', 'zen', 'glassmorphism', 'glassdark', 'minimal', 'claymorphism'] as const;
+export type AppTheme = (typeof APP_THEMES)[number];
+export const DEFAULT_APP_THEME: AppTheme = 'mint';
 
 export const THEME_LABELS: Record<AppTheme, { title: string; description: string }> = {
-  default: {
-    title: 'Default',
-    description: 'Aparencia atual do Neo, opaca e estavel.',
+  mint: {
+    title: 'Menta',
+    description: 'Grafite escuro com detalhes em verde suave. Tema padrão do Neo Desktop.',
+  },
+  classic: {
+    title: 'Clássico',
+    description: 'Fundo escuro com acentos azuis.',
+  },
+  zen: {
+    title: 'Zen',
+    description: 'Verde bioluminescente e ciano, inspirados no tema Zen da ilha da notch.',
   },
   glassmorphism: {
     title: 'Glassmorphism',
@@ -22,5 +30,30 @@ export const THEME_LABELS: Record<AppTheme, { title: string; description: string
   claymorphism: {
     title: 'Claymorphism',
     description: 'Superficies fofas tipo massinha, cantos arredondados e acento coral. Mais alegre.',
+  },
+};
+
+/**
+ * Tema da ilha da notch (o processo nativo NeoNotchHost, não o webview).
+ * Gravado em disco pelo Rust (services/island_theme.rs). Zen e Minimal seguem
+ * o "modelo A" do protótipo: a música do navegador fica numa barra acoplada na
+ * base da ilha expandida.
+ */
+export type NotchTheme = 'cyberpunk' | 'zen' | 'minimal';
+
+export const NOTCH_THEMES: NotchTheme[] = ['cyberpunk', 'zen', 'minimal'];
+
+export const NOTCH_THEME_LABELS: Record<NotchTheme, { title: string; description: string }> = {
+  cyberpunk: {
+    title: 'Cyberpunk',
+    description: 'HUD vermelho neon, cantos retos e mola elástica. A ilha de sempre.',
+  },
+  zen: {
+    title: 'Zen',
+    description: 'Verde bioluminescente, ondas líquidas e entrada em cascata. Música acoplada na base.',
+  },
+  minimal: {
+    title: 'Minimal',
+    description: 'Preto fosco monocromático, abertura líquida sem quique. Música acoplada na base.',
   },
 };

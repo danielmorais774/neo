@@ -1,0 +1,41 @@
+{
+  "caminho": "inline",
+  "pedido": "P1",
+  "rodada": 1,
+  "sessao": "978156c7-cbea-41b6-9885-165f09608487",
+  "conta": "teste",
+  "inicio": "2026-12-01T01:55:30.755424+00:00",
+  "duracao_s": 8.9,
+  "resposta": "Kafka leva vantagem quando você precisa de **alto volume de eventos, retenção e reprocessamento**.\n\n- **Retém mensagens por tempo ou tamanho**, mesmo depois de consumidas. Um consumidor novo — ou que ficou fora do ar — pode ler o histórico desde um ponto escolhido.\n- **Permite reprocessar eventos** sem pedir ao produtor que os envie de novo. Isso é útil para reconstruir estado, corrigir um consumidor ou alimentar um novo sistema.\n- **Escala bem em throughput alto**, distribuindo partições entre brokers e consumidores.\n- **Vários grupos de consumidores** podem ler o mesmo fluxo de forma independente, cada um com seu próprio progresso.\n- **Mantém a ordem dentro de cada partição**, o que permite preservar a sequência de eventos por chave, como por cliente ou pedido.\n\nRabbitMQ costuma ser melhor para **filas de trabalho e roteamento**: entregar uma tarefa a um consumidor, aplicar prioridades, fazer retry com filas de espera e usar exchanges para direcionar mensagens.\n\n**Regra prática:** Kafka é um log distribuído de eventos; RabbitMQ é um broker de mensagens orientado a filas. Se você precisa de histórico replayável e muitos consumidores independentes, Kafka tende a encaixar melhor. Para tarefas assíncronas com roteamento e confirmação por mensagem, RabbitMQ costuma ser mais simples.\n\nKafka não é automaticamente mais rápido ou mais fácil. O custo operacional e o desenho por partições podem pesar; e ambos podem oferecer garantias de entrega fortes, mas a semântica exata depende da configuração e do fluxo.",
+  "erro": null,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": true,
+    "P1.c3": true,
+    "P1.c4": true,
+    "P1.c5": false
+  },
+  "palavras": 239
+}

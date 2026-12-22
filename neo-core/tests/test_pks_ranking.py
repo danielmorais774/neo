@@ -257,9 +257,9 @@ def test_tokenize_plural_acento_e_dia_em_ingles():
 
 
 def test_caminho_de_arquivo_nao_vira_consulta(pks):
-    """"/Users/daniel/Downloads/…" trazia "daniel" e o usuário inteiro entrava."""
+    """"/Users/usuario/Downloads/…" trazia "daniel" e o usuário inteiro entrava."""
     pks.ent("NFSE_novembro.pdf", "document", aliases=["NFSe novembro"])
-    out = pks.rank("resume /Users/daniel/Downloads/NFSE_novembro.pdf pra mim")
+    out = pks.rank("resume /Users/usuario/Downloads/NFSE_novembro.pdf pra mim")
     heads = _heads(out)
     assert heads[0] == "NFSE_novembro.pdf"
     assert "Daniel Morais" not in heads

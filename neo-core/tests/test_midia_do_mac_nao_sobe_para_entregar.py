@@ -19,7 +19,7 @@ from shared import ToolCall
 from tests.test_cognitive_url_de_memoria_e_imagem import _Executor, _Provider, _Resp, _svc
 from shared.types import Message, MessageRole
 
-_VIDEO = "/Users/daniel/Downloads/Kelsea Ballerini - Yeah Boy (Official Music Video) [z30z8ZnM73U].mp4"
+_VIDEO = "/Users/usuario/Downloads/Kelsea Ballerini - Yeah Boy (Official Music Video) [z30z8ZnM73U].mp4"
 _CHAMADA_REAL = {
     "mode": "path",
     "path": _VIDEO,
@@ -36,7 +36,7 @@ def test_detector_pega_a_chamada_real():
     "nome,args",
     [
         ("request_user_file", {**_CHAMADA_REAL, "stage": True}),  # vai processar
-        ("request_user_file", {**_CHAMADA_REAL, "path": "/Users/daniel/Downloads/nota.pdf"}),
+        ("request_user_file", {**_CHAMADA_REAL, "path": "/Users/usuario/Downloads/nota.pdf"}),
         ("request_user_file", {"mode": "picker"}),
         ("save_generated_file", {"file_id": "x"}),
     ],

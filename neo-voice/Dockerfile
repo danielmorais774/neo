@@ -16,8 +16,8 @@ WORKDIR /app
 # PyPI incompativel e o _torchaudio.so nao carrega). Tambem evita as wheels CUDA.
 RUN pip install --no-cache-dir torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
-COPY service/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+COPY service/requirements.txt service/requirements-smart-turn.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-smart-turn.txt
 
 # kokoro-onnx (fallback de TTS local via ONNX Runtime — bem mais rapido na CPU que
 # o kokoro/torch). Nao depende de torch/transformers.
@@ -25,7 +25,10 @@ RUN pip install --no-cache-dir kokoro-onnx
 
 # Baixa os arquivos do modelo onnx p/ dentro da imagem (offline em runtime).
 ENV KOKORO_MODELS_DIR=/app/models
+ENV NEO_SMART_TURN_MODEL=/app/models/smart-turn-v3.2-cpu.onnx
 RUN mkdir -p /app/models \
+ && curl -fsSL -o "$NEO_SMART_TURN_MODEL" \
+      https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81/smart-turn-v3.2-cpu.onnx \
  && curl -fsSL -o /app/models/kokoro-v1.0.onnx \
       https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx \
  && curl -fsSL -o /app/models/voices-v1.0.bin \

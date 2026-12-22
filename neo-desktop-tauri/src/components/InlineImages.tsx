@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { InlineImageRef } from '../lib/inlineImages';
 import type { ChatImage } from '../lib/tauriApi';
+import { cachedChatImage, loadChatImage } from '../lib/chatImageCache';
 import './InlineImages.css';
 
 interface InlineImagesProps {
@@ -42,22 +43,24 @@ function labelFor(ref: InlineImageRef): string {
   return parts[parts.length - 1] || ref.source;
 }
 
-function useChatImage(source: string): LoadState {
+function initialState(source: string): LoadState {
+  const image = cachedChatImage(source);
+  return image ? { status: 'ready', image } : { status: 'loading' };
+}
+
+function useChatImage(source: string): { state: LoadState; retry: () => void } {
   // O resultado carrega a origem que o produziu, e "loading" é DERIVADO da
   // divergência — assim trocar de origem não precisa de um setState síncrono
   // dentro do efeito (que dispara render em cascata).
-  const [entry, setEntry] = useState<{ source: string; state: LoadState }>({
+  const [entry, setEntry] = useState<{ source: string; state: LoadState }>(() => ({
     source,
-    state: { status: 'loading' },
-  });
+    state: initialState(source),
+  }));
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    const api = window.electronAPI;
-    const load = api?.loadChatImage
-      ? api.loadChatImage(source)
-      : Promise.reject(new Error('Este app não sabe carregar imagens (build antigo).'));
-    load
+    loadChatImage(source)
       .then((image) => {
         if (alive) setEntry({ source, state: { status: 'ready', image } });
       })
@@ -68,9 +71,14 @@ function useChatImage(source: string): LoadState {
     return () => {
       alive = false;
     };
+  }, [source, attempt]);
+
+  const retry = useCallback(() => {
+    setEntry({ source, state: { status: 'loading' } });
+    setAttempt((n) => n + 1);
   }, [source]);
 
-  return entry.source === source ? entry.state : { status: 'loading' };
+  return { state: entry.source === source ? entry.state : { status: 'loading' }, retry };
 }
 
 function InlineImageCard({
@@ -80,7 +88,7 @@ function InlineImageCard({
   ref_: InlineImageRef;
   onOpen: (image: ChatImage) => void;
 }) {
-  const state = useChatImage(ref_.source);
+  const { state, retry } = useChatImage(ref_.source);
   const label = labelFor(ref_);
 
   if (state.status === 'loading') {
@@ -100,6 +108,9 @@ function InlineImageCard({
           <span className="inline-image-error-msg">Não consegui mostrar a imagem</span>
           <span className="inline-image-error-detail">{state.message}</span>
           <code className="inline-image-error-source">{ref_.source}</code>
+          <button type="button" className="inline-image-retry" onClick={retry}>
+            Tentar de novo
+          </button>
         </div>
       </div>
     );

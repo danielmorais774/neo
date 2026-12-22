@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from datetime import timezone
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, HTTPException
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from db.async_client import AsyncPostgresClient
@@ -302,6 +304,19 @@ async def _device_from_token(token: str):
     return device
 
 
+@ws_router.get("/devices/wake-word-config")
+async def wake_word_config(request: Request) -> dict:
+    """Política do detector local; nenhuma amostra de áudio passa por esta rota."""
+    from api.auth.principal import DEVICE_TOKEN_HEADER
+    from shared.ajustes import ajustes
+
+    token = request.headers.get(DEVICE_TOKEN_HEADER)
+    if not token:
+        raise HTTPException(status_code=401, detail="Configuração exige o token do aparelho")
+    await _device_from_token(token)
+    return ajustes().wake_word.model_dump()
+
+
 @ws_router.get("/devices/mine")
 async def list_my_devices(token: str) -> dict:
     """Lista os devices do DONO deste token — a visão que o desktop tem.
@@ -479,6 +494,7 @@ async def ws_device_notifications(
     websocket: WebSocket,
     device_id: str,
     token: str | None = Query(default=None),
+    ack: int = Query(default=0),
 ):
     """WebSocket endpoint for receiving notifications on a device.
 
@@ -487,6 +503,15 @@ async def ws_device_notifications(
 
     Mesma regra de token do ``/online``: recusa token errado sempre, e token
     ausente só quando ``neo_device_auth_required`` está ligada.
+
+    Com ``ack=1`` (o desktop desde 27/11), o aparelho confirma cada notificação
+    com ``{"type": "ack", "id": "<id>"}``. O que ele não confirmou volta na
+    próxima conexão, se for recente (``core/notifications/device_notif_broadcaster.py``),
+    e a confirmação grava o ``delivered_at`` da ``user_notification``.
+
+    O envio e a leitura correm juntos: quem acabar primeiro (o cliente fechou, o
+    envio falhou) derruba o outro. Antes, sem leitura, uma conexão morta só era
+    percebida no próximo envio, e esse envio se perdia.
     """
     if not await _device_ws_authorized(websocket, device_id, token):
         return
@@ -494,11 +519,127 @@ async def ws_device_notifications(
     from core.notifications.device_notif_broadcaster import get_device_notif_broadcaster
 
     broadcaster = get_device_notif_broadcaster()
+    confirma = ack == 1
+    queue = await broadcaster.connect(device_id, ack=confirma)
+    if confirma:
+        # O que nunca foi entregue (app fechado, reload do core): a lista em memória não tem.
+        do_banco = await _nao_entregues(device_id)
+        entraram = await broadcaster.add_backlog(device_id, queue, do_banco, compact_mail=True)
+        if entraram:
+            logger.info("[NotifBroadcaster] %s: %d notificação(ões) não entregue(s) reenviada(s) do banco",
+                        device_id, entraram)
+
+    async def enviar() -> None:
+        while True:
+            await websocket.send_json(await queue.get())
+
+    async def ler() -> None:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return
+            nid = _ack_id(msg.get("text"))
+            if nid and await broadcaster.ack(device_id, nid):
+                await _marcar_entregue(nid)
+
+    tarefas = [asyncio.create_task(enviar()), asyncio.create_task(ler())]
     try:
-        async for notification in broadcaster.register(device_id):
-            await websocket.send_json(notification)
-    except WebSocketDisconnect:
-        pass
+        done, _ = await asyncio.wait(tarefas, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            exc = None if t.cancelled() else t.exception()
+            if exc is not None and not isinstance(exc, WebSocketDisconnect):
+                logger.info("[NotifBroadcaster] %s: conexão encerrada (%s)", device_id, type(exc).__name__)
+    finally:
+        for t in tarefas:
+            t.cancel()
+        await broadcaster.disconnect(device_id, queue)
+
+
+def _notificacao_da_linha(row: Any) -> dict[str, Any]:
+    """A mensagem do WebSocket a partir da linha de ``user_notification`` (o mesmo formato
+    que o dispatcher e a liberação montam)."""
+    payload = dict(row["payload"] or {})
+    criada = row["created_at"]
+    msg: dict[str, Any] = {
+        "id": str(row["id"]), "user_id": str(row["user_id"]), "mission_id": "", "kind": row["kind"],
+        "title": row["title"], "body": row["body"], "description": row["body"], "payload": payload,
+        "created_at_unix": int(criada.replace(tzinfo=timezone.utc).timestamp()) if criada else 0,
+    }
+    if payload.get("actions"):
+        msg["actions"] = payload["actions"]
+    if payload.get("config"):
+        msg["config"] = payload["config"]
+    return msg
+
+
+async def _nao_entregues(device_id: str) -> list[dict[str, Any]]:
+    """O que o dono deste aparelho nunca recebeu e ainda é recente, do mais velho ao mais novo.
+
+    ``delivered_at`` vazio e sem ``held_by`` (a segurada pelo portão sai no contato da volta,
+    não aqui). Nunca levanta: sem o reenvio, a conexão segue como antes.
+    """
+    from shared.ajustes import ajustes
+
+    cfg = ajustes().notifications
+    if not _db or cfg.replay_db_window_s <= 0:
+        return []
+    from sqlalchemy import text
+
+    try:
+        async with _db.get_session() as session:
+            rows = (await session.execute(
+                text(
+                    "SELECT n.id, n.user_id, n.kind, n.title, n.body, n.payload, n.created_at "
+                    "FROM user_notification n JOIN connected_device d ON d.user_id = n.user_id "
+                    "WHERE d.device_id = :d AND n.delivered_at IS NULL AND n.held_by IS NULL "
+                    "AND n.created_at > (now() AT TIME ZONE 'utc') - make_interval(secs => :w) "
+                    "ORDER BY n.created_at DESC LIMIT :lim"
+                ),
+                {"d": device_id, "w": float(cfg.replay_db_window_s), "lim": cfg.replay_max},
+            )).mappings().all()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[NotifBroadcaster] não li as notificações não entregues de %s: %s", device_id, exc)
+        return []
+    return [_notificacao_da_linha(r) for r in reversed(rows)]
+
+
+def _ack_id(raw: str | None) -> str:
+    """O ``id`` de uma confirmação ``{"type": "ack", "id": …}``; vazio se não for uma."""
+    import json
+
+    if not raw:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or data.get("type") != "ack":
+        return ""
+    return str(data.get("id") or "").strip()
+
+
+async def _marcar_entregue(notification_id: str) -> None:
+    """O aparelho confirmou: ``delivered_at`` da notificação, se ainda vazio."""
+    if not _db:
+        return
+    try:
+        nid = UUID(notification_id)
+    except ValueError:
+        return  # mensagem sem linha em user_notification (id de outro produtor)
+    from sqlalchemy import text
+
+    try:
+        async with _db.get_session() as session:
+            await session.execute(
+                text(
+                    "UPDATE user_notification SET delivered_at = (now() AT TIME ZONE 'utc') "
+                    "WHERE id = :id AND delivered_at IS NULL"
+                ),
+                {"id": nid},
+            )
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001 — a marca é diagnóstico; não derruba o canal
+        logger.warning("[NotifBroadcaster] delivered_at de %s não gravado: %s", notification_id, exc)
 
 
 async def _registrar_hello(device_id: str, payload: dict) -> None:

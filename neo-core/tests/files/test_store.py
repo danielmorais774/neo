@@ -263,6 +263,15 @@ async def test_harvest_missing_file(store):
     assert e.value.code == "not_found"
 
 
+@pytest.mark.asyncio
+async def test_harvest_rejects_plain_text_renamed_as_workbook(store, tmp_path):
+    (tmp_path / "workspace" / "contas.xlsx").write_text("Nota,Total\nTESTE-001,15\n")
+    with pytest.raises(FileStoreError) as e:
+        await store.harvest("contas.xlsx")
+    assert e.value.code == "invalid_workbook"
+    assert not list(store.root.glob(".incoming-*"))
+
+
 # ── retenção ────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

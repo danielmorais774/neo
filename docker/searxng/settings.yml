@@ -31,3 +31,36 @@ engines:
     disabled: false
   - name: pubmed
     disabled: false
+
+# bing NÃO: ligado em 01/12 (F0) porque respondia da VPS, desligado no mesmo dia.
+# Do IP europeu da VPS ele usa o mercado francês: "Kafka vs RabbitMQ diferenças"
+# trazia fr.wikipedia/Franz_Kafka misturado aos resultados do Google CSE, e
+# "resumo da Primeira Revolução Industrial" voltava ZERO (com all e com pt-BR).
+# Responder não é servir: sem cota no CSE, o neo-core cai para o ddgs (br-pt).
+  - name: bing
+    disabled: true
+# Bloqueados a partir do IP da VPS em toda medição desde 14/11 (CAPTCHA ou
+# "too many requests"): só faziam barulho em unresponsive_engines. O bloqueio é
+# por provedor, então as variantes de notícia/imagem/vídeo saem junto.
+  - name: brave
+    disabled: true
+  - name: brave.news
+    disabled: true
+  - name: brave.images
+    disabled: true
+  - name: brave.videos
+    disabled: true
+  - name: duckduckgo
+    disabled: true
+  - name: startpage
+    disabled: true
+  - name: startpage news
+    disabled: true
+  - name: startpage images
+    disabled: true
+# genius (letras, categoria music): "Suspended: access denied" em toda consulta
+# de 01/12 (F9). Fora do ar ele vira "motor fora" em todo vazio de música, e o
+# neo-core trata vazio com motor fora como falha (F0): "hino nacional Espanha
+# Marcha Real MP3 download" virou all_backends_failed em vez de "nada achado".
+  - name: genius
+    disabled: true

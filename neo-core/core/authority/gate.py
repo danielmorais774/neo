@@ -30,13 +30,18 @@ from typing import Any
 from core.authority.risk import ATUACAO, REVELACAO, classes_of, is_sink, known
 from core.authority.sinks import Destination, covers, destination_of
 from core.authority.turn import TurnAuthority, current_authority
+from core.email_watch.task_context import task_mail
 from core.zion.tools import ZION_TOOL_NAMES
+
+from shared.alcance import fora_do_alcance
 
 logger = logging.getLogger(__name__)
 
 PERMITIR = "permitir"
 SOLICITAR = "solicitar"
 NEGAR = "negar"
+_EMAIL_WATCH_RULE_TOOLS = frozenset({"email_watch_rule_add", "email_watch_rule_remove"})
+_EMAIL_WATCH_INTERNAL = frozenset({"file_stage", "file_save", "file_offer", "neo_write_file", "neo_bash"})
 
 #: Modos do portão. `revelacao` é o degrau do meio, e é por onde se começa:
 #: barra o que ENTREGA para terceiro (e-mail, WhatsApp, gateway, web_fetch),
@@ -60,7 +65,7 @@ MODO_TOTAL = "enforce"
 #:    card hoje; o que TEM card (revelar dado, mandar mensagem) segue barrado.
 #: Ver §21: o navegador como canal de saída é dívida aberta, do degrau `enforce`.
 _LEITURA_DE_WEB = frozenset({
-    "web_search", "web_fetch", "deep_research",
+    "web_search", "web_fetch", "web_pesquisa",
     "browser_task", "browser_local_task", "browser_screenshot",
     "meli_search", "meli_product",
     "colagem",
@@ -192,12 +197,19 @@ def covering_release(
     tool_name: str,
     arguments: dict[str, Any] | None,
     approved: list[Any] | None,
+    *,
+    session_id: Any = None,
 ) -> tuple[Any, Destination] | None:
     """A liberação aprovada que cobre ESTA chamada, se existir.
 
     Casa por DESTINO. O campo (que dado sai) não é conferido aqui de propósito:
     para uma mensagem, o que está aprovado é o TEXTO — e é o ``payload_hash``,
     conferido no consumo, que garante que o texto não mudou depois do seu clique.
+
+    E pela CONVERSA: liberação pedida numa conversa não cobre chamada de outra.
+    Uma liberação de DADO (sem ``payload_hash``) de 03/10, da auditoria, cobriu em
+    21/11 um e-mail de outro fluxo para o mesmo endereço (fai_20261121_rmr5). O
+    prazo depois de aprovar mora no serviço (``list_approved``).
     """
     if not approved:
         return None
@@ -205,6 +217,11 @@ def covering_release(
     if destino is None:
         return None
     for row in approved:
+        if getattr(row, "tool", None) == "email_watch_send":
+            continue
+        origem = getattr(row, "session_id", None)
+        if origem is not None and session_id is not None and str(origem) != str(session_id):
+            continue
         if covers(getattr(row, "destino", ""), getattr(row, "destino_tipo", ""), destino):
             return row, destino
     return None
@@ -229,6 +246,12 @@ def evaluate(
 ) -> GateDecision:
     """Decide sem efeito colateral (é esta função que os testes exercitam)."""
     nome = (tool_name or "").strip()
+    if nome in _EMAIL_WATCH_RULE_TOOLS and (
+        authority is None or authority.tainted or authority.from_external or authority.unattended
+    ):
+        return GateDecision(NEGAR, "a edição do vigia exige um pedido seu em turno limpo", nome)
+    if task_mail.get() is not None and nome in _EMAIL_WATCH_INTERNAL:
+        return GateDecision(PERMITIR, "trabalho dentro do catálogo e do espaço do Neo", nome)
     if authority is None:
         # Fora de turno (job de background, boot, script): não há autoridade a
         # verificar. Quem cria o turno é quem instala o objeto.
@@ -239,10 +262,12 @@ def evaluate(
     # nunca para mensagem de fora nem para a agenda
     # (docs/ambiente-de-trabalho-plan.md §10). Vem antes do `is_sink` porque é
     # leitura, e leitura passaria direto.
-    if nome == "claude_sessoes" and (authority.from_external or authority.unattended):
+    if nome in ("claude_sessoes", "agente_sessoes", "agente_resposta") and (
+        authority.from_external or authority.unattended
+    ):
         return GateDecision(
             NEGAR,
-            "as sessões do Claude do Daniel só aparecem para ele, num pedido dele",
+            "as conversas do Daniel com o Claude e o Codex só aparecem para ele, num pedido dele",
             nome,
         )
 
@@ -282,13 +307,22 @@ def evaluate(
     # (Na F2, o corpo do servidor afrouxa isto para contaminação só de web.)
     # O `claude_enviar` é o mesmo risco com outra porta: o pedido vai para uma
     # sessão do Claude que o Daniel já tem aberta, rodando em modo automático.
-    if nome in ("claude_task", "claude_reply", "claude_enviar") and (
+    if nome in ("claude_task", "claude_reply", "claude_enviar", "chamado_abrir", "chamado_fechar", "chamado_ajustar") and (
         authority.tainted or authority.from_external or authority.unattended
     ):
         return GateDecision(
             NEGAR,
             "o Claude Code roda na máquina do Daniel e só aceita pedido dele, num turno "
             "sem conteúdo de terceiro e fora da agenda",
+            nome,
+        )
+
+    # Revisar o PR de um chamado posta no GitHub em nome do Daniel: só pedido dele, em turno limpo.
+    if nome == "chamado_revisar" and (authority.tainted or authority.from_external or authority.unattended):
+        return GateDecision(
+            NEGAR,
+            "a revisão posta no GitHub em nome do Daniel e só sai de pedido dele, num turno sem conteúdo "
+            "de terceiro e fora da agenda",
             nome,
         )
 
@@ -339,7 +373,9 @@ def evaluate(
     # Liberação aprovada destrava a saída para AQUELE destino. É o que fecha o
     # laço do plano: sem isto, o turno retomado depois do seu clique seria
     # barrado de novo e pediria a mesma aprovação para sempre.
-    cobertura = covering_release(nome, arguments, approved)
+    cobertura = covering_release(
+        nome, arguments, approved, session_id=getattr(authority, "session_id", None)
+    )
     if cobertura is not None:
         row, destino = cobertura
         return GateDecision(
@@ -447,9 +483,22 @@ async def gate_tool_call(
     ``call_id`` (o ``tool_call.id``) evita contar duas vezes a MESMA chamada
     quando o trilho cognitivo delega para o global.
     """
+    # Alcance antes de autoridade: a ferramenta CHEGA neste alvo? É capacidade, não
+    # permissão — vale em sombra e em enforce, e sem turno nenhum (agenda, testes).
+    # Recusar aqui é recusar antes do efeito: o job de navegador com file:// da
+    # session-ff2477c3 nascia, avisava o Daniel e só morria no 1º passo do driver
+    # (docs/alcance-e-memoria-do-agente-plan.md, C4).
+    fora = fora_do_alcance(tool_name, arguments)
+    if fora is not None:
+        motivo, saida = fora
+        logger.warning("[alcance] %s recusada antes do efeito — %s", tool_name, motivo)
+        return GateDecision(NEGAR, motivo, tool_name, saida=saida)
+
     authority = current_authority()
+    watching = task_mail.get() is not None
     if call_id and authority is not None:
-        if call_id in authority.gated_calls:
+        critical = tool_name in _EMAIL_WATCH_RULE_TOOLS or (watching and is_sink(tool_name))
+        if call_id in authority.gated_calls and not critical:
             return GateDecision(PERMITIR, "já avaliado neste turno", tool_name)
         authority.gated_calls.add(call_id)
 
@@ -458,7 +507,7 @@ async def gate_tool_call(
         return decisao
 
     # Barraria: agora vale perguntar se você já autorizou este destino.
-    aprovadas = await _aprovadas(authority)
+    aprovadas = await _aprovadas(authority) if not watching and decisao.efeito != NEGAR else []
     if aprovadas:
         coberta = evaluate(tool_name, authority, arguments, approved=aprovadas)
         if not coberta.blocked and coberta.release_id:
@@ -475,7 +524,15 @@ async def gate_tool_call(
                 decisao.tool,
             )
 
-    if _aplica(decisao):
+    if watching or decisao.tool in _EMAIL_WATCH_RULE_TOOLS or _aplica(decisao):
+        if watching and decisao.tool == "email_send" and decisao.efeito == SOLICITAR:
+            from core.email_watch.send_card import request_send
+
+            try:
+                next_step = await request_send(release_service(), authority, arguments or {})
+            except Exception:
+                next_step = "Não foi possível abrir o card de aprovação. Encerre sem enviar."
+            decisao = GateDecision(decisao.efeito, decisao.motivo, decisao.tool, saida=next_step)
         logger.warning(
             "[authority] %s BARRADA (%s, modo=%s) — %s | %s",
             decisao.tool, decisao.efeito, _mode(), decisao.motivo,

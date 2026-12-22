@@ -1,0 +1,68 @@
+# Atividade ao vivo no card da Oficina
+
+O card ocupa o mesmo lugar na conversa do envio à entrega. **Na fila** aparece enquanto a execução aguarda início. Quando o bot começa, o card mostra a ação atual e oferece **Atividade** para acompanhar ferramentas, resultados e avisos. Assim que a Oficina confirma a entrega, a resposta final ocupa esse espaço. Acima dela, **Trabalhou por…** abre o histórico da execução. Em caso de falha ou cancelamento, o card mostra o desfecho confirmado.
+
+| Momento | O que aparece no card |
+| --- | --- |
+| Esperando despacho | **Na fila** e, quando o Core souber o motivo, a espera por vaga, cota ou host |
+| Trabalhando | **Codex está lendo `CrewTaskCard.tsx`** ou **Claude está executando os testes**, conforme o último evento recebido |
+| Detalhes abertos | Última atualização pública do bot e lista cronológica de ferramentas, com estado e trecho de saída disponível sob cada item |
+| Aguardando decisão | A pergunta ou aprovação que a Oficina já oferece, no mesmo card |
+| Entregue | Resposta final com o expansor do tempo de trabalho e histórico fechado acima |
+
+**O que o bot está pensando** aparece como o plano enviado pelo agente, uma atualização pública como “Vou conferir por que o card fica na fila”, ou um resumo de progresso que o provedor disponibilize como público. Sem texto público, a linha descreve o estado real da ferramenta ou mostra **Preparando resposta**. A mesma ferramenta ocupa uma linha do início à conclusão.
+
+## Onde o progresso se perde hoje
+
+1. **Host no Mac.** O cliente ACP já encaminha `session/update` da sessão ativa para o callback de cada turno. O caminho de conversa do painel usa esse callback para acumular texto e só publica a resposta depois de `end_turn`. Na execução de código, o host guarda alguns marcos e tipos de ferramenta sem nome, estado ou saída. O `stderr` do processo adaptador é descartado. [Recepção ACP](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/acp.rs#L143) · [Conversa do painel](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/panel.rs#L410) · [Execução de código](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/lib.rs#L1026)
+2. **Core.** O reconciliador já recupera o diário do Mac por atribuição e sequência. `crew_event` já tem `payload` em JSON, mas o Core grava só o tipo e a sequência. A rota de execução de um painel retorna o estado agregado e as respostas dos bots filhos, sem o diário dessas atribuições. [Reconciliação](../core/crew/execution.py#L607) · [Gravação](../core/crew/execution.py#L537) · [Tabela](../alembic/versions/cr1a2b3c4d5e_create_crew.py#L138) · [Rota](../api/routes/crew.py#L953) · [Estado do painel](../core/crew/panel.py#L664)
+3. **Desktop.** O `CrewTaskCard` já consulta execuções ativas a cada 2 s. Ele exibe o status agregado do painel, que outro loop atualiza a partir dos filhos, e mostra o histórico disponível de uma atribuição como rótulos em um diálogo. A Oficina também tem um caminho para o bot **Neo** e para a síntese por `provider.complete()`, de onde hoje chega apenas a resposta final. [Card](../../neo-desktop-tauri/src/components/CrewTaskCard.tsx#L89) · [Atualização agregada](../core/crew/panel.py#L943) · [Resposta do Neo](../core/crew/panel.py#L722)
+
+## O que aproveitar do T3 Code
+
+- **Eventos com significado para a interface.** Para o Codex, o T3 Code usa o App Server e recebe deltas de texto, resumos e saída de comandos. Para o Claude, usa o Agent SDK, acompanha blocos parciais e associa resultados aos IDs das ferramentas. Os dados chegam como itens que a interface consegue atualizar individualmente. [Adaptador Codex](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts#L5858-L5896) · [Adaptador Claude](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L12802-L12876) · [Resultados das ferramentas no Claude](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L13764-L13849)
+- **Uma linha com a ação atual, detalhes sob demanda.** O T3 Code tem uma linha ativa de atividade, grupos expansíveis e campos de detalhe por ferramenta. A Oficina pode usar a mesma lógica de interação no card atual e retirar o card da conversa após a entrega, conforme o fluxo pedido. [Linha ativa e grupo expansível](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/web/src/components/chat/TimelineWorkGroupRows.tsx#L501-L581) · [Detalhes da ferramenta](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/web/src/components/chat/TimelineWorkEntryRow.tsx#L634-L681)
+- **Recuperação por sequência.** O T3 Code retoma a assinatura do chat por `afterSequence` e pode enviar um snapshot quando o replay já caiu da janela. No Neo, a sequência Mac → Core já existe e pode continuar sendo a fonte do estado confirmado. [Assinatura e replay](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/src/ws.ts#L1549-L1579) · [Fallback para snapshot](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/src/ws.ts#L1728-L1763)
+
+## Proposta para o Neo
+
+```mermaid
+flowchart LR
+    A["Claude / Codex via ACP"] --> H["Host no Mac"]
+    H --> J["Diário por atribuição e sequência"]
+    J --> C["Core · crew_event"]
+    C --> D["Card da Oficina · atividade atual"]
+    F["Resultado final confirmado"] --> D
+```
+
+1. **Capturar no host.** Normalizar `tool_call` e `tool_call_update` em uma linha por `toolCallId`, preservando título, tipo, estado e trechos permitidos de saída quando o adaptador os entregar. Capturar passos de `plan` e texto público de andamento quando o vínculo com o turno for claro. Reaproveitar esse mesmo coletor para conversa, execução e retomada. Manter a validação que já decide a entrega, inclusive o JSON esperado pela etapa do planejador. Agrupar fragmentos próximos antes de gravar no diário, que hoje reescreve o arquivo a cada persistência. [Diário local](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/lib.rs#L202) · [Retomada](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/resume.rs#L232) · [Resposta estruturada da etapa](../../neo-desktop-tauri/src-tauri/crates/crew-host/src/panel.rs#L476)
+2. **Levar ao card.** Usar o `payload` existente para os eventos normalizados. Na rota de execução, incluir uma projeção curta da atribuição ativa de cada bot filho do painel, com `assignment_id`, tentativa e última sequência. A UI usa o estado de cada bot assim que ele chega ao Core, inclusive quando a tarefa pai ainda está na fila. Ao retomar ou trocar de modelo, preservar a origem de cada item para que uma atualização tardia não entre em outra tentativa. Usar o mesmo endpoint e o polling atual na primeira versão. Medir Mac → Core → card com timestamps dos eventos. Os dois polls de 2 s podem somar perto de 4 s em condições normais, além da latência das consultas. Se a régua exigir atualizações subsegundo, adicionar envio ativo do Mac e do Core, mantendo a rota de leitura para recuperar lacunas. [Intervalo do Core](../config/neo.toml#L1007) · [Consulta no Desktop](../../neo-desktop-tauri/src/components/CrewTaskCard.tsx#L125)
+3. **Mostrar a saída disponível.** Definir os campos permitidos por ferramenta, sanitizar antes de transmitir e limitar cada trecho e o total por turno. Renderizar logs como texto. Identificar se um comando trouxe saída progressiva, só saída no fim ou nenhum trecho disponível. A transcrição completa continua no Mac, conforme a decisão da Oficina. Para o próprio Neo, publicar primeiro estados observáveis, como consulta a fontes e síntese, e aproveitar os eventos do pipeline principal quando ele for integrado à Oficina. [Regra da transcrição](oficina-orquestracao-plan.md#L487) · [Plano do pipeline do Neo](oficina-pipeline-neo-plan.md#L40)
+
+## Evidência e aceitação
+
+A leitura das gravações da bancada F0 confirmou 55 fragmentos de resposta no primeiro turno medido do Codex e 35 no Claude. A bancada também registrou chamadas de ferramenta. A gravação `command_output_streaming` do T3 Code contém quatro notificações incrementais de saída de comando do Codex e eventos de pensamento e ferramenta no Claude. A matriz F0 confirma streaming de texto, mas a bancada existente grava contadores e categorias. Ainda precisamos medir por adaptador ACP quais campos públicos de progresso chegam, se a saída de comandos chega em partes e com que atraso. [Matriz F0](oficina-f0-matriz.md#L45) · [Coletor da bancada](../scripts/oficina-f0/src/main.rs#L127) · [Gravação Codex no T3 Code](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/testkit/fixtures/command_output_streaming/codex_transcript.ndjson#L55-L56) · [Gravação Claude no T3 Code](https://github.com/pingdotgg/t3code/blob/7fbee5fe9e434ad6f04ef0bbe62f7ec0e36f6a0d/apps/server/testkit/fixtures/command_output_streaming/claude_transcript.ndjson#L13-L27)
+
+- Durante um turno de Claude e outro de Codex, ver uma ferramenta começar e concluir na mesma linha antes de chegar a resposta final. Se houver saída de comando incremental, ver pelo menos um trecho antes do comando terminar. Se só houver saída no fim, vê-la ao concluir a ferramenta.
+- Em uma sala com dois bots, ver a atividade de cada autor sem misturar ferramentas. Trocar de conversa ou reconectar durante a execução e recuperar a atividade sem linhas duplicadas, sem reabrir um card encerrado e sem receber eventos da conversa anterior.
+- Parar uma execução em andamento e ver a confirmação correta. No sucesso, substituir a atividade pela resposta final uma única vez e conferir o histórico no expansor de duração. O tempo vem dos intervalos de execução registrados, exclui a fila e conta uma única vez os intervalos em que dois agentes trabalharam em paralelo. Um erro mantém informação acionável junto ao card.
+- Verificar o conteúdo registrado com dados sintéticos. Segredos de teste devem aparecer mascarados e cada trecho deve respeitar o limite.
+
+## Teste nativo com Claude e Codex
+
+Em 18/12/2026, uma instância de desenvolvimento usou o código desta cópia, um Core e banco descartáveis e os perfis reais dos adaptadores. O envio foi feito pelo compositor da sala de teste no Desktop.
+
+- **Claude** mostrou as ferramentas de busca e leitura enquanto o turno estava ativo. Depois da resposta, o expansor **Trabalhou por 8 s** mostrou as duas ferramentas concluídas. O perfil de leitura não ofereceu terminal nessa consulta, então a saída de comando do Claude não foi medida.
+- **Codex** mostrou a mensagem de andamento, o comando em execução e trechos da saída antes da resposta final. O expansor abriu o histórico e indicou **Trabalhou por 16 s**.
+- **Primeiro trecho do Codex.** O rastreamento do App Server confirmou que a saída imediata do comando chegou em `item/completed.aggregatedOutput`, sem um delta correspondente durante a execução. O comportamento ocorreu nas versões 0.177.4, 0.178.0 e 0.179.0. O codex-acp omite a saída consolidada quando já enviou algum delta. A Oficina agora aplica essa saída como uma substituição do trecho parcial assim que o comando termina.
+- **Teste da correção.** Com o runtime original, o comando que começa a imprimir imediatamente mostrou `SEGUNDO` ao vivo e as três linhas no histórico, em ordem e sem duplicação. A saída completa ficou no diário antes da resposta do bot. Um segundo comando esperou dois segundos antes de imprimir e exibiu `PRIMEIRO` e `SEGUNDO` na tela enquanto rodava. Outro turno confirmou a consolidação de stdout e stderr. No reteste do Claude, o histórico mostrou novamente as ferramentas de busca e leitura.
+
+Os testes mediram a Oficina em modo de desenvolvimento e uma sala descartável. A saída exibida depende do conteúdo que cada adaptador transmite ao cliente.
+
+## Linha do tempo na conversa
+
+A atividade aparece aberta durante o turno, com um relógio que começa na execução. Mensagens públicas, resumos do provedor e ferramentas entram em ordem. Chamadas consecutivas concluídas ficam sob um resumo expansível, e o terminal ativo abre a saída disponível. A mesma sequência fica no expansor acima da resposta final. Quando o agente só envia a resposta, a conversa mostra a duração.
+
+O proxy do Codex identifica as mensagens públicas pela fase nativa `commentary` e identifica resumos pelos campos de resumo do App Server. A Oficina aplica os filtros do diário e agrupa os fragmentos pelo identificador da mensagem. O ACP envia o resumo e o raciocínio bruto na mesma categoria, então só os resumos marcados pelo proxy entram no histórico. O Core mantém o tipo de evento `answer` para os relatos de progresso que já eram aceitos e transporta o identificador e a categoria quando presentes. Para adaptadores que não informam a fase, o coletor ainda recupera o texto público que precede a abertura de uma ferramenta.
+
+No teste de 19/12/2026, o Codex real publicou um comentário antes de rodar um comando com duas pausas. A tela mostrou **Pensando…**, o relógio, o comentário e a primeira linha da saída durante o comando. Na conclusão, **Trabalhou por 18 s** abriu os dois comentários em volta da chamada, e a saída expandida mostrou as duas linhas em ordem. A resposta final apareceu separada. Ao reabrir um histórico do Claude, **Chamou 2 ferramentas** expandiu as chamadas de busca e leitura. O teste automatizado cobre comentários sem ferramenta e a filtragem do raciocínio bruto. O segundo turno real, específico para comentários sem ferramentas, ficou na fila por cota do provedor.

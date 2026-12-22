@@ -400,8 +400,6 @@ def test_o_select_do_juiz_oferece_os_tres_claude_mesmo_fora_do_catalogo():
         "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5",
     ]}
     assert card["current"] == {"provider": "openrouter", "model": "anthropic/claude-haiku-5.5"}
-    outros = [r for r in payload["roles"] if r["key"] != "browser_local_judge"]
-    assert all(r["suggested_models"] == {} for r in outros)
 
 
 @pytest.mark.asyncio

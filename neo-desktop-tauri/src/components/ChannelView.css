@@ -1,0 +1,997 @@
+/* Vista do canal (ChannelView.tsx). Tokens de styles/themes.css, para acompanhar os temas. */
+
+.chv {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-chat, var(--bg-primary));
+  color: var(--text-primary);
+}
+
+.chv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── Cabeçalho ─────────────────────────────────────────────────────────── */
+
+.chv-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chv-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chv-back:hover {
+  background: var(--control-bg-hover);
+}
+
+.chv-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: var(--selected-bg);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.chv-title {
+  flex: 1;
+  min-width: 140px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chv-modes {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--control-bg);
+  border: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-modes button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chv-modes button[aria-pressed='true'] {
+  background: var(--selected-bg);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+
+.chv-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chv-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--control-bg);
+  border: 1px solid var(--surface-border, var(--border-color));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.chv-desc {
+  flex: 1;
+  min-width: 200px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chv-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border-strong);
+  background: var(--selected-bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ── Pilha de blocos ───────────────────────────────────────────────────── */
+
+.chv-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.chv-stack {
+  max-width: 1000px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chv-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chv-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.chv-error {
+  color: var(--gd-red, #f87171);
+  font-size: 12px;
+}
+
+.chv-newline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.chv-newline span {
+  flex: 1;
+  height: 1px;
+  background: var(--accent-border-strong);
+}
+
+.chv-block {
+  border-radius: 14px;
+  background: var(--surface-1, var(--bg-secondary));
+  border: 1px solid var(--surface-border, var(--border-color));
+  overflow: hidden;
+}
+
+.chv-block.picked {
+  border-color: var(--accent-border-strong);
+  box-shadow: 0 0 0 1px var(--accent-border-strong);
+}
+
+.chv-block-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+
+.chv-block-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chv-block-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chv-kind {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.chv-block-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.chv-new {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--selected-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-border-strong);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.chv-block-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chv-status,
+.chv-chip {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.chv-status {
+  color: var(--accent);
+}
+
+.chv-status.closed {
+  color: var(--text-secondary);
+}
+
+.chv-sid {
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+}
+
+.chv-block-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.chv-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chv-btn:hover {
+  background: var(--control-bg-hover);
+}
+
+.chv-btn.on {
+  background: var(--selected-bg);
+  border-color: var(--accent-border-strong);
+}
+
+.chv-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 14px 14px;
+}
+
+.chv-hidden {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ── Mensagens ─────────────────────────────────────────────────────────── */
+
+.chv-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chv-msg-neo {
+  align-items: flex-start;
+}
+
+.chv-msg-me {
+  align-items: flex-end;
+}
+
+.chv-bubble {
+  max-width: 88%;
+  padding: 9px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.chv-bubble-neo {
+  border-radius: 4px 16px 16px 16px;
+  background: var(--assistant-bubble, var(--surface-2));
+  border: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-bubble-me {
+  border-radius: 16px 16px 4px 16px;
+  background: var(--user-bubble, var(--accent));
+  color: var(--user-bubble-text);
+  white-space: pre-wrap;
+}
+
+.chv-md p {
+  margin: 0 0 6px;
+}
+
+.chv-md p:last-child {
+  margin-bottom: 0;
+}
+
+.chv-md ul,
+.chv-md ol {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.chv-md code {
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  font-size: 12.5px;
+  background: var(--code-bg, var(--control-bg));
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.chv-md a {
+  color: var(--accent);
+}
+
+.chv-links {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.chv-link {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border-strong);
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chv-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.chv-ask {
+  color: var(--warning, #fbbf24);
+}
+
+.chv-voice {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--accent-border-strong);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.chv-rule {
+  color: var(--accent);
+}
+
+.chv-textbtn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chv-move {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chv-move select {
+  max-width: 240px;
+  height: 28px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border, var(--surface-border));
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 0 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.chv-pick {
+  max-width: 240px;
+  height: 26px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-border, var(--surface-border));
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 0 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.chv-pick:hover {
+  border-color: var(--accent-border-strong);
+  background: var(--control-bg-hover);
+}
+
+.chv-pick:focus {
+  outline: none;
+  border-color: var(--accent-border-strong);
+}
+
+.chv-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0.85;
+}
+
+.chv-thinking {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chv-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border-strong);
+  background: var(--surface-1, var(--bg-secondary));
+  font-size: 13px;
+}
+
+.chv-approval-head {
+  font-weight: 700;
+}
+
+.chv-approval-why {
+  color: var(--text-secondary);
+}
+
+.chv-approval-cmd {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--code-bg, var(--control-bg));
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.chv-approval-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ── Linha do tempo ────────────────────────────────────────────────────── */
+
+.chv-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chv-tl-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-1, var(--bg-secondary));
+  border: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-tl-time {
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chv-tl-text {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.chv-tl-block {
+  margin-right: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* ── Compositor ────────────────────────────────────────────────────────── */
+
+.chv-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 24px 10px;
+  border-top: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-composer > * {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+.chv-dest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chv-dest-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.chv-dest-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--control-bg-hover, var(--selected-bg));
+  border: 1px solid var(--surface-border, var(--border-color));
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+/* Bloco novo (só esta mensagem): ícone discreto ao lado do chip "Vai para". */
+.chv-new-btn {
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0.6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.chv-new-btn:hover {
+  opacity: 1;
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
+
+.chv-new-btn.on {
+  opacity: 1;
+  color: var(--accent, #3b82f6);
+}
+
+.chv-new-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent-border-strong, var(--accent, #3b82f6));
+  outline-offset: 1px;
+}
+
+.chv-dest-checking {
+  color: var(--text-secondary);
+  font-size: 12px;
+  animation: chv-checking 1.2s ease-in-out infinite;
+}
+
+@keyframes chv-checking {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chv-dest-checking {
+    animation: none;
+  }
+}
+
+.chv-dest-why {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chv-dest-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.chv-dest .chv-why-toggle {
+  color: var(--accent, #3b82f6);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chv-why {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--control-bg);
+  border: 1px solid var(--surface-border, var(--border-color));
+}
+
+.chv-why-head {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chv-why-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.65;
+}
+
+.chv-why-row.hit {
+  opacity: 1;
+  background: var(--selected-bg);
+}
+
+.chv-why-rule {
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.chv-why-note {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.chv-input-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 24px;
+  border: 1px solid var(--accent-border, var(--surface-border));
+  background: var(--surface-1, var(--control-bg));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chv-input-pill:focus-within {
+  border-color: var(--accent-border-strong);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent), 0 0 20px color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.chv-icon-btn {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.chv-icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
+
+.chv-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chv-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 140px;
+  resize: none;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-y: auto;
+}
+
+.chv-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.65;
+}
+
+.chv-input:focus {
+  outline: none;
+}
+
+.chv-send {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent, #3b82f6);
+  color: var(--accent-contrast);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.chv-send:hover:not(:disabled) {
+  transform: scale(1.06);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.chv-send:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.chv-suggestions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chv-suggestion-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border, var(--border-color));
+  background: var(--control-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.chv-suggestion-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chv-suggestion-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-border);
+  background: var(--control-bg-hover);
+}
+
+.chv-composer-note {
+  margin: 0 auto;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+
+/* ── Agenda: execuções caladas e estado salvo (agenda F3) ───────────────── */
+
+.chv-quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 86%;
+}
+
+.chv-quiet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px dashed var(--surface-border, var(--border-color));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.chv-quiet-head:hover,
+.chv-quiet-head[aria-expanded='true'] {
+  color: var(--text-primary);
+  background: var(--control-bg);
+}
+
+.chv-quiet-why {
+  font-style: italic;
+}
+
+.chv-quiet-head .chv-msg-meta {
+  padding: 0;
+}
+
+.chv-quiet-item {
+  padding: 8px 12px;
+  border-left: 2px solid var(--surface-border, var(--border-color));
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.chv-state {
+  margin: 0 14px 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chv-state summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.chv-state-why {
+  opacity: 0.8;
+}
+
+.chv-state-body {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+}
+
+/* Botões só de ícone do cabeçalho do bloco (copiar ID, responder aqui, remover). */
+.chv-btn.chv-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+}
+
+.chv-btn.chv-icon.on {
+  color: var(--accent);
+}
+
+.chv-btn.chv-copy.copied {
+  color: var(--success, #22c55e);
+}
+
+.chv-btn.chv-copy.failed {
+  color: var(--gd-red, #f87171);
+}
+
+.chv-btn.chv-remove:hover:not(:disabled) {
+  color: var(--gd-red, #f87171);
+}
+
+.chv-btn.chv-remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

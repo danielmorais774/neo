@@ -22,7 +22,7 @@ from shared import ToolCall
 from tests.documents.test_deep_read_job import _JM, _PathSandbox
 from tests.test_jobs import _FakeDB
 
-PASTA = "/Users/daniel/Documents/analises/relatorios-anuais-2026"
+PASTA = "/Users/usuario/Documents/analises/relatorios-anuais-2026"
 PEDIDO = (
     f"nessa pasta {PASTA} tem varios relatórios anuais, vamos analisar eles e montar uma conclusao em um novo "
     "aquivo .md, vamoa analisa aumento de carga tributaria, regulamentação e metas irrealistas"
@@ -85,7 +85,7 @@ def _args(nomes, **extra):
 
 def test_pasta_citada_e_listagem_sao_reconhecidas():
     assert user_dirs([PEDIDO]) == [PASTA]
-    assert user_dirs(["salva o arquivo /Users/daniel/Desktop/x.md"]) == []
+    assert user_dirs(["salva o arquivo /Users/usuario/Desktop/x.md"]) == []
     nomes = [n for n, _ in parse_listing([LS], PASTA + "/")]
     assert "Relatorio_Foxtrot.pdf" in nomes and "FONTES.md" in nomes and "." not in nomes
 

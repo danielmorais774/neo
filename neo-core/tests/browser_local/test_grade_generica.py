@@ -153,3 +153,21 @@ def test_os_selects_do_navegador_ficam_juntos_e_o_juiz_nao_fala_daquele_formular
     juiz = ROLES["browser_local_judge"]
     assert "grade de avaliação" not in juiz.label and "requisitos" not in juiz.description
     assert "qualquer site" in juiz.description
+
+
+def test_o_select_do_subagente_do_servidor_tem_as_opcoes_proprias_e_provider_unico():
+    """Mesmo tratamento dos slots dos Canais: sugestões no topo, sem depender do catálogo."""
+    from modules.model_config.store import ROLES, build_catalog
+
+    slot = ROLES["browser_agent"]
+    assert slot.vision is True
+    assert slot.only_providers == ("openrouter",)
+    # O hy4-flash (28/11) entra como alternativa sem raciocínio, logo abaixo do padrão.
+    sugeridos = ("google/gemini-2.5-flash", "tencent/hy4-flash", "google/gemini-3.1-flash-lite")
+    assert slot.sugeridos == sugeridos
+
+    payload = build_catalog(["openrouter"], {})
+    [card] = [r for r in payload["roles"] if r["key"] == "browser_agent"]
+    assert card["suggested_models"] == {"openrouter": list(sugeridos)}
+    assert card["only_providers"] == ["openrouter"]
+    assert card["current"] == {"provider": "openrouter", "model": sugeridos[0], "raciocinio": "teto"}

@@ -94,7 +94,7 @@ async def test_aprovacao_sem_comando_recupera_do_estado_do_cerebro():
     sid = uuid4()
     svc = object.__new__(AIService)
     svc._pending_traces = {}
-    svc._pending_actuations = {str(sid): {"kind": "shell", "command": 'ls -la "/Users/daniel/Desktop/teste-de-analise/"',
+    svc._pending_actuations = {str(sid): {"kind": "shell", "command": 'ls -la "/Users/usuario/Desktop/teste-de-analise/"',
                                            "user_message": "tenta salvar o arquivo lá agora"}}
 
     class _Sessions:
@@ -106,7 +106,7 @@ async def test_aprovacao_sem_comando_recupera_do_estado_do_cerebro():
         session_id=sid, command_id="c1", approved=True, command="",
     )]
     pedido = next(r.tool_request for r in respostas if r.tool_request)
-    assert json.loads(pedido["arguments"])["command"] == 'ls -la "/Users/daniel/Desktop/teste-de-analise/"'
+    assert json.loads(pedido["arguments"])["command"] == 'ls -la "/Users/usuario/Desktop/teste-de-analise/"'
 
 
 def test_falha_de_transporte_e_reconhecida():
@@ -159,7 +159,7 @@ async def test_nome_que_so_existe_no_sandbox_e_publicado_e_entregue():
     decision = RoutingDecision(
         intent=IntentType.CLIENT_TOOL, tool_name="save_generated_file", needs_plan=False,
         tool_arguments={"file_id": "conclusao-relatorios-anuais-2026.md", "file_name": "conclusao-relatorios-anuais-2026.md",
-                        "destination": "/Users/daniel/Desktop/teste-de-analise/"},
+                        "destination": "/Users/usuario/Desktop/teste-de-analise/"},
     )
     respostas = [r async for r in svc._handle_client_tool(
         session_id=uuid4(), user_message="conclusao-relatorios-anuais-2026.md coloca la nessa pasta", decision=decision,

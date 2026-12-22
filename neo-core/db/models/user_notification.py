@@ -44,3 +44,9 @@ class UserNotification(SQLModel, table=True):
         default_factory=datetime.utcnow,
         sa_column=Column("created_at", nullable=False),
     )
+    #: Item da fila de atenção que segurou esta notificação (presence-attention
+    #: F2). Segurada não sai no replay: entra no contato da volta.
+    held_by: Optional[uuid.UUID] = Field(
+        default=None,
+        sa_column=Column("held_by", SAUuid, nullable=True),
+    )

@@ -14,7 +14,7 @@ RESPOSTA_DO_PASSO_1 = (
     " Entendi — o browser está processando a tarefa em segundo plano. Vou te avisar "
     "assim que terminar.\n\nSó um detalhe que notei enquanto isso: por acaso você "
     "pediu pra eu **salvar algo num arquivo** "
-    "(`/Users/daniel/Desktop/plano-de-acao/analise-perfil.md`)? Deu um erro "
+    "(`/Users/usuario/Desktop/plano-de-acao/analise-perfil.md`)? Deu um erro "
     "de \"File exists\" — ou seja, esse arquivo já existe na pasta e eu não consegui "
     "sobrescrever sem autorização.\n\nSe você quiser que eu grave/altere esse arquivo, "
     "me avisa que eu cuido disso com calma. Mas, no momento, a tarefa do browser é o "

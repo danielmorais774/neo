@@ -68,15 +68,17 @@ def client(tmp_path, monkeypatch):
     files_route.set_store(None)
 
 
-def test_upload_then_download_roundtrip(client):
+@pytest.mark.parametrize("origin", ["upload-desktop", "upload-mobile"])
+def test_upload_then_download_roundtrip(client, origin):
     resp = client.post(
         "/api/v1/files",
         files={"file": ("dados.csv", b"a,b\n1,2\n", "text/csv")},
-        data={"retention": "temp", "origin": "upload-desktop"},
+        data={"retention": "temp", "origin": origin},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["name"] == "dados.csv"
+    assert body["origin"] == origin
     assert body["mime"] == "text/csv"
     assert body["size_bytes"] == 8
     assert body["retention"] == "temp" and body["expires_at"]

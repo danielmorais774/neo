@@ -78,6 +78,9 @@ class PromptPreviewResponse(BaseModel):
     context_text: str = ""
     recovered: list[RecoveredMemory] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    # Diário do consolidador e da compactação neste prompt. A prévia faz a mesma
+    # chamada ao modelo do turno quando há excesso, e isto é o que diz que houve.
+    consolidador: dict | None = None
 
 
 # ── Dependency injection ──────────────────────────────────────────
@@ -178,6 +181,14 @@ async def prompt_preview(
         )
         for c in candidates
     ]
+    recovered = [
+        RecoveredMemory(content=r.content, source=r.source, score=round(r.final_score, 3))
+        for r in result["recovered"]
+    ]
+    if result.get("contexto_indice"):
+        recovered.append(RecoveredMemory(
+            content=result["contexto_indice"], source="indice_de_contexto", score=0.0,
+        ))
 
     return PromptPreviewResponse(
         system_prompt=result["system_prompt"],
@@ -190,13 +201,7 @@ async def prompt_preview(
         ),
         contexts_found=result["contexts_found"],
         context_text=result["context_text"],
-        recovered=[
-            RecoveredMemory(
-                content=r.content,
-                source=r.source,
-                score=round(r.final_score, 3),
-            )
-            for r in result["recovered"]
-        ],
+        recovered=recovered,
         keywords=result["keywords"],
+        consolidador=result.get("consolidador"),
     )

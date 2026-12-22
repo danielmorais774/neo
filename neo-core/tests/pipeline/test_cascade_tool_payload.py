@@ -2,7 +2,7 @@
 
 Regressão de 2026-09-16 (sessões 06f237e9 e 93eb1d9b, seis repetições seguidas):
 "analisa os relatórios anuais nessa pasta" era classificado CERTO — CLIENT_TOOL
-com `raw_command="ls -la /Users/daniel/Documents/analises/..."` — e junto
+com `raw_command="ls -la /Users/usuario/Documents/analises/..."` — e junto
 vinha um `pipeline_plan` de dois steps. O seed da cascata montava uma
 `RoutingDecision` nova por step copiando só {intent, confidence, skill_name}, e o
 comando morria ali. O step chegava no dispatch com `tool_arguments={}`, virava
@@ -13,7 +13,7 @@ comando, isso valia pra QUALQUER cascata com step de client tool — não era fl
 
 from shared.types import IntentType, PipelineStepSpec, RoutingDecision
 
-_LS = "ls -la /Users/daniel/Documents/analises/relatorios-anuais-2026/"
+_LS = "ls -la /Users/usuario/Documents/analises/relatorios-anuais-2026/"
 
 
 def _svc(cascade_enabled: bool = True):

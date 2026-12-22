@@ -32,7 +32,7 @@ SESSION = uuid4()
 def test_linha_ida_e_volta() -> None:
     item = {
         "name": "nfse_marco.pdf",
-        "path": "/Users/daniel/Downloads/nfse_marco.pdf",
+        "path": "/Users/usuario/Downloads/nfse_marco.pdf",
         "bytes": 72643,
         "source": "baixado pelo navegador local",
     }
@@ -42,7 +42,7 @@ def test_linha_ida_e_volta() -> None:
     assert lido == [
         {
             "name": "nfse_marco.pdf",
-            "path": "/Users/daniel/Downloads/nfse_marco.pdf",
+            "path": "/Users/usuario/Downloads/nfse_marco.pdf",
             "bytes": 72643,
             "source": "baixado pelo navegador local",
         }
@@ -61,7 +61,7 @@ def test_prosa_ao_redor_nao_polui_a_leitura() -> None:
         "> criado 30/08 03:00\n\n"
         "## 30/08 03:00\n"
         "Baixei estes arquivos na máquina do usuário.\n"
-        "⬇ nfse_marco.pdf · /Users/daniel/Downloads/nfse_marco.pdf · 72643 bytes\n"
+        "⬇ nfse_marco.pdf · /Users/usuario/Downloads/nfse_marco.pdf · 72643 bytes\n"
         "- isto é um bullet comum e não é artefato\n"
     )
     lido = artifacts.parse_artifacts(body)
@@ -74,9 +74,9 @@ def test_prosa_ao_redor_nao_polui_a_leitura() -> None:
 def test_summary_carrega_o_caminho_inteiro() -> None:
     """É a linha que o modelo vê todo turno sem gastar tool call."""
     resumo = artifacts.render_summary(
-        [{"name": "nfse_marco.pdf", "path": "/Users/daniel/Downloads/nfse_marco.pdf"}]
+        [{"name": "nfse_marco.pdf", "path": "/Users/usuario/Downloads/nfse_marco.pdf"}]
     )
-    assert "/Users/daniel/Downloads/nfse_marco.pdf" in resumo
+    assert "/Users/usuario/Downloads/nfse_marco.pdf" in resumo
 
 
 def test_summary_cabe_no_campo_do_indice() -> None:
@@ -85,7 +85,7 @@ def test_summary_cabe_no_campo_do_indice() -> None:
 
     resumo = artifacts.render_summary(
         [
-            {"name": f"arquivo_{i}.pdf", "path": f"/Users/daniel/Downloads/arquivo_{i}.pdf"}
+            {"name": f"arquivo_{i}.pdf", "path": f"/Users/usuario/Downloads/arquivo_{i}.pdf"}
             for i in range(2)
         ]
     )
@@ -100,12 +100,12 @@ def test_nome_temporario_vira_nome_final() -> None:
     item = artifacts.normalize(
         {
             "name": "nfse_marco.pdf.crdownload",
-            "path": "/Users/daniel/Downloads/nfse_marco.pdf.crdownload",
+            "path": "/Users/usuario/Downloads/nfse_marco.pdf.crdownload",
             "incomplete": True,
         }
     )
     assert item["name"] == "nfse_marco.pdf"
-    assert item["path"] == "/Users/daniel/Downloads/nfse_marco.pdf"
+    assert item["path"] == "/Users/usuario/Downloads/nfse_marco.pdf"
 
 
 def test_tamanho_parcial_nao_e_registrado() -> None:
@@ -122,7 +122,7 @@ def test_comeco_e_confirmacao_colapsam_numa_linha() -> None:
     comeco = artifacts.render_entry(
         [artifacts.normalize({
             "name": "nfse_marco.pdf.crdownload",
-            "path": "/Users/daniel/Downloads/nfse_marco.pdf.crdownload",
+            "path": "/Users/usuario/Downloads/nfse_marco.pdf.crdownload",
             "incomplete": True,
             "source": "baixado pelo navegador local",
         })]
@@ -130,7 +130,7 @@ def test_comeco_e_confirmacao_colapsam_numa_linha() -> None:
     fim = artifacts.render_entry(
         [artifacts.normalize({
             "name": "nfse_marco.pdf",
-            "path": "/Users/daniel/Downloads/nfse_marco.pdf",
+            "path": "/Users/usuario/Downloads/nfse_marco.pdf",
             "bytes": 72643,
             "source": "baixado pelo navegador local",
         })]
@@ -148,17 +148,17 @@ def test_comeco_e_confirmacao_colapsam_numa_linha() -> None:
 
 def test_path_map_mais_recente_vence() -> None:
     itens = [
-        {"name": "nota.pdf", "path": "/Users/daniel/Downloads/nota.pdf"},
+        {"name": "nota.pdf", "path": "/Users/usuario/Downloads/nota.pdf"},
         {"name": "nota.pdf", "path": "/velho/nota.pdf"},
     ]
-    assert artifacts.path_map(itens)["nota.pdf"] == "/Users/daniel/Downloads/nota.pdf"
+    assert artifacts.path_map(itens)["nota.pdf"] == "/Users/usuario/Downloads/nota.pdf"
 
 
 def test_bloco_de_contexto_manda_usar_o_caminho_exato() -> None:
     bloco = artifacts.render_context_block(
-        [{"name": "nfse_marco.pdf", "path": "/Users/daniel/Downloads/nfse_marco.pdf"}]
+        [{"name": "nfse_marco.pdf", "path": "/Users/usuario/Downloads/nfse_marco.pdf"}]
     )
-    assert "/Users/daniel/Downloads/nfse_marco.pdf" in bloco
+    assert "/Users/usuario/Downloads/nfse_marco.pdf" in bloco
     assert "não monte caminho a partir do nome" in bloco
 
 

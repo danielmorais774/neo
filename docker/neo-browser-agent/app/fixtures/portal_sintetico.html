@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><title>Site sintético do navegador</title>
+<body><h1>Site de consultas inventadas</h1>
+<p id="route"></p><p id="counter">0 pendentes</p><p id="clock"></p>
+<button id="discipline">Abrir projeto</button><button id="open">Abrir painel</button>
+<section id="panel" hidden></section>
+<script>
+const q = new URLSearchParams(location.search);
+const delay = (key, value) => Math.max(0, Math.min(60000, Number(q.get(key) ?? value)));
+const route = () => document.querySelector('#route').textContent = location.hash;
+if (!location.hash) location.hash='!/home';
+addEventListener('hashchange', route); route();
+setTimeout(()=>document.querySelector('#counter').textContent='2 pendentes',delay('counter_ms',4000));
+setInterval(()=>document.querySelector('#clock').textContent='Relógio '+Date.now(),1000);
+document.querySelector('#discipline').onclick=()=>setTimeout(()=>location.hash='!/projeto/x',delay('route_ms',1200));
+document.querySelector('#open').onclick=()=>{
+ const p=document.querySelector('#panel'); p.hidden=false; p.textContent='Carregando…';
+ setTimeout(()=>p.innerHTML='<ul><li>Projeto Aurora — Tarefa Horizonte — 02/12/2026 18:00</li><li>Projeto Aurora — Tarefa Estrela — 04/12/2026 23:59</li></ul>',delay('panel_ms',5000));
+};
+</script></body></html>

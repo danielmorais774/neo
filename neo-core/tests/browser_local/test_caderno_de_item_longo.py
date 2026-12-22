@@ -1,4 +1,4 @@
-"""Item maior que a nota (job d73fa72a, Portal, 2026-11-05).
+"""Item maior que a nota (job d73fa72a, Sistema, 2026-11-05).
 
 "Extrair as questões e alternativas para o .txt": cada questão tem enunciado de
 ~1000 caracteres e cinco alternativas, e a nota tinha teto de 1000. As dez notas
@@ -85,7 +85,7 @@ async def test_a_segunda_volta_nao_cria_nem_corta_nada():
 def _job_do_navegador(spec):
     job = AgentJob(
         user_id=uuid4(), session_id=uuid4(), kind="browser_local",
-        title="Extrair questões Portal para TXT", spec_json=spec, status="running",
+        title="Extrair questões sistema para TXT", spec_json=spec, status="running",
     )
     job.id = uuid4()
     return job
@@ -117,7 +117,7 @@ async def test_pedido_de_arquivo_grava_os_itens_inteiros_e_a_continuacao_aponta_
     gravados = {p: c for p, c in sandbox.written.items() if p.startswith("files/")}
     assert len(gravados) == 1
     caminho, conteudo = next(iter(gravados.items()))
-    assert caminho.endswith(f"-{str(job.id)[:8]}.txt") and "extrair-questoes-portal" in caminho
+    assert caminho.endswith(f"-{str(job.id)[:8]}.txt") and "extrair-questoes-sistema" in caminho
     assert len(conteudo) > 10000, "inteiro, e não os 6000 que a continuação lê"
     assert conteudo == "\n\n".join(itens[:-1]) + "\n"
     assert conteudo.count("ALTERNATIVA 5") == 10

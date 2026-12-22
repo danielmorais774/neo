@@ -184,7 +184,7 @@ async def test_abrir_pagina_de_video_sem_play_nao_promove():
 @pytest.mark.asyncio
 async def test_tool_que_nao_e_de_browser_passa_intacta():
     ex = _executor(_FRASE)
-    assert await ex._gate_browser("deep_research", _TAREFA) == "deep_research"
+    assert await ex._gate_browser("web_pesquisa", _TAREFA) == "web_pesquisa"
 
 
 @pytest.mark.asyncio

@@ -37,7 +37,14 @@ _FORCED_TOOL_CHOICE_UNSUPPORTED: set[tuple[str, str]] = set()
 #: de intenção) prefere MUITO uma saída livre a um turno morto: sem isto, um
 #: endpoint que não implementa o parâmetro devolveria 400 e a classificação
 #: inteira cairia no fallback por palavra-chave, que é cego ao turno anterior.
-_RESPONSE_FORMAT_UNSUPPORTED: set[tuple[str, str]] = set()
+#: A chave inclui o tipo do formato: um endpoint que recusa ``json_schema`` (o rótulo do
+#: índice) não pode tirar o ``json_object`` do classificador de intenção.
+_RESPONSE_FORMAT_UNSUPPORTED: set[tuple[str, str, str]] = set()
+
+
+def _chave_do_formato(chave: tuple[str, str], params: dict[str, Any]) -> tuple[str, str, str]:
+    formato = params.get("response_format")
+    return (*chave, str(formato.get("type", "")) if isinstance(formato, dict) else str(formato))
 
 
 def _pinned_provider(params: dict[str, Any]) -> str:
@@ -226,9 +233,64 @@ class OpenAICompletionResponse(CompletionResponse):
         tokens = getattr(detalhes, "reasoning_tokens", None)
         return tokens if isinstance(tokens, int) else None
 
+    def cost_usd(self) -> float | None:
+        cost = getattr(self._response.usage, "cost", None)
+        return float(cost) if isinstance(cost, (int, float)) else None
+
+
+#: Abre o texto de uma mensagem de sistema que precisou viajar como mensagem de
+#: usuário. O modelo precisa saber que não foi o usuário que escreveu.
+_NOTA_DO_SISTEMA = "[Nota do sistema do Neo. Não é uma mensagem do usuário.]\n"
+
+
+def _texto(conteudo: Any) -> str:
+    if isinstance(conteudo, str):
+        return conteudo
+    return "\n".join(str(p.get("text") or "") for p in conteudo or () if isinstance(p, dict))
+
+
+def _um_so_sistema(corpo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deixa uma única mensagem de sistema, na abertura.
+
+    Há gateway que só repassa a primeira mensagem de sistema ao modelo. O 9router,
+    na rota cx/, converte para o formato do Codex e descarta as demais, no início
+    ou no meio da conversa. Medido em 05/12 (fai_20261205_8p2s): a mesma regra
+    valeu 3 de 3 na primeira mensagem de sistema e 0 de 3 numa segunda.
+
+    As mensagens de sistema da abertura são instruções do Neo e entram juntas na
+    primeira, na mesma ordem. As do meio da conversa ficam na mesma posição, como
+    mensagem de usuário marcada como nota do sistema. Elas trazem resultado de busca
+    e registro de turno, que não devem ganhar autoridade de instrução.
+    """
+    abertura: list[str] = []
+    inicio = 0
+    while inicio < len(corpo) and corpo[inicio]["role"] == "system":
+        abertura.append(_texto(corpo[inicio]["content"]))
+        inicio += 1
+    saida: list[dict[str, Any]] = []
+    if abertura:
+        saida.append({"role": "system", "content": "\n\n".join(t for t in abertura if t)})
+    for mensagem in corpo[inicio:]:
+        if mensagem["role"] == "system":
+            saida.append({"role": "user", "content": _NOTA_DO_SISTEMA + _texto(mensagem["content"])})
+        else:
+            saida.append(mensagem)
+    return saida
+
 
 class OpenAIProvider(LLMProvider):
     """Provider para OpenAI (GPT-4, GPT-3.5, etc)."""
+
+    #: Nome do provider no catálogo, gravado pelo ``LLMRouter`` ao montar a instância.
+    nome_no_catalogo: str | None = None
+
+    def _mensagens_para_api(self, messages: list[Message]) -> list[dict[str, Any]]:
+        corpo = [{"role": msg.role.value, "content": _content_for(msg)} for msg in messages]
+        from shared.ajustes import ajustes
+
+        if self.nome_no_catalogo and self.nome_no_catalogo in ajustes().catalogo.provedores_um_sistema:
+            return _um_so_sistema(corpo)
+        return corpo
 
     def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
         super().__init__(api_key, **kwargs)
@@ -293,9 +355,7 @@ class OpenAIProvider(LLMProvider):
             bail_on_rate_limit = bool(kwargs.pop("bail_on_rate_limit", False))
 
             # Converte mensagens para formato OpenAI
-            openai_messages = [
-                {"role": msg.role.value, "content": _content_for(msg)} for msg in messages
-            ]
+            openai_messages = self._mensagens_para_api(messages)
 
             # Prepara parâmetros
             params: dict[str, Any] = {
@@ -332,7 +392,10 @@ class OpenAIProvider(LLMProvider):
 
             # Idem para a saída JSON: se já sondamos e este endpoint não a
             # implementa, não gaste a ida e volta — segue sem o parâmetro.
-            if params.get("response_format") and unsupported_key in _RESPONSE_FORMAT_UNSUPPORTED:
+            if (
+                params.get("response_format")
+                and _chave_do_formato(unsupported_key, params) in _RESPONSE_FORMAT_UNSUPPORTED
+            ):
                 logger.debug(
                     "[OpenAI] %r no provedor %r já recusou response_format antes — "
                     "seguindo sem ele",
@@ -372,7 +435,7 @@ class OpenAIProvider(LLMProvider):
                         and _rejects_response_format(e)
                     ):
                         downgraded_response_format = True
-                        _RESPONSE_FORMAT_UNSUPPORTED.add(unsupported_key)
+                        _RESPONSE_FORMAT_UNSUPPORTED.add(_chave_do_formato(unsupported_key, params))
                         logger.warning(
                             "[OpenAI] modelo %r no provedor %r recusou response_format — "
                             "refazendo sem ele e memorizando para os próximos turnos",
@@ -437,11 +500,10 @@ class OpenAIProvider(LLMProvider):
         **kwargs: Any,
     ) -> AsyncIterator[StreamChunk]:
         """Streaming completion with OpenAI — yields StreamChunk events."""
+        kwargs.pop("disable_thinking", None)
         kwargs.pop("teto_raciocinio", None)
         try:
-            openai_messages = [
-                {"role": msg.role.value, "content": _content_for(msg)} for msg in messages
-            ]
+            openai_messages = self._mensagens_para_api(messages)
 
             params: dict[str, Any] = {
                 "model": model or "gpt-4o",

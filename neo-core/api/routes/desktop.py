@@ -12,6 +12,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from db.models import ConversationMessage, Mission
 from modules.desktop import AIService, AIServiceResponse, DesktopService
 from modules.desktop.ai_service import CYCLE_PROGRESS_MARKER
 from core.claude_code.balao import tarefas_da_mensagem
+from core.jobs.camadas import jobs_da_mensagem, papel_da_mensagem
 from shared import NeoError
 from shared.types import MessageType, MissionCommandPayload
 
@@ -235,9 +237,25 @@ def _serialize_chat_message(
     # O botão do processo do Claude no balão: as tarefas que esta resposta abriu
     # (do tool_trace salvo — o mesmo que ao vivo vai no AgentResponse.jobs) ou a
     # tarefa cujo resultado ela entrega.
-    jobs_payload = tarefas_da_mensagem(metadata)
+    jobs_payload = jobs_da_mensagem(metadata.get("tool_trace"), tarefas_da_mensagem(metadata))
     if jobs_payload:
         payload["jobs"] = jobs_payload
+    # O papel da mensagem na trilha (docs/resposta-final-e-bastidores-plan.md):
+    # andamento vira linha de pensamento e se recolhe no ⓘ da entrega do job;
+    # a entrega leva as camadas (`delivery`) para o balão desenhar. Os mesmos
+    # campos chegam ao vivo pela notificação, então reabrir a conversa dá o
+    # mesmo desenho.
+    display = papel_da_mensagem(message.role, metadata)
+    if display:
+        payload["display"] = display
+    if isinstance(metadata.get("delivery"), dict):
+        payload["delivery"] = metadata["delivery"]
+    if metadata.get("source") in ("agent_job", "agent_job_ao_vivo") and metadata.get("job_id"):
+        # O ⓘ do balão da entrega existia só ao vivo (o `details` do evento).
+        payload["details"] = {
+            "eventType": "agent_job_result" if metadata.get("source") == "agent_job" else "agent_job_live",
+            "jobId": str(metadata.get("job_id")),
+        }
 
     if is_whatsapp_inbound:
         contact_label = (
@@ -503,6 +521,9 @@ async def _stream_ai_events(
                 )
 
             metadata = resp.metadata or {}
+            # Turno de canal (docs/canais-plan.md §5): em qual bloco a mensagem entrou e por quê.
+            if metadata.get("channel_route"):
+                yield _sse_line("channel_route", {"sessionId": active_session_id, **metadata["channel_route"]})
             plan_update = metadata.get("plan_update")
             if plan_update:
                 yield _sse_line(
@@ -627,6 +648,10 @@ async def handle_desktop_chat_stream(
         metadata["attachments"] = request.attachments
     if request.pasted_chars:
         metadata["pasted_chars"] = str(request.pasted_chars)
+    if request.channel:
+        metadata["channel"] = request.channel
+        if request.channel_pick:
+            metadata["channel_pick"] = str(request.channel_pick)
 
     resp_iter = ai_service.process_user_input(
         user_message=request.user_message.strip(),
@@ -749,6 +774,9 @@ async def list_sessions(
 ) -> dict[str, Any]:
     """Lista sessões anteriores (mais recentes primeiro) para o seletor de sessões.
 
+    Sessão de canal (bloco do #geral/#agenda, docs/canais-plan.md §3.2) não entra:
+    ela só aparece dentro do canal dela.
+
     `topic_summary` é quase sempre NULL na prática, então o título exibido vem da
     primeira mensagem do usuário da sessão. Sessões sem mensagem nenhuma são
     omitidas: o cliente cria a sessão ao abrir o app, então listá-las encheria a
@@ -781,6 +809,7 @@ async def list_sessions(
           FROM conversation_session s
          WHERE s.service = :service
            AND s.message_count > 0
+           AND s.channel_id IS NULL
            AND (:owner IS NULL OR s.user_id = :owner OR s.user_id IS NULL)
          ORDER BY s.last_activity_at DESC
          LIMIT :limit
@@ -1307,6 +1336,116 @@ async def list_jobs(
         "active": sum(counts.get(s, 0) for s in _JOB_ACTIVE_STATUSES),
         "user_id": str(owner) if owner else None,
     }
+
+
+@router.get("/agenda")
+async def list_agenda(
+    http_request: Request,
+    user_id: str | None = Query(default=None),
+    db: AsyncPostgresClient = Depends(get_db),
+    principal: Principal = Depends(require_owner),
+) -> dict[str, Any]:
+    """Regras da agenda LIGADAS, as que disparam primeiro no topo (coluna do desktop).
+
+    ``encerradas``: as pausadas ou sem próximo disparo, mexidas nos últimos
+    ``[scheduler] finished_visible_days`` dias, para o Histórico delas continuar à mão
+    (agenda-conversa-por-tarefa §4.6, F3). ``last_notified_at`` é o último disparo que
+    avisou (calado não conta): é ele que acende a marca de novo.
+    """
+    from api.routes import schedules
+    from shared.ajustes import ajustes
+
+    service = schedules._service
+    if service is None:
+        return {"tarefas": [], "count": 0, "ligada": False, "pausado_global": False, "encerradas": []}
+    owner = await _resolve_working_memory_user(db, user_id, principal, http_request)
+    todas = await service.list(owner) if owner else []
+    tarefas = [t for t in todas if t.enabled and t.next_run_at is not None]
+    tarefas.sort(key=lambda t: t.next_run_at)
+    dias = ajustes().scheduler.finished_visible_days
+    corte = datetime.utcnow() - timedelta(days=dias)
+    encerradas = [
+        t for t in todas
+        if not (t.enabled and t.next_run_at is not None) and (t.updated_at or t.created_at) >= corte
+    ] if dias > 0 else []
+    encerradas.sort(key=lambda t: t.updated_at or t.created_at, reverse=True)
+    avisos = await _last_notified_by_task(db, [t.id for t in tarefas + encerradas])
+
+    def _utc_z(valor: datetime | None) -> str | None:
+        # Naive no banco = UTC; sem o fuso o JS leria como hora local.
+        return valor.isoformat() + ("Z" if valor.tzinfo is None else "") if valor else None
+
+    itens = []
+    for t in tarefas:
+        dados = service.to_dict(t)
+        itens.append({
+            "id": str(t.id),
+            "name": t.name,
+            "action_kind": t.action_kind,
+            "descricao_horario": dados.get("descricao_horario", ""),
+            # Naive no banco = UTC; sem o fuso o JS leria como hora local.
+            "next_run_at": t.next_run_at.isoformat() + ("Z" if t.next_run_at.tzinfo is None else ""),
+            "last_status": t.last_status,
+            # A conversa da tarefa (o bloco dela no #agenda): o Histórico abre ela.
+            "session_id": str(t.session_id) if t.session_id else None,
+            # A memória que vale (agenda F2/F4, §3.3), não só a escolha.
+            "memory": dados.get("memory_effective", False),
+            "last_notified_at": _utc_z(avisos.get(str(t.id))),
+        })
+    return {
+        "ligada": True,
+        "pausado_global": bool(getattr(schedules._tick, "paused", False)),
+        "count": len(itens),
+        "tarefas": itens,
+        "encerradas": [
+            {
+                "id": str(t.id),
+                "name": t.name,
+                "action_kind": t.action_kind,
+                "descricao_horario": service.to_dict(t).get("descricao_horario", ""),
+                "session_id": str(t.session_id) if t.session_id else None,
+                "last_status": t.last_status,
+                # "pausada" (ele ou o disjuntor desligou) ou "concluída" (não dispara mais,
+                # inclusive a que bateu no `max_runs`).
+                **_finished_state(t),
+                "last_run_at": _utc_z(t.last_run_at),
+                "last_notified_at": _utc_z(avisos.get(str(t.id))),
+            }
+            for t in encerradas
+        ],
+    }
+
+
+def _finished_state(task: Any) -> dict[str, str]:
+    """Estado e motivo de uma tarefa encerrada. O tick grava "concluída: atingiu o teto…"."""
+    motivo = (task.paused_reason or "").strip()
+    if motivo.startswith("concluída"):
+        return {"state": "concluída", "paused_reason": motivo.partition(":")[2].strip()}
+    if task.enabled:  # ligada sem próximo disparo: acabou (ex.: "uma vez" que já rodou)
+        return {"state": "concluída", "paused_reason": ""}
+    return {"state": "pausada", "paused_reason": motivo}
+
+
+async def _last_notified_by_task(db: Any, task_ids: list[Any]) -> dict[str, datetime]:
+    """O último disparo que AVISOU de cada tarefa (o calado fica com ``notify_policy=silent``)."""
+    if not task_ids:
+        return {}
+    from sqlalchemy import text
+
+    try:
+        async with db.get_session() as session:
+            rows = (await session.execute(
+                text(
+                    "SELECT extra_metadata->>'scheduled_task_id' AS tid, MAX(notified_at) AS at "
+                    "FROM agent_job WHERE extra_metadata->>'scheduled_task_id' = ANY(:ids) "
+                    "AND notified_at IS NOT NULL AND notify_policy <> 'silent' GROUP BY 1"
+                ),
+                {"ids": [str(i) for i in task_ids]},
+            )).all()
+    except Exception as exc:  # noqa: BLE001 — sem a marca de novo, a lista continua
+        logger.warning("[agenda] último aviso por tarefa ilegível: %s", exc)
+        return {}
+    return {str(tid): at for tid, at in rows if at is not None}
 
 
 @router.get("/jobs/{job_id}")

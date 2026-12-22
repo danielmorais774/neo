@@ -13,6 +13,7 @@ const AGENT_ICON: Record<AgentId, ColumnIconName> = {
   browser: 'globe',
   browser_server: 'server',
   web: 'search',
+  argus: 'search',
   sandbox: 'terminal',
   files: 'file',
   notebook: 'book',

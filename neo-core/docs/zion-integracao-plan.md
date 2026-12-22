@@ -49,7 +49,7 @@ WireGuard, e o neo-core lê dele lá mesmo.
   - `plan_save`: lê o `.md` pelo caminho e guarda o sha.
 
   Hoje funciona porque servidor e cliente estão no mesmo Mac. Com o servidor na VPS, os
-  caminhos do Mac não existem lá: o Mutagen leva os projetos para `/home/daniel/...`, e
+  caminhos do Mac não existem lá: o Mutagen leva os projetos para `/home/usuario/...`, e
   sem `.git`.
 - **A F1 resolveu o lado da leitura** (§12): `serve --read-only`, `ZION_HOST`,
   `ZION_ALLOWED_HOSTS`, `domain_list` e o `Dockerfile`.
@@ -65,7 +65,7 @@ WireGuard, e o neo-core lê dele lá mesmo.
 
 ## 2. Decisão (20/11): o Zion mora na VPS
 
-A fonte da verdade passa a ser `/home/daniel/.zion` na VPS. **Dois processos** leem a
+A fonte da verdade passa a ser `/home/usuario/.zion` na VPS. **Dois processos** leem a
 mesma pasta:
 
 | Processo | Quem usa | Onde escuta | Grava |
@@ -98,7 +98,7 @@ mesma pasta:
 
 ```
  Mac                                                VPS (contabo-neo)
- Claude Code / Codex                                /home/daniel/.zion   (fonte, repo git)
+ Claude Code / Codex                                /home/usuario/.zion   (fonte, repo git)
    ├─ MCP por HTTP, direto ───────────────┐               │ rw                 │ :ro
    │   (Authorization: Bearer)            │               ▼                    ▼
    │                                      ├─ WireGuard ─► zion               neo-zion
@@ -120,7 +120,7 @@ mesma pasta:
     ligada;
   - a imagem com escrita precisa de `git`, que o Zion usa para o histórico (o `alpine`
     não traz).
-- **`neo-zion` (só leitura):** a F1, montando `/home/daniel/.zion:/data:ro`.
+- **`neo-zion` (só leitura):** a F1, montando `/home/usuario/.zion:/data:ro`.
 - **`zion-tick`:** a mesma imagem do `zion`, em laço de 5 min. Lê o spool do Neo direto
   da pasta do neo-core na VPS (montada `:ro`), sem passar pelo Mutagen. O servidor e o
   tick dividem a pasta pelo lock entre processos que o Zion já tem.
@@ -139,7 +139,7 @@ gravando no Mac, e o que ela gravar se perde.
 2. **Tirar a réplica:** encerrar o Mutagen `zion-replica` e apagar `~/.zion-replica` na
    VPS.
 3. **Copiar:** `rsync -a` do `~/.zion` inteiro (com `.git`, sem `.zion/`) para
-   `/home/daniel/.zion` na VPS. Conferir o mesmo `git rev-parse HEAD` e a mesma contagem
+   `/home/usuario/.zion` na VPS. Conferir o mesmo `git rev-parse HEAD` e a mesma contagem
    de arquivos.
 4. **Subir na VPS:** `zion`, `zion-tick` e `neo-zion`. Conferir o `/health` e uma busca
    pelos dois lados.
@@ -162,7 +162,7 @@ gravando no Mac, e o que ela gravar se perde.
 - Se `~/.zion` reaparecer no Mac depois da troca, alguma sessão ficou aberta e gravou
   nele.
 - **Desfazer:** voltar o `claude mcp` e o Codex para `zion serve` (stdio local), copiar
-  `/home/daniel/.zion` de volta para `~/.zion` e religar o `zion tick`.
+  `/home/usuario/.zion` de volta para `~/.zion` e religar o `zion tick`.
 
 ## 5. Mudanças no Zion (repo `zion-memory-mcp`)
 
@@ -190,7 +190,7 @@ gravar e o `Store` recusando escrita; `ZION_HOST`; `ZION_ALLOWED_HOSTS`; `domain
      segundo exato.
    - **o `.md` do `plan_save`, e o aviso "o plano mudou":** o Mutagen já copia
      `~/Documents/projects` para a VPS. O servidor troca o começo do caminho
-     (`ZION_PATH_MAP=/Users/daniel/Documents/projects=/projects`) e lê a cópia, montada
+     (`ZION_PATH_MAP=/Users/usuario/Documents/projects=/projects`) e lê a cópia, montada
      sem escrita. Só lê `.md` por esse caminho. Como o Mutagen leva uns 2 s, um `plan_save`
      logo depois de editar pode pegar a versão anterior; o aviso de "mudou" mostra isso, e
      um novo `plan_save` corrige.
@@ -239,12 +239,12 @@ gravar e o `Store` recusando escrita; `ZION_HOST`; `ZION_ALLOWED_HOSTS`; `domain
 
 - **`docker-compose.yml` do neo:**
   - **`zion`**: build de `../zion-memory-mcp` (estágio com `git`);
-    - volume `/home/daniel/.zion:/data` (com escrita);
-    - token em `/home/daniel/.config/zion/token` (0600), montado só para leitura;
-    - `/home/daniel/Documents/projects:/projects:ro`, a cópia do Mutagen, para ler os
+    - volume `/home/usuario/.zion:/data` (com escrita);
+    - token em `/home/usuario/.config/zion/token` (0600), montado só para leitura;
+    - `/home/usuario/Documents/projects:/projects:ro`, a cópia do Mutagen, para ler os
       `.md` dos planos;
     - `ZION_TOKEN_FILE`, `ZION_ALLOWED_HOSTS=10.66.66.1:7077` e
-      `ZION_PATH_MAP=/Users/daniel/Documents/projects=/projects`;
+      `ZION_PATH_MAP=/Users/usuario/Documents/projects=/projects`;
     - `user: "1000:1000"`, `read_only`, `tmpfs /tmp`, `cap_drop: ALL`,
       `no-new-privileges`, 256 MB, `restart: unless-stopped`;
     - rede própria `zion-pub`, que não é a `default` nem a `zion-net`.
@@ -253,7 +253,7 @@ gravar e o `Store` recusando escrita; `ZION_HOST`; `ZION_ALLOWED_HOSTS`; `domain
     o healthcheck da imagem chama a porta 7077, que o tick não abre.
   - **Imagem:** `build: {context: ../zion-memory-mcp, target: writer}` para `zion` e
     `zion-tick`; `target: reader` (o padrão) para o `neo-zion`.
-  - **`neo-zion`**: como na F1, com `/home/daniel/.zion:/data:ro`,
+  - **`neo-zion`**: como na F1, com `/home/usuario/.zion:/data:ro`,
     `ZION_ALLOWED_HOSTS=neo-zion:7077` e a rede `zion-net`.
   - **Rede `zion-net`**: `internal: true`. O **`neo-core`** entra nela, o que exige
     recriar o container (uma queda curta, feita fora de turno).
@@ -357,7 +357,7 @@ Cada fase só termina com a evidência da coluna da direita.
 1. "Quais projetos você conhece no Zion?" → lista com `neo` e `zion`, com as pastas.
 2. "O que o Zion sabe do projeto neo? Tem falha aberta?" → cita a falha aberta e as
    regras, sem inventar.
-3. "Onde fica o projeto zion no meu Mac?" → `/Users/daniel/Documents/projects/zion-memory-mcp`.
+3. "Onde fica o projeto zion no meu Mac?" → `/Users/usuario/Documents/projects/zion-memory-mcp`.
 4. Uma memória salva pelo Claude Code no Mac aparece numa busca do Neo na hora (agora é a
    mesma pasta).
 5. Pelo WhatsApp, um contato perguntando dos projetos → o portão nega (conferir no
@@ -587,7 +587,7 @@ a dica de `git diff` no modo review; `client.toml` e `zion install claude-code -
    `zion uninstall codex` (o Codex ainda era stdio local e dividiria a memória na próxima
    conversa; reinstalar com `--remote` quando o Codex for configurado para HTTP).
 3. Mutagen `zion-replica` encerrado e `~/.zion-replica` apagado na VPS.
-4. `rsync -a --exclude /.zion/ ~/.zion/ contabo-neo:/home/daniel/.zion/`: mesmo HEAD
+4. `rsync -a --exclude /.zion/ ~/.zion/ contabo-neo:/home/usuario/.zion/`: mesmo HEAD
    (`0d75cc9`) e 748 arquivos dos dois lados, dono `daniel`, 6 MB.
 5. Token de 256 bits gerado na VPS (`~/.config/zion/token`, 0600) e copiado para o Mac
    (mesmo hash). `[neo_pull] spool_path = "/neo-spool/failures.jsonl"` no `config.toml` da
@@ -628,7 +628,7 @@ falha ali nunca derrubar o Docker). `iptables -S DOCKER-USER`:
 - O painel de firewall da Contabo não serve para isso: fica fora da VPS e só vê a internet
   (a 7077 já não tem regra lá, então está fechada para fora).
 
-**E2E (20/11):** uma sessão nova do Claude Code, aberta em `/Users/daniel`, fez o
+**E2E (20/11):** uma sessão nova do Claude Code, aberta em `/Users/usuario`, fez o
 `domain_list` e o `context_get` pela VPS. O primeiro `session_checkpoint` foi recusado
 porque a home não é domain, o que é o comportamento certo. Com o checkpoint gravado no
 `neo`, a sessão **`ses_20261120_f9gk`** apareceu na VPS (18:56:31Z, goal "E2E da F3",
@@ -774,7 +774,7 @@ medido; a F5 é a medida.
     falha com `zion_get`. A resposta citou `fai_20261120_8wwx` com o estado real (conserto
     em produção sem commit), as 7 regras, os 2 planos e as sessões; nada inventado. 9,3 s.
   - **Item 3 ✅, com ressalva** ("Onde fica o projeto zion no meu Mac?"): resposta certa
-    (`/Users/daniel/Documents/projects/zion-memory-mcp`, remote e branch), conferida com 1
+    (`/Users/usuario/Documents/projects/zion-memory-mcp`, remote e branch), conferida com 1
     `run_command`. O caminho veio do índice do caderno (a nota da conversa `6166abaa`), não
     de uma consulta nova ao Zion; o classificador tinha sugerido `zion_overview {domain:
     zion}`. Fonte certa na origem, mas de segunda mão.

@@ -47,6 +47,10 @@ _DISPENSADOS = {
         "fallthrough para o executor global: a chamada já passou pelo portão no "
         "CognitiveReadExecutor, e o global gateia por dentro de novo (dedup por id)"
     ),
+    "core/agent/lote_paralelo.py": (
+        "adianta as leituras do lote no MESMO tool_executor que o laço do cérebro "
+        "chamaria em fila (o _CognitiveAgentExecutor), que já passa pelo portão"
+    ),
 }
 
 _CHAMADA_RE = re.compile(r"\.execute_tool_call\(")

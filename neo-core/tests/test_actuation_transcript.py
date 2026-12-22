@@ -34,7 +34,7 @@ from modules.desktop.ai_service import (
 )
 
 _ARQUIVO = (
-    "/Users/daniel/Downloads/Conversa do WhatsApp com Dell Support - WA/"
+    "/Users/usuario/Downloads/Conversa do WhatsApp com Dell Support - WA/"
     "00-ENVIAR-AO-PROCON/CORPO-DO-EMAIL.txt"
 )
 
@@ -194,7 +194,7 @@ async def test_caminho_impresso_por_comando_aprovado_fundamenta():
     assert await svc._file_path_is_grounded(_ARQUIVO, sid, "leia o arquivo") is False
 
     svc._record_disk_evidence(sid, "ls -R ...", (
-        "/Users/daniel/Downloads/Conversa do WhatsApp com Dell Support - WA//00-ENVIAR-AO-PROCON:\n"
+        "/Users/usuario/Downloads/Conversa do WhatsApp com Dell Support - WA//00-ENVIAR-AO-PROCON:\n"
         "COMO-ENVIAR.txt\nCORPO-DO-EMAIL.txt\n"
     ))
     assert await svc._file_path_is_grounded(_ARQUIVO, sid, "leia o arquivo") is True
@@ -205,7 +205,7 @@ async def test_homonimo_de_outra_pasta_nao_fundamenta():
     """Nome igual visto em OUTRA pasta não autoriza este caminho."""
     svc = _svc()
     sid = uuid4()
-    svc._record_disk_evidence(sid, "ls /Users/daniel/Desktop", "CORPO-DO-EMAIL.txt\n")
+    svc._record_disk_evidence(sid, "ls /Users/usuario/Desktop", "CORPO-DO-EMAIL.txt\n")
     assert await svc._file_path_is_grounded(_ARQUIVO, sid, "leia o arquivo") is False
 
 
@@ -240,7 +240,7 @@ async def test_evidencia_e_por_sessao():
 # 3. leitura e escrita dividiam um teto de 10. Ler 7 arquivos e escrever 3 é
 #    impossível assim — o crédito acabou antes da primeira escrita.
 
-_A = "/Users/daniel/Desktop/teste-de-analise"
+_A = "/Users/usuario/Desktop/teste-de-analise"
 _R10 = (
     f'ls -la {_A}/*.md {_A}/*.pdf {_A}/*.csv {_A}/*.json 2>/dev/null; echo "---"; '
     f"ls -la {_A}/dados/tratados/txt/ {_A}/dados/tratados/txt_limpo/ 2>/dev/null"
@@ -417,7 +417,7 @@ async def test_ler_muito_nao_gasta_o_credito_de_escrever():
         for i in range(_MAX_READ_ACTUATIONS)
     ]
     car = ClientActuationRequested(
-        "write_file", {"path": "/Users/daniel/Desktop/r.md", "content": "oi"}, "tc"
+        "write_file", {"path": "/Users/usuario/Desktop/r.md", "content": "oi"}, "tc"
     )
     out = await _collect(svc._emit_client_actuation(
         car, session_id=uuid4(), user_message="cria os 3 .md", user_id=None,

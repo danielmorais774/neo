@@ -149,7 +149,7 @@ class _Navegador:
         if action == "browser.screenshot":
             return {"ok": True, "format": "jpeg", "data": "UFJJTlQ=", "marks": True}
         if action == "browser.downloads":
-            return {"ok": True, "dir": "/Users/daniel/Downloads", "count": 0, "files": []}
+            return {"ok": True, "dir": "/Users/usuario/Downloads", "count": 0, "files": []}
         return {"ok": True}
 
     def snapshots(self) -> list:

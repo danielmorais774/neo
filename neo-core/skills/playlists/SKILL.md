@@ -1,10 +1,12 @@
 ---
 name: playlists
 description: 'Playlists, músicas salvas e fila de reprodução: guardar, anexar música numa playlist, enfileirar e consultar. Use quando falarem em salvar, guardar, anexar ou enfileirar música/playlist.'
+instead: 'tocar agora é handoff de música; aqui é guardar e consultar.'
 keywords: [playlist, fila de reproducao, playlists, minha fila, fila, fila de musica, enfileira, proximas musicas, salvar musica, salva essa musica, guarda essa musica, anexa na playlist, minhas playlists, o que tem na playlist, repertorio]
 kind: tool_backed
 group: cadastros
 discovery: keyword
+tools: [playlist_youtube]
 datasets:
   - slug: playlists
     titulo: Playlists
@@ -82,7 +84,22 @@ Três cadastros: `playlists` (a coleção), `musicas` (as faixas salvas) e `fila
 - Análise (quantas músicas por playlist, o que está sem link): `sql_query_ro`
   nas tabelas citadas nos blocos de cadastro.
 
-## Montar e tocar uma fila
+## Tocar uma playlist (o jeito certo)
+Se `playlist_youtube` está nas suas tools, é ELA, e só ela:
+- "toca a minha playlist", "coloca a Churrasco": `playlist_youtube(acao="tocar",
+  playlist="<nome como ele disse>")`. O sistema monta a lista inteira pelo cadastro
+  (acha os links, busca os que faltam) e a extensão do navegador toca uma atrás da
+  outra sozinha. Não liste músicas, não crie linhas na `fila`, não use
+  `event_subscribe`, não faça handoff de música.
+- Com uma playlist tocando: "próxima", "volta", "pausa", "tira essa", "toca a 5",
+  "adiciona X depois dessa" → a mesma tool, com a ação certa. As posições são as da
+  lista que ela devolve.
+- Ela devolve o estado REAL (o que toca, o que vem). Responda a partir dele, curto.
+
+Sem `playlist_youtube` nas tools (cliente sem a extensão do navegador), use a fila
+abaixo.
+
+## Montar e tocar uma fila (só sem `playlist_youtube`)
 1. Enfileire na ordem: `data_create(dataset="fila", campos={"musica_titulo": ...,
    "link": ..., "servico": ..., "estado": "pendente", "posicao": 1})`, 2, 3…
    Copie o `link` da música — a fila é autossuficiente de propósito.

@@ -15,6 +15,8 @@ import pytest
 
 from modules.desktop.ai_service import (
     _claimed_artifact_targets,
+    _alvos_da_guarda_de_arquivo,
+    _alvos_da_tentativa_de_arquivo,
     _claims_sandbox_artifact,
     _trace_backs_artifact_claim,
 )
@@ -167,3 +169,15 @@ def test_sem_alvo_citado_cai_para_produziu_algum_arquivo():
     assert _trace_backs_artifact_claim([], set()) is False
     assert _trace_backs_artifact_claim(TRACE_MENTIRA, set()) is False   # stdout vazio
     assert _trace_backs_artifact_claim(TRACE_VERDADE, set()) is True
+
+
+def test_trava_de_arquivo_exige_alvo_da_entrega_ou_escrita():
+    assert _alvos_da_guarda_de_arquivo("O campo está ilegível na foto.", True, set()) is None
+    resposta = "O roteiro está em /workspace/roteiro.txt."
+    assert _alvos_da_guarda_de_arquivo(resposta, False, set()) is None
+    assert "roteiro.txt" in _alvos_da_guarda_de_arquivo(resposta, True, set())
+
+    tentativas = _alvos_da_tentativa_de_arquivo("neo_bash", {"command": "printf x > /workspace/outro.txt"})
+    assert _alvos_da_guarda_de_arquivo(resposta, False, tentativas) is None
+    tentativas = _alvos_da_tentativa_de_arquivo("neo_write_file", {"path": "/workspace/roteiro.txt"})
+    assert "roteiro.txt" in _alvos_da_guarda_de_arquivo(resposta, False, tentativas)

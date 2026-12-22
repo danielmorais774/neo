@@ -6,7 +6,7 @@
 // re-renderiza); no fim vai por `onCommit`, que salva. Teclado: setas, Home/End;
 // duplo clique volta ao padrão.
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 
 interface ResizeHandleProps {
@@ -55,9 +55,12 @@ export function ResizeHandle({
   // Cursor e seleção valem para a página inteira enquanto arrasta: o ponteiro sai
   // da barra (fina) o tempo todo, e sem isto o texto do chat ia sendo selecionado.
   const resizingClass = `neo-resizing-${axis}`;
+  useEffect(() => () => {
+    if (drag.current) document.documentElement.classList.remove(resizingClass);
+  }, [resizingClass]);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -118,6 +121,7 @@ export function ResizeHandle({
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onKeyDown={onKeyDown}
       onDoubleClick={onReset}
     >

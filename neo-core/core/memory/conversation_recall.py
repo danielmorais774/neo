@@ -18,6 +18,7 @@ caminho comum paga uma query indexada só.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import unicodedata
@@ -28,7 +29,12 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from core.email_watch.island import NOTICE_KIND
+from core.email_watch.reference import notice_email_reference
+from shared.ajustes import IndiceDeContexto, ajustes
+
 if TYPE_CHECKING:
+    from core.memory.indice import IndiceDeContextoService
     from core.session.embedding_service import EmbeddingService
     from db.async_client import AsyncPostgresClient
 
@@ -153,6 +159,16 @@ class RecallExcerpt:
     created_at: datetime
     content: str
     is_hit: bool = False  # False = vizinha, incluída só para dar sentido
+    message_id: UUID | None = None
+    source: str | None = None
+    kind: str | None = None
+    job_id: str | None = None
+    destinations: tuple[str, ...] = ()
+    email_reference: dict[str, Any] | None = None
+
+    @property
+    def is_email_notice(self) -> bool:
+        return self.source == "agent_job" and self.kind == NOTICE_KIND
 
 
 @dataclass
@@ -183,8 +199,14 @@ class RecallResult:
     total_messages: int = 0
     has_more: bool = False
     next_before: datetime | None = None
+    next_cursor: str | None = None
     track: str = "none"          # fts | trgm | vector | none
     error: str | None = None     # "sem_termo" quando não dá pra buscar
+    focused_session_id: UUID | None = None
+    before: datetime | None = None
+    current_session_id: UUID | None = None
+    current_session_before: datetime | None = None
+    search_limit_reached: bool = False
 
     @property
     def found(self) -> bool:
@@ -288,9 +310,12 @@ class ConversationRecallSearch:
         self,
         db: AsyncPostgresClient,
         embeddings: EmbeddingService | None = None,
+        indice: IndiceDeContextoService | None = None,
     ) -> None:
         self._db = db
         self._embeddings = embeddings
+        self._indice = indice
+        self._excluded_message_ids: tuple[UUID, ...] = ()
         # None = ainda não checado. A coluna é criada pela migration
         # r1s2t3u4v5w6; antes dela, o FTS roda com to_tsvector on-the-fly
         # (medido: 120ms num corpus de 3010 mensagens). Assim a feature
@@ -312,10 +337,14 @@ class ConversationRecallSearch:
         per_session: int = 4,
         full_excerpts: bool = False,
         only_session: str | None = None,
+        sessoes_ja_exibidas: tuple[UUID, ...] = (),
+        excluded_message_ids: tuple[UUID, ...] = (),
     ) -> RecallResult:
         """Busca conversas antigas sobre um assunto.
 
-        ``before`` pagina para trás no tempo (o "não foi isso, foi antes ainda").
+        ``before`` recorta a busca no tempo. A paginação vetorial usa
+        ``sessoes_ja_exibidas`` para preservar o recorte e encontrar as demais
+        conversas na ordem de relevância.
 
         ``exclude_session_id`` tira a conversa ATUAL do resultado — sem isso a
         própria pergunta casa com a busca e a resposta fica circular. Só que
@@ -343,48 +372,63 @@ class ConversationRecallSearch:
         basta) de "me mostra aquela análise de novo" (o trecho não basta: com o
         texto cortado a única saída do modelo é reescrever de cabeça).
         """
+        self._excluded_message_ids = excluded_message_ids
         terms = extract_subject_terms(query, keywords)
         if not terms:
             logger.info("[Recall] sem termo de assunto em %r", query)
             return RecallResult(query=query, terms=[], error="sem_termo")
 
         result = RecallResult(query=query, terms=terms)
+        config = ajustes().indice
+        usa_indice = self._indice is not None and config.leitura_ativa_autorizada(user_id)
+        if sessoes_ja_exibidas and (not usa_indice or only_session):
+            result.error = "cursor_vetorial_indisponivel"
+            return result
+        if only_session is not None:
+            focused = await self._resolve_focus(user_id, only_session)
+            if focused is None or (focused == exclude_session_id and current_session_before is None):
+                result.error = "foco_indisponivel"
+                return result
+            result.focused_session_id = focused
+        result.before = before
+        if exclude_session_id is not None and result.focused_session_id in (None, exclude_session_id):
+            result.current_session_id = exclude_session_id
+            if current_session_before is not None:
+                result.current_session_before = min(current_session_before, before) if before else current_session_before
+        reserva = False
 
         # Cascata: cada estágio só roda se o anterior veio vazio.
-        rows = await self._search_fts(
-            user_id=user_id, terms=terms, before=before,
-            exclude_session_id=exclude_session_id,
-            current_session_before=current_session_before,
-        )
-        track = "fts"
-        if not rows:
-            rows = await self._search_trigram(
-                user_id=user_id, terms=terms, before=before,
-                exclude_session_id=exclude_session_id,
-                current_session_before=current_session_before,
+        if usa_indice:
+            try:
+                async with asyncio.timeout(config.busca_prompt_prazo_s):
+                    rows, track, result.search_limit_reached = await self._buscar_no_indice(
+                        user_id=user_id, query=query, terms=terms, config=config,
+                        before=before, exclude_session_id=exclude_session_id,
+                        current_session_before=current_session_before,
+                        focused_session_id=result.focused_session_id, per_session=per_session,
+                        sessoes_ja_exibidas=sessoes_ja_exibidas,
+                    )
+            except Exception as exc:
+                if sessoes_ja_exibidas:
+                    logger.warning("[Recall] continuação vetorial falhou: %s", type(exc).__name__)
+                    result.error = "indice_indisponivel"
+                    return result
+                logger.warning("[Recall] leitura do índice falhou (%s); usando busca local", type(exc).__name__)
+                usa_indice = False
+                reserva = True
+        if not usa_indice:
+            rows, track = await self._buscar_legado(
+                user_id=user_id, query=query, terms=terms, before=before,
+                exclude_session_id=exclude_session_id, current_session_before=current_session_before,
+                focused_session_id=result.focused_session_id,
             )
-            track = "trgm"
+            result.search_limit_reached = len(rows) == _MAX_AGG_SESSIONS
+            if reserva and not rows:
+                result.error = "indice_indisponivel"
+                return result
         if not rows:
-            rows = await self._search_vector(
-                user_id=user_id, query=query, before=before,
-                exclude_session_id=exclude_session_id,
-                current_session_before=current_session_before,
-            )
-            track = "vector"
-        if not rows:
-            result.track = "none"
+            result.track = track if track == "indice_vetor" else ("indice" if usa_indice else "none")
             return result
-
-        if only_session:
-            pref = str(only_session).strip().lower().replace("-", "")[:8]
-            focadas = [
-                r for r in rows
-                if str(r["session_id"]).replace("-", "").lower().startswith(pref)
-            ]
-            if focadas:
-                rows = focadas
-            else:
-                logger.info("[Recall] conversa %r não está nos resultados", only_session)
 
         result.track = track
         result.total_sessions = len(rows)
@@ -392,7 +436,7 @@ class ConversationRecallSearch:
 
         window_rows = rows[:limit_sessions]
         result.has_more = len(rows) > limit_sessions
-        if result.has_more:
+        if result.has_more and track != "indice_vetor":
             # Cursor para a próxima página: a busca seguinte começa ANTES do
             # primeiro hit da conversa mais antiga desta janela.
             result.next_before = window_rows[-1]["first_hit_at"]
@@ -402,8 +446,102 @@ class ConversationRecallSearch:
             full_excerpts=full_excerpts,
             exclude_session_id=exclude_session_id,
             current_session_before=current_session_before,
+            owner_id=user_id,
+            before=before,
         )
         return result
+
+    async def _buscar_legado(
+        self, *, user_id: UUID, query: str, terms: list[str], before: datetime | None,
+        exclude_session_id: UUID | None, current_session_before: datetime | None,
+        focused_session_id: UUID | None,
+    ) -> tuple[list[dict[str, Any]], str]:
+        filters = dict(
+            user_id=user_id, before=before, exclude_session_id=exclude_session_id,
+            current_session_before=current_session_before, focused_session_id=focused_session_id,
+        )
+        rows = await self._search_fts(terms=terms, **filters)
+        track = "fts"
+        if not rows:
+            rows = await self._search_trigram(terms=terms, **filters)
+            track = "trgm"
+        if not rows:
+            rows = await self._search_vector(query=query, **filters)
+            track = "vector"
+        return rows, track
+
+    async def _resolve_focus(self, user_id: UUID, session: str) -> UUID | None:
+        prefix = session.strip().lower().replace("-", "")
+        if not re.fullmatch(r"[0-9a-f]{8,32}", prefix):
+            return None
+        rows = await self._aggregate("""
+            SELECT id FROM conversation_session
+            WHERE user_id = :user_id AND (session_metadata->>'deleted_at') IS NULL
+              AND replace(CAST(id AS text), '-', '') LIKE :prefix
+            LIMIT 2
+        """, {"user_id": user_id, "prefix": prefix + "%"})
+        return rows[0]["id"] if len(rows) == 1 else None
+
+    async def _buscar_no_indice(
+        self, *, user_id: UUID, query: str, terms: list[str], config: IndiceDeContexto,
+        before: datetime | None, exclude_session_id: UUID | None,
+        current_session_before: datetime | None, focused_session_id: UUID | None, per_session: int,
+        sessoes_ja_exibidas: tuple[UUID, ...] = (),
+    ) -> tuple[list[dict[str, Any]], str, bool]:
+        indice = self._indice
+        assert indice is not None
+        focada = focused_session_id
+        recortes = []
+        if focada is None or focada != exclude_session_id:
+            recortes.append({"sessao": focada, "exceto_sessao": exclude_session_id, "fim": before})
+        if exclude_session_id is not None and current_session_before is not None and (
+            focada is None or focada == exclude_session_id
+        ):
+            fim_atual = min(current_session_before, before) if before else current_session_before
+            recortes.append({"sessao": exclude_session_id, "fim": fim_atual})
+        if not recortes:
+            return [], "none", False
+
+        limites = {"limite": _MAX_AGG_SESSIONS * per_session, "limite_por_sessao": per_session}
+        if self._excluded_message_ids:
+            limites["mensagens_excluidas"] = self._excluded_message_ids
+        lotes = []
+        if not sessoes_ja_exibidas:
+            lotes = [
+                await indice.buscar_por_palavra(terms, user_id, config, **recorte, **limites)
+                for recorte in recortes
+            ]
+        track = "indice_palavra"
+        if not any(lotes):
+            vetores = await indice.embeddings_de_busca([query], user_id, config)
+            if not vetores:
+                return [], "none", False
+            lotes = [
+                await indice.buscar_vetor(
+                    query, vetores[0], user_id, config, **recorte, **limites,
+                    sessoes_ja_exibidas=sessoes_ja_exibidas,
+                )
+                for recorte in recortes
+            ]
+            track = "indice_vetor"
+
+        por_sessao: dict[UUID, list[dict[str, Any]]] = {}
+        for lote in lotes:
+            for trecho in lote:
+                por_sessao.setdefault(trecho["session_id"], []).append(trecho)
+        agregados = [{
+            "session_id": sid, "service": trechos[0].get("service"),
+            "first_hit_at": min(t.get("primeiro_na_sessao", t["data"]) for t in trechos),
+            "last_hit_at": max(t.get("ultimo_na_sessao", t["data"]) for t in trechos),
+            "hit_count": max(t.get("total_na_sessao", len(trechos)) for t in trechos),
+            "best_rank": max(float(t.get("correspondencias", 1 - t.get("distancia", 1))) for t in trechos),
+            "hit_ids": {str(t["mensagem_id"]) for t in trechos},
+        } for sid, trechos in por_sessao.items()]
+        if track == "indice_vetor":
+            agregados.sort(key=lambda r: (r["best_rank"], r["last_hit_at"], str(r["session_id"])), reverse=True)
+        else:
+            agregados.sort(key=lambda r: (r["last_hit_at"], str(r["session_id"])), reverse=True)
+        return agregados, track, any(len(lote) == limites["limite"] for lote in lotes)
 
     # ── trilhos ───────────────────────────────────────────────────────
 
@@ -440,6 +578,7 @@ class ConversationRecallSearch:
         before: datetime | None,
         exclude_session_id: UUID | None,
         current_session_before: datetime | None = None,
+        focused_session_id: UUID | None = None,
     ) -> str:
         """Filtros que valem para os três trilhos."""
         clauses = [
@@ -447,10 +586,17 @@ class ConversationRecallSearch:
             "cm.role IN ('user', 'assistant')",
             "cm.tool_name IS NULL",
             "length(btrim(cm.content)) > 8",
+            "(cs.session_metadata->>'deleted_at') IS NULL",
         ]
+        if self._excluded_message_ids:
+            clauses.append("cm.id <> ALL(CAST(:excluded_message_ids AS uuid[]))")
+            params["excluded_message_ids"] = list(self._excluded_message_ids)
         if before is not None:
             clauses.append("cm.created_at < :before")
             params["before"] = before
+        if focused_session_id is not None:
+            clauses.append("cm.session_id = :focused_session")
+            params["focused_session"] = str(focused_session_id)
         if exclude_session_id is not None:
             if current_session_before is not None:
                 # A sessão atual entra, mas só o que é anterior ao turno de
@@ -483,6 +629,7 @@ class ConversationRecallSearch:
         before: datetime | None,
         exclude_session_id: UUID | None,
         current_session_before: datetime | None = None,
+        focused_session_id: UUID | None = None,
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {
             "user_id": str(user_id),
@@ -490,7 +637,7 @@ class ConversationRecallSearch:
             "limit": _MAX_AGG_SESSIONS,
         }
         filters = self._common_filters(
-            params, before, exclude_session_id, current_session_before,
+            params, before, exclude_session_id, current_session_before, focused_session_id,
         )
         tsv = await self._tsv_expr()
         sql = f"""
@@ -518,6 +665,7 @@ class ConversationRecallSearch:
         before: datetime | None,
         exclude_session_id: UUID | None,
         current_session_before: datetime | None = None,
+        focused_session_id: UUID | None = None,
     ) -> list[dict[str, Any]]:
         """Resgate por semelhança de trigramas — pega erro de digitação.
 
@@ -532,7 +680,7 @@ class ConversationRecallSearch:
             "limit": _MAX_AGG_SESSIONS,
         }
         filters = self._common_filters(
-            params, before, exclude_session_id, current_session_before,
+            params, before, exclude_session_id, current_session_before, focused_session_id,
         )
         sim_pieces = []
         for i, term in enumerate(terms):
@@ -563,6 +711,7 @@ class ConversationRecallSearch:
         before: datetime | None,
         exclude_session_id: UUID | None,
         current_session_before: datetime | None = None,
+        focused_session_id: UUID | None = None,
     ) -> list[dict[str, Any]]:
         """Último resgate: paráfrase sem nenhum termo em comum.
 
@@ -587,7 +736,7 @@ class ConversationRecallSearch:
             "limit": _MAX_AGG_SESSIONS,
         }
         filters = self._common_filters(
-            params, before, exclude_session_id, current_session_before,
+            params, before, exclude_session_id, current_session_before, focused_session_id,
         )
         sim = "1 - (cm.embedding <=> CAST(:embedding AS vector))"
         sql = f"""
@@ -614,9 +763,12 @@ class ConversationRecallSearch:
         terms: list[str],
         per_session: int,
         result: RecallResult,
+        *,
+        owner_id: UUID,
         full_excerpts: bool = False,
         exclude_session_id: UUID | None = None,
         current_session_before: datetime | None = None,
+        before: datetime | None = None,
     ) -> None:
         """Carrega as mensagens das sessões da janela e escolhe os trechos.
 
@@ -633,7 +785,7 @@ class ConversationRecallSearch:
         # (asyncpg) recusa array passado como string e exige lista Python, que
         # o `text()` não tipa sozinho. São no máximo 10 sessões — o IN é mais
         # simples do que ensinar o tipo ao driver.
-        params: dict[str, Any] = {"cap": _MAX_WINDOW_MESSAGES}
+        params: dict[str, Any] = {"cap": _MAX_WINDOW_MESSAGES, "owner": owner_id, "notice_kind": NOTICE_KIND}
         placeholders: list[str] = []
         for i, sid in enumerate(session_ids):
             params[f"s{i}"] = sid
@@ -642,26 +794,52 @@ class ConversationRecallSearch:
         # O mesmo corte da busca vale para os TRECHOS: sem ele, a sessão atual
         # devolveria como "lembrança" a pergunta que o usuário acabou de fazer.
         corte = ""
+        ordem = "cm.session_id, cm.created_at, cm.id"
         if exclude_session_id is not None and current_session_before is not None:
             corte = (
-                " AND (session_id <> :cut_sid OR created_at < :cut_before)"
+                " AND (cm.session_id <> :cut_sid OR cm.created_at < :cut_before)"
             )
             params["cut_sid"] = str(exclude_session_id)
             params["cut_before"] = current_session_before
+        if self._excluded_message_ids:
+            corte += " AND cm.id <> ALL(CAST(:excluded_message_ids AS uuid[]))"
+            params["excluded_message_ids"] = list(self._excluded_message_ids)
+        if before is not None:
+            corte += " AND cm.created_at < :before"
+            params["before"] = before
+        acertos = [UUID(mid) for grupo in window_rows for mid in sorted(grupo.get("hit_ids", ()))]
+        if acertos:
+            params["acertos"] = acertos
+            ordem = "(cm.id = ANY(CAST(:acertos AS uuid[]))) DESC, " + ordem
 
         rows: list[dict[str, Any]] = []
         try:
             async with self._db.get_session() as db:
                 res = await db.execute(
                     text(f"""
-                        SELECT id, session_id, role, content, created_at
-                        FROM conversation_message
-                        WHERE session_id IN ({", ".join(placeholders)})
-                          AND role IN ('user', 'assistant')
-                          AND tool_name IS NULL
-                          AND length(btrim(content)) > 8
+                        SELECT cm.id, cm.session_id, cm.role, cm.content, cm.created_at,
+                               cm.msg_metadata->>'source' AS source,
+                               cm.msg_metadata->>'kind' AS kind,
+                               cm.msg_metadata->>'job_id' AS job_id,
+                               job.spec_json AS notice_spec,
+                               job.extra_metadata->>'texto_literal' AS notice_literal
+                        FROM conversation_message cm
+                        JOIN conversation_session cs ON cs.id = cm.session_id
+                        LEFT JOIN agent_job job ON job.user_id = COALESCE(cm.user_id, cs.user_id)
+                          AND job.kind = :notice_kind
+                          AND cm.msg_metadata->>'source' = 'agent_job'
+                          AND cm.msg_metadata->>'kind' = :notice_kind
+                          AND job.id = CASE WHEN cm.msg_metadata->>'job_id' ~
+                              '^[0-9a-fA-F]{{8}}(-[0-9a-fA-F]{{4}}){{3}}-[0-9a-fA-F]{{12}}$'
+                              THEN CAST(cm.msg_metadata->>'job_id' AS uuid) END
+                        WHERE cm.session_id IN ({", ".join(placeholders)})
+                          AND COALESCE(cm.user_id, cs.user_id) = :owner
+                          AND (cs.session_metadata->>'deleted_at') IS NULL
+                          AND cm.role IN ('user', 'assistant')
+                          AND cm.tool_name IS NULL
+                          AND length(btrim(cm.content)) > 8
                           {corte}
-                        ORDER BY session_id, created_at
+                        ORDER BY {ordem}
                         LIMIT :cap
                     """),
                     params,
@@ -672,7 +850,7 @@ class ConversationRecallSearch:
             return
 
         by_session: dict[str, list[dict[str, Any]]] = {}
-        for row in rows:
+        for row in sorted(rows, key=lambda r: (str(r["session_id"]), r["created_at"], str(r["id"]))):
             by_session.setdefault(str(row["session_id"]), []).append(row)
 
         folded_terms = [_strip_accents(t).lower() for t in terms]
@@ -707,6 +885,7 @@ class ConversationRecallSearch:
             por_sessao[sid] = self._pick_excerpts(
                 by_session.get(sid, []), folded_terms, per_session,
                 full_excerpts=full_excerpts, budget=budget,
+                indexed_hits=agg.get("hit_ids"),
             )
 
         for agg in window_rows:
@@ -730,22 +909,26 @@ class ConversationRecallSearch:
         per_session: int,
         full_excerpts: bool = False,
         budget: list[int] | None = None,
+        indexed_hits: set[str] | None = None,
     ) -> list[RecallExcerpt]:
         """Escolhe os acertos e puxa a mensagem vizinha de cada um."""
         hit_idx: list[int] = []
-        for i, msg in enumerate(messages):
-            folded = _strip_accents(str(msg["content"])).lower()
-            if any(t in folded for t in folded_terms):
-                hit_idx.append(i)
+        if indexed_hits is not None:
+            hit_idx = [i for i, msg in enumerate(messages) if str(msg.get("id")) in indexed_hits]
+        else:
+            for i, msg in enumerate(messages):
+                folded = _strip_accents(str(msg["content"])).lower()
+                if any(t in folded for t in folded_terms):
+                    hit_idx.append(i)
 
         # Trigram/vetor casam SEM o termo aparecer literalmente (é o caso do
         # typo: a busca por "franssa" acha a conversa sobre "frança", mas
         # nenhuma mensagem contém "franssa"). Sem este resgate, o bloco
         # mostrava o COMEÇO da conversa — normalmente o "oi, tudo bem?" — em
         # vez do trecho que casou.
-        if not hit_idx:
+        if indexed_hits is None and not hit_idx:
             hit_idx = _fuzzy_hit_indices(messages, folded_terms, per_session)
-        if not hit_idx:
+        if indexed_hits is None and not hit_idx:
             hit_idx = list(range(min(len(messages), per_session)))
 
         chosen = _rank_hit_indices(
@@ -794,10 +977,20 @@ class ConversationRecallSearch:
                 content = content[:teto].rstrip() + "…"
             if teto > curto and budget is not None:
                 budget[0] = max(0, budget[0] - len(content))
+            spec = msg.get("notice_spec")
+            if not isinstance(spec, dict):
+                spec = {}
+            where = spec.get("where")
             excerpts.append(RecallExcerpt(
                 role=str(msg["role"]),
                 created_at=msg["created_at"],
                 content=content,
                 is_hit=i in hit_idx,
+                message_id=msg.get("id"),
+                source=msg.get("source"),
+                kind=msg.get("kind"),
+                job_id=msg.get("job_id"),
+                destinations=tuple(place for place in where if isinstance(place, str)) if isinstance(where, list) else (),
+                email_reference=notice_email_reference(spec, msg.get("notice_literal")),
             ))
         return excerpts

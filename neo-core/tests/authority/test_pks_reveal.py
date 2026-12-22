@@ -17,7 +17,7 @@ class _PKSFalso:
 
     async def search_entities(self, *, user_id, query, redact: bool = True):
         self.chamadas.append(redact)
-        props = {"cep": "01234-567", "cpf": "123.456.789-00", "senha": "hunter2"}
+        props = {"cep": "01234-567", "cpf": "000.000.000-00", "senha": "hunter2"}
         if redact:
             from core.pks.sensitivity import redact_properties
 
@@ -37,7 +37,7 @@ async def test_revela_um_campo_e_so_ele(executor):
     saida = await executor.execute("pks_reveal", {"entidade": "Daniel", "campo": "cep"})
     assert saida == {"found": True, "entidade": "Daniel", "campo": "cep", "valor": "01234-567"}
     # o CPF estava na mesma entidade e NÃO veio junto
-    assert "123.456.789-00" not in str(saida)
+    assert "000.000.000-00" not in str(saida)
 
 
 @pytest.mark.asyncio

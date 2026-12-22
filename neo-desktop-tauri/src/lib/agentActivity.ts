@@ -26,6 +26,7 @@ export type AgentId =
   | 'browser'
   | 'browser_server'
   | 'web'
+  | 'argus'
   | 'sandbox'
   | 'files'
   | 'notebook'
@@ -39,6 +40,7 @@ export const AGENT_NAME: Record<AgentId, string> = {
   browser: 'Navegador',
   browser_server: 'Navegador do servidor',
   web: 'Web',
+  argus: 'Argus',
   sandbox: 'Sandbox',
   files: 'Arquivos',
   notebook: 'Caderno',
@@ -59,7 +61,7 @@ const TOOLS: Record<string, readonly [AgentId, string]> = {
   browser_task: ['browser_server', 'abrindo o navegador do servidor'],
   web_search: ['web', 'pesquisando na web'],
   web_fetch: ['web', 'abrindo a página'],
-  deep_research: ['web', 'abrindo a pesquisa profunda'],
+  web_pesquisa: ['web', 'abrindo a pesquisa na web'],
   neo_bash: ['sandbox', 'rodando no sandbox'],
   neo_write_file: ['sandbox', 'escrevendo no sandbox'],
   neo_read_file: ['sandbox', 'lendo do sandbox'],

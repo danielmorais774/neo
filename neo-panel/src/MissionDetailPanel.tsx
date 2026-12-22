@@ -1,4 +1,6 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useMemo, useState } from 'react';
+import NeoMark from './ui/NeoMark';
 
 interface MissionDetailPanelProps {
   missionId: string;
@@ -114,7 +116,7 @@ export default function MissionDetailPanel({ missionId, onClose }: MissionDetail
   const loadPipelineLog = async () => {
     setLoadingPipelineLog(true);
     try {
-      const res = await fetch(`http://127.0.0.1:8000/api/v1/missions/${missionId}/pipeline-log`);
+      const res = await fetch(`${CORE_BASE}/api/v1/missions/${missionId}/pipeline-log`);
       setPipelineLog(res.ok ? await res.json() : null);
     } finally {
       setLoadingPipelineLog(false);
@@ -123,7 +125,7 @@ export default function MissionDetailPanel({ missionId, onClose }: MissionDetail
 
   const load = async () => {
     try {
-      const base = `http://127.0.0.1:8000/api/v1/missions/${missionId}`;
+      const base = `${CORE_BASE}/api/v1/missions/${missionId}`;
       const [mRes, msgRes, notifRes, tlRes, logRes] = await Promise.all([
         fetch(base),
         fetch(`${base}/messages?limit=500`),
@@ -302,7 +304,7 @@ function TimelineTab({ events }: { events: TimelineEvent[] }) {
           : e.type === 'notification' ? '🔔'
           : e.role === 'user' ? '👤'
           : e.tool_name ? '🛠️'
-          : '🤖';
+          : <NeoMark size={16} />;
         return (
           <div key={idx} style={{
             display: 'grid',
@@ -345,7 +347,7 @@ function MessagesTab({ messages }: { messages: MessageRow[] }) {
         const senderLabel = m.role === 'user'
           ? `👤 ${meta.contact_label || meta.contact_jid || 'Destinatário'}`
           : m.role === 'assistant'
-            ? '🤖 Neo'
+            ? <><NeoMark className="neo-mission-sender-mark" size={14} /> Neo</>
             : m.role;
         return (
           <div key={m.id} style={{

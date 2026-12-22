@@ -244,7 +244,7 @@ def _planilha_da_sessao(vodka_total: float) -> dict[str, list[list]]:
     ]
     notinha = [
         ["ATACADO DO VALE COMERCIO DE ALIMENTOS LTDA"],
-        ["CNPJ 32.768.826/0003-53"],
+        ["CNPJ 00.000.000/0000-00"],
         ["Cupom: 15/08/26 18:18:08"],
         [],
         ["Código", "Descrição", "Qtd", "Un", "Vl Unit (R$)", "Vl Total (R$)"],

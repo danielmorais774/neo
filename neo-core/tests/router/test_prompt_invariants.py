@@ -93,7 +93,9 @@ def test_prompt_stays_within_budget():
     """
     # 17.000 → 17.700 em 16/11/2026: o campo `midia` (fala × tela de vídeo/áudio,
     # sessão e9947724) custou ~650 chars. Campo novo medido pelo eval, não repetição.
-    assert len(PROMPT) < 17_700, f"prompt cresceu para {len(PROMPT):,} chars — revise a repetição"
+    # 17.700 → 18.000 em 08/12/2026: o campo `conjunto` (cobertura do conjunto,
+    # session-56c09623) custou ~370 chars (17.525 → 17.898).
+    assert len(PROMPT) < 18_000, f"prompt cresceu para {len(PROMPT):,} chars — revise a repetição"
 
 
 def test_examples_do_not_repeat_a_message():

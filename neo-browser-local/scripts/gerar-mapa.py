@@ -58,6 +58,7 @@ def extrair() -> str:
     # Desfaz o escape do `format!` e troca os dois placeholders por parâmetros.
     js = js.replace("{{", "\x00").replace("}}", "\x01")
     js = js.replace("{helpers}", helpers.group(1))
+    js = js.replace("{evidence_reader}", (AQUI.parents[1] / "neo-core/core/entrega/reader.js").read_text(encoding="utf-8"))
     js = js.replace("{max}", "MAX").replace("{chars}", "CHARS")
     js = js.replace("\x00", "{").replace("\x01", "}")
 

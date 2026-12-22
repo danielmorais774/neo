@@ -31,7 +31,7 @@ def test_marcador_no_meio_da_linha_com_legenda_e_colchete_no_nome():
 
 
 def test_arquivo_do_mac_fica():
-    texto = "baixado: [[FILE:/Users/daniel/Downloads/taca-lê pau [nRuiacgrY0w].mp4]]"
+    texto = "baixado: [[FILE:/Users/usuario/Downloads/taca-lê pau [nRuiacgrY0w].mp4]]"
     assert _arquivos_do_sandbox_sem_cartao(texto) == (texto, [])
 
 

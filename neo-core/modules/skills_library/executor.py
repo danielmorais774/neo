@@ -15,6 +15,33 @@ from core.skills.library import SkillLibrary
 logger = logging.getLogger(__name__)
 
 
+def _como_acionar_pipeline(name: str, library: SkillLibrary) -> str | None:
+    """``skill_read`` de uma skill de PIPELINE: devolve como ela se aciona.
+
+    São dois jeitos de acionar skill (handoff para pipeline, ``skill_read`` para
+    biblioteca), e o modelo mistura: no F0 de 27/11, 4 de 146 erros foram
+    ``skill_read("music")``, que dava "não existe no catálogo" e o pedido morria
+    (docs/descoberta-de-ferramentas-plan.md §8.1, item 4). O código sabe qual é
+    qual e responde com o bloco certo.
+    """
+    if not name or library.get(name) is not None:
+        return None
+    try:
+        from core.skills.manifest import SkillManifest
+
+        manifest = SkillManifest.all().get(name)
+    except Exception:  # noqa: BLE001
+        return None
+    if manifest is None or not getattr(manifest, "handoff", True):
+        return None
+    return (
+        f"`{name}` não é skill de leitura: é uma ação executada por handoff, não tem "
+        f"corpo para ler. Para acioná-la, escreva na resposta "
+        f"[[HANDOFF:{name}]]<o pedido em poucas palavras>[[/HANDOFF]] — é o bloco que "
+        "executa. Não chame skill_read de novo para ela."
+    )
+
+
 class SkillsLibraryExecutor:
     """Executa skill_read/skill_list contra a :class:`SkillLibrary` singleton."""
 
@@ -36,6 +63,10 @@ class SkillsLibraryExecutor:
 
     async def _skill_read_async(self, arguments: dict[str, Any]) -> str:
         """skill_read + os blocos gerados (cadastros e assinaturas de tools)."""
+        if not arguments.get("file"):
+            pipeline = _como_acionar_pipeline(str(arguments.get("name") or "").strip(), self.library)
+            if pipeline:
+                return pipeline
         base = self._skill_read(arguments)
         if arguments.get("file"):
             return base

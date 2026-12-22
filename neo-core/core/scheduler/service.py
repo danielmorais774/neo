@@ -30,6 +30,7 @@ from core.scheduler.timing import (
 from db.models.agent_job import AgentJob
 from db.models.scheduled_task import (
     ACTION_KINDS,
+    CREW_ROUTINE_ACTION,
     MISFIRE_POLICIES,
     OVERLAP_POLICIES,
     SCHEDULE_KINDS,
@@ -41,14 +42,21 @@ logger = logging.getLogger(__name__)
 
 NOTIFY_POLICIES = ("chat", "notch", "both", "silent")
 
+#: Serviço da conversa de cada tarefa. Fica fora da lista de conversas do
+#: desktop (`/desktop/sessions` lista só o serviço do desktop).
+TASK_SESSION_SERVICE = "neo-scheduler"
+
 #: Ação ``job`` → a tool que já sabe criar aquele job (com toda a validação e,
 #: no caso do research, a ``research_task`` junto). Reusar a tool em vez de
 #: montar o AgentJob à mão é o que impede a agenda de criar jobs meio-criados.
 JOB_ACTION_TOOLS = {
-    "research": "deep_research",
+    "research": "web_pesquisa",
     "sandbox_task": "neo_bash_background",
     "browser_local": "browser_local_task",
     "browser": "browser_task",
+    # Resumo de notícias (docs/noticias-plan.md §11.4): a tool, com origem=agenda,
+    # abre o job calado.
+    "noticias": "noticias_resumo",
 }
 
 #: Teto padrão de um turno agendado. Um prompt em laço de tool é a forma mais
@@ -124,7 +132,8 @@ def _validate_action(action_kind: str, action: dict) -> dict:
     return action
 
 
-def normalize_payload(payload: dict, *, user_id: UUID | None, now: datetime | None = None) -> dict:
+def normalize_payload(payload: dict, *, user_id: UUID | None, now: datetime | None = None,
+                      crew_routine: dict | None = None) -> dict:
     """Payload cru (painel ou tool) → campos prontos do :class:`ScheduledTask`.
 
     Aceita ``quando`` em português no lugar de ``schedule_kind``/``schedule_expr``
@@ -157,12 +166,15 @@ def normalize_payload(payload: dict, *, user_id: UUID | None, now: datetime | No
     if not schedule_expr:
         raise ScheduleValidationError("schedule_expr vazio.")
 
-    action_kind = _str(payload.get("action_kind") or payload.get("acao_tipo"))
-    if action_kind not in ACTION_KINDS:
-        raise ScheduleValidationError(
-            f"action_kind deve ser um de {', '.join(ACTION_KINDS)}."
-        )
-    action = _validate_action(action_kind, _dict(payload.get("action_json") or payload.get("acao")))
+    if crew_routine is not None:
+        action_kind, action = CREW_ROUTINE_ACTION, crew_routine
+    else:
+        action_kind = _str(payload.get("action_kind") or payload.get("acao_tipo"))
+        if action_kind not in ACTION_KINDS:
+            raise ScheduleValidationError(
+                f"action_kind deve ser um de {', '.join(ACTION_KINDS)}."
+            )
+        action = _validate_action(action_kind, _dict(payload.get("action_json") or payload.get("acao")))
 
     window = _validate_window(_dict(payload.get("window_json") or payload.get("janela")))
     quiet = _dict(payload.get("quiet_hours_json") or payload.get("silencio"))
@@ -208,8 +220,12 @@ def normalize_payload(payload: dict, *, user_id: UUID | None, now: datetime | No
         "session_mode": session_mode,
         "condition_json": condition,
         "only_if_changed": bool(payload.get("only_if_changed", False)),
+        # A escolha; a que vale é `effective_memory` (§3.3).
+        "memory": bool(payload.get("memory", False)),
         "notify_policy": notify_policy,
         "quiet_hours_json": quiet,
+        # A conversa de onde a tarefa veio (a tool manda a do turno; a tela, nada).
+        "origin_session_id": _parse_uuid(payload.get("origin_session_id")),
     }
 
     # Valida o horário DE VERDADE calculando o próximo disparo agora.
@@ -242,6 +258,17 @@ def _parse_dt(value: Any) -> datetime | None:
     return parsed.replace(microsecond=0)
 
 
+def _parse_uuid(value: Any) -> UUID | None:
+    if not value:
+        return None
+    if isinstance(value, UUID):
+        return value
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError):
+        return None
+
+
 def _parse_int(value: Any) -> int | None:
     if value in (None, "", 0):
         return None
@@ -254,9 +281,15 @@ def _parse_int(value: Any) -> int | None:
 class ScheduleService:
     """CRUD + materialização. Não executa nada: quem executa é o JobManager."""
 
-    def __init__(self, *, db: Any, job_manager: Any = None) -> None:
+    def __init__(self, *, db: Any, job_manager: Any = None, channels: Any = None) -> None:
         self.db = db
         self.job_manager = job_manager
+        if channels is None:
+            from core.channels import ChannelStore
+
+            channels = ChannelStore(db)
+        #: Onde mora a conversa de cada tarefa: o bloco ``task:<id>`` do #agenda.
+        self.channels = channels
 
     # ── CRUD ──────────────────────────────────────────────────────────
 
@@ -266,7 +299,7 @@ class ScheduleService:
         return await self.db.create_scheduled_task(task)
 
     async def update(self, task_id: UUID, payload: dict) -> ScheduledTask | None:
-        task = await self.db.get_scheduled_task(task_id)
+        task = await self.get(task_id)
         if task is None:
             return None
         merged = {**self.to_dict(task, with_preview=False), **payload}
@@ -282,7 +315,7 @@ class ScheduleService:
         return await self.db.update_scheduled_task(task_id, **fields)
 
     async def set_enabled(self, task_id: UUID, enabled: bool) -> ScheduledTask | None:
-        task = await self.db.get_scheduled_task(task_id)
+        task = await self.get(task_id)
         if task is None:
             return None
         fields: dict[str, Any] = {"enabled": enabled, "paused_reason": "" if enabled else "pausada pelo usuário"}
@@ -292,10 +325,13 @@ class ScheduleService:
         return await self.db.update_scheduled_task(task_id, **fields)
 
     async def delete(self, task_id: UUID) -> bool:
+        if await self.get(task_id) is None:
+            return False
         return await self.db.delete_scheduled_task(task_id)
 
     async def get(self, task_id: UUID) -> ScheduledTask | None:
-        return await self.db.get_scheduled_task(task_id)
+        task = await self.db.get_scheduled_task(task_id)
+        return task if task is not None and task.action_kind != CREW_ROUTINE_ACTION else None
 
     async def list(self, user_id: UUID | None, *, enabled_only: bool = False) -> list[ScheduledTask]:
         return await self.db.list_scheduled_tasks(user_id, enabled_only=enabled_only)
@@ -333,8 +369,10 @@ class ScheduleService:
         próximo tick (ou no ``poke`` logo abaixo) e é ele quem paga o timeout, a
         concorrência e a entrega. A agenda não executa nada por conta própria.
         """
+        if task.action_kind == CREW_ROUTINE_ACTION:
+            raise ScheduleValidationError("Gerencie rotinas de bots pela Oficina.")
         momento = fire_at or utcnow()
-        session_id = await self._resolve_session(task)
+        session_id = await self._task_session(task)
         job = AgentJob(
             user_id=task.user_id,
             session_id=session_id,
@@ -345,7 +383,6 @@ class ScheduleService:
                 "action_kind": task.action_kind,
                 "action": task.action_json or {},
                 "tool_policy": task.tool_policy_json or {},
-                "session_mode": task.session_mode,
                 "only_if_changed": bool(task.only_if_changed),
                 "last_fingerprint": task.last_fingerprint,
                 "timezone": task.timezone,
@@ -372,29 +409,75 @@ class ScheduleService:
                 pass
         return job
 
-    async def _resolve_session(self, task: ScheduledTask) -> UUID | None:
-        """Qual conversa recebe este disparo (§6.1).
+    async def _task_session(self, task: ScheduledTask) -> UUID:
+        """A conversa DESTA tarefa (docs/agenda-conversa-por-tarefa-plan.md §3.1, §4.2).
 
-        O padrão NÃO é a sessão ativa: injetar um turno agendado na conversa
-        corrente dispara rotação de tópico e envenena o embedding de
-        similaridade que decide quando o assunto mudou.
+        Toda tarefa tem uma, qualquer que seja a ação: é onde o resultado fica
+        guardado e de onde o aviso aponta (``payload.session_id``). Nasce no
+        primeiro disparo e fica em ``task.session_id``; daí em diante todo disparo
+        usa a mesma, e ela nunca expira (``session_manager``).
+
+        Ela é o bloco ``task:<id>`` do canal #agenda (docs/canais-plan.md §4).
+        A que a F1 criou antes dos canais entra no bloco no próximo disparo.
+
+        A guardada só é reusada se for DESTA tarefa (``scheduled_task_id`` no
+        metadata). Uma conversa do usuário que tivesse ido parar ali pelos modos
+        antigos (``propria``/``ativa``) não recebe disparo.
+
+        Antes (D1 do plano): no modo ``nova`` o job ia sem sessão e o turno caía
+        na sessão ativa do ``neo-scheduler``, a MESMA para todas as tarefas; uma
+        lia o histórico da outra. ``session_mode`` continua na tabela e deixou de
+        ser lido.
+
+        Canal fora do ar não para a tarefa: a conversa é criada sem canal, como
+        na F1. Falhar ao criar a conversa derruba o disparo (o tick registra e
+        reagenda): melhor do que rodar sem sessão e voltar à conversa
+        compartilhada.
         """
-        if task.action_kind != "prompt":
-            # Ação sem turno entrega na conversa "própria" da tarefa, se houver.
-            return task.session_id
-        if task.session_mode == "propria":
-            return task.session_id  # None na 1ª vez; o runner grava a que nasceu
-        if task.session_mode == "ativa":
+        from core.channels import task_block
+
+        bloco = task_block(task.id, task.name)
+        meta = {"scheduled_task_id": str(task.id), "task_name": task.name}
+        if task.session_id is not None:
+            sessao = await self.db.get_conversation_session(task.session_id)
+            extra = getattr(sessao, "extra_metadata", None) or {}
+            dono = str(extra.get("scheduled_task_id") or "")
+            # Bloco que ele removeu (canais §8.2) não recebe mais disparo: nasce outro.
+            if sessao is not None and dono == str(task.id) and not extra.get("deleted_at"):
+                if task.user_id is not None:
+                    try:
+                        await self.channels.attach(task.user_id, sessao.id, bloco)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("[agenda] '%s' fora do #agenda por ora: %s", task.name, exc)
+                return sessao.id
+            logger.warning(
+                "[agenda] '%s': a sessão guardada %s não é desta tarefa ou foi removida; criando outra",
+                task.name, task.session_id,
+            )
+
+        sid: UUID | None = None
+        if task.user_id is not None:
             try:
-                sessao = await self.db.get_active_session(task.user_id)
-                return sessao.id if sessao else None
-            except Exception:  # noqa: BLE001
-                return None
-        return None  # "nova"
+                sid = await self.channels.session_for(task.user_id, bloco, metadata=meta,
+                                                      service=TASK_SESSION_SERVICE)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[agenda] '%s': bloco do #agenda falhou (%s); conversa sem canal", task.name, exc)
+        if sid is None:
+            sessao = await self.db.create_conversation_session(
+                user_id=task.user_id, service=TASK_SESSION_SERVICE, metadata=meta,
+            )
+            sid = sessao.id
+        await self.db.update_scheduled_task(task.id, session_id=sid)
+        task.session_id = sid
+        logger.info("[agenda] '%s' ganhou a conversa %s", task.name, sid)
+        return sid
 
     # ── Serialização (painel + tools) ─────────────────────────────────
 
     def to_dict(self, task: ScheduledTask, *, with_preview: bool = True) -> dict:
+        from core.scheduler.memory import effective_memory
+
+        efetiva, motivo = effective_memory(task, bool(getattr(task, "memory", False)))
         data = {
             "id": str(task.id),
             "user_id": str(task.user_id) if task.user_id else None,
@@ -417,8 +500,13 @@ class ScheduleService:
             "tool_policy_json": task.tool_policy_json or {},
             "session_mode": task.session_mode,
             "session_id": str(task.session_id) if task.session_id else None,
+            "origin_session_id": str(task.origin_session_id) if task.origin_session_id else None,
             "condition_json": task.condition_json or {},
             "only_if_changed": task.only_if_changed,
+            # `memory` é a escolha (o que a tela edita); `memory_effective` é a que vale.
+            "memory": bool(getattr(task, "memory", False)),
+            "memory_effective": efetiva,
+            "memory_reason": motivo,
             "notify_policy": task.notify_policy,
             "quiet_hours_json": task.quiet_hours_json or {},
             "next_run_at": _iso(task.next_run_at),

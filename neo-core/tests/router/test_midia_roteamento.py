@@ -136,7 +136,7 @@ def test_rede_nao_pega_o_que_nao_e_transcricao_de_midia(sem_transcricao, mensage
     "mensagem",
     [
         PEDIDO_E9947724,
-        "faz a transcricao do video '/Users/daniel/Desktop/x/Gravação de Tela.mov'",
+        "faz a transcricao do video '/Users/usuario/Desktop/x/Gravação de Tela.mov'",
         "gera a legenda .srt dessa aula ~/Movies/aula.mkv",
         "transcrição da reunião gravada ~/Downloads/reuniao.m4a",
     ],

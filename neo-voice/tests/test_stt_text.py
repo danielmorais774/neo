@@ -144,6 +144,22 @@ def test_frase_colada():
     assert res.fixes[0]["rule"] == "phrase-lexicon"
 
 
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("recebi alguma proposta nova olha lá meio", "recebi alguma proposta nova olha lá no e-mail"),
+    ("Chegou alguma resposta? Confere lá e meio.", "Chegou alguma resposta? Confere lá no e-mail."),
+    ("Não recebi nenhuma proposta. Veja lá imeio!", "Não recebi nenhuma proposta. Veja lá no e-mail!"),
+    ("Recebi uma proposta no Slack, olha lá meio", "Recebi uma proposta no Slack, olha lá meio"),
+    ("Recebi uma proposta. Olha lá no meio.", "Recebi uma proposta. Olha lá no meio."),
+    ("Olha lá meio", "Olha lá meio"),
+    ("A proposta chegou. Olha lá meio escondido.", "A proposta chegou. Olha lá meio escondido."),
+])
+def test_canal_de_consulta_por_voz(raw, expected):
+    result = normalize_stt_text(raw)
+    assert result.text == expected
+    assert result.raw == raw
+    assert bool(result.fixes) == (raw != expected)
+
+
 def test_kill_switch(monkeypatch):
     monkeypatch.setenv("NEO_STT_NORMALIZE", "0")
     res = normalize_stt_text("Nil, você se lembra do Lorenzo?")

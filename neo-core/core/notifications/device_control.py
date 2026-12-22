@@ -98,8 +98,9 @@ class DeviceControlBroadcaster:
         async with self._lock:
             # Só remove se ainda for ESTE canal — uma reconexão já pode ter
             # instalado outro, e apagá-lo aqui deixaria o device mudo.
-            if self._outbound.get(device_id) is queue:
-                self._outbound.pop(device_id, None)
+            if self._outbound.get(device_id) is not queue:
+                return
+            self._outbound.pop(device_id, None)
             inflight = self._inflight.pop(device_id, set())
             waiters = self._disconnect_waiters.pop(device_id, [])
 
@@ -128,9 +129,10 @@ class DeviceControlBroadcaster:
     async def resolve(self, device_id: str, payload: dict[str, Any]) -> None:
         """Casa uma resposta vinda do device com quem a espera."""
         cid = str(payload.get("id") or "")
-        future = self._pending.pop(cid, None)
         async with self._lock:
-            self._inflight.get(device_id, set()).discard(cid)
+            inflight = self._inflight.get(device_id, set())
+            future = self._pending.pop(cid, None) if cid in inflight else None
+            inflight.discard(cid)
         if future is None:
             # Resposta atrasada de um comando que já deu timeout — descartar é o
             # certo, mas registrar ajuda a distinguir "device lento" de "device mudo".

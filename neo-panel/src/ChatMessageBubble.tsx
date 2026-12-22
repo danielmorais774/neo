@@ -5,6 +5,7 @@ import rehypeHighlight from 'rehype-highlight';
 import 'highlight.js/styles/github-dark.css';
 import type { ChatMessage } from './lib/chatTypes';
 import { CORE_BASE } from './lib/chatApi';
+import NeoMark from './ui/NeoMark';
 
 interface ChatMessageBubbleProps {
   message: ChatMessage;
@@ -235,19 +236,37 @@ function ChatMessageBubble({ message, onCommandResponse, onMissionResponse }: Ch
   }
 
   const isUser = message.role === 'user';
+  const delivery = message.delivery?.v === 2 ? message.delivery : undefined;
+  const conference = delivery?.backstage?.conferencia?.result;
   return (
     <div className={`chat-row ${isUser ? 'user' : 'assistant'}`}>
-      <div className="chat-avatar">{isUser ? 'U' : '🤖'}</div>
+      {isUser
+        ? <div className="chat-avatar">U</div>
+        : <NeoMark className="chat-neo-mark" size={30} />}
       <div className={`chat-bubble ${message.messageType === 'error' ? 'is-error' : ''}`}>
         <div className="chat-markdown">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeHighlight]}
-            components={{ pre: CodeBlock }}
+            components={{ pre: CodeBlock, img: ({ alt }) => alt ? <em>[imagem: {alt}]</em> : null }}
           >
-            {message.content}
+            {delivery ? [delivery.conclusion, delivery.report].filter(Boolean).join('\n\n') || message.content : message.content}
           </ReactMarkdown>
         </div>
+        {conference && (
+          <details className="chat-delivery-conference">
+            <summary>ⓘ Conferência · {delivery?.backstage?.conferencia?.outcome === 'complete' ? 'concluída' : delivery?.backstage?.conferencia?.outcome === 'blocked' ? 'bloqueada' : 'parcial'}</summary>
+            {conference.items.map(item => <div key={item.key}>
+              {Object.entries(item.fields).map(([field, proof]) => <details key={field}>
+                <summary>{field}: {proof.value}</summary>
+                <p><a href={proof.url} target="_blank" rel="noreferrer">{proof.url}</a> · {proof.at}</p>
+                <blockquote>{proof.excerpt}</blockquote>
+              </details>)}
+            </div>)}
+            {conference.gaps.length > 0 && <ul>{conference.gaps.map(gap => <li key={gap}>{gap}</li>)}</ul>}
+            {delivery?.backstage?.conferencia?.raw_notes?.length ? <details><summary>Caderno</summary><ul>{delivery.backstage.conferencia.raw_notes.map((note, i) => <li key={i}>{note}</li>)}</ul></details> : null}
+          </details>
+        )}
         {message.attachments && message.attachments.length > 0 && (
           <div className="chat-attachment-list">
             {message.attachments.map((a) => (

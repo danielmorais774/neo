@@ -1,7 +1,9 @@
 # neo-stt service (Mac). Python 3.11+.
 fastapi>=0.116
+pydantic>=2,<3
 uvicorn[standard]>=0.35
 httpx>=0.28
+websockets>=15       # cliente do STT por WebSocket (celular)
 python-dotenv>=1.0    # carrega service/.env (ex.: OPENROUTER_API_KEY do fallback STT)
 python-multipart>=0.0.9  # endpoint /clone (UploadFile/Form) — necessario no container
 numpy>=1.26

@@ -3,6 +3,7 @@ name: imitacao-vozes
 description: >
   Imitar vozes/personagens a pedido ("imita o X", "faz a voz do Y", "fala como
   o Z"): confere quais vozes existem e monta a fala com a voz certa marcada.
+instead: 'responder só em texto não imita voz.'
 keywords: [imita, imite, imitar, imitação, imitacao, faz a voz, faça a voz, faz uma voz, fala como, fala igual, dubla, dublar, personagem, imitando]
 kind: tool_backed
 register: oficina

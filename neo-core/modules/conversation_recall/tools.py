@@ -22,7 +22,7 @@ CONVERSATION_RECALL_TOOLS: list[ToolSchema] = [
             "não existe' sem ter chamado esta tool nesta mesma resposta, e "
             "NUNCA substitua o texto pedido por um arquivo do disco. Se o "
             "usuário disser que não era essa conversa e sim uma mais antiga, "
-            "chame de novo passando `before`. Se for a conversa certa mas o texto "
+            "chame de novo passando a continuação indicada no resultado. Se for a conversa certa mas o texto "
             "não apareceu, chame de novo passando `conversa`."
         ),
         # Classificar não é usar: a política ("nunca negue sem buscar") é do
@@ -31,6 +31,8 @@ CONVERSATION_RECALL_TOOLS: list[ToolSchema] = [
         module="conversation_recall",
         execution="server-side",
         timeout=15,
+        # A assinatura vem pronta no resultado (`assinatura_acertos`).
+        fonte="memoria",
         parameters={
             "query": ToolParameter(
                 type="string",
@@ -77,7 +79,16 @@ CONVERSATION_RECALL_TOOLS: list[ToolSchema] = [
                     "Opcional, ISO-8601. Só conversas ANTERIORES a esta data. Use "
                     "quando o usuário disser que não foi essa e sim uma mais "
                     "antiga: passe o valor de `proxima_busca_before` que veio no "
-                    "resultado anterior."
+                    "resultado anterior. Para uma página vetorial, use `cursor`."
+                ),
+                required=False,
+            ),
+            "cursor": ToolParameter(
+                type="string",
+                description=(
+                    "Opcional. Copie `proxima_busca_cursor` do resultado vetorial anterior "
+                    "e repita a mesma `query`. Segue por relevância e pula as conversas "
+                    "já mostradas. Use sem `before` e sem `conversa`."
                 ),
                 required=False,
             ),

@@ -1,8 +1,13 @@
 fn main() {
+    println!("cargo:rerun-if-changed=argus-runtime");
+    println!("cargo:rerun-if-changed=icons");
+    // Before tauri_build copies the resources into target/<profile>.
+    ensure_argus_runtime();
     tauri_build::build();
 
     build_macos_notch_host();
-    build_macos_notification_host();
+    build_macos_helper("NeoNotificationHost");
+    build_macos_helper("NeoImageScan");
 
     let proto_path = std::env::var("NEO_PROTO_PATH")
         .unwrap_or_else(|_| "../../proto/neo_desktop.proto".to_string());
@@ -14,7 +19,69 @@ fn main() {
         .expect("Failed to compile proto");
 }
 
-fn build_macos_notification_host() {
+/// Every build of the Desktop carries the Argus runtime, however it was started.
+/// `tauri dev --config` can replace `beforeDevCommand`, and a Desktop without the
+/// runtime answers every content search with `argus_indisponivel`. The script
+/// returns at once when the staged runtime matches its stamp.
+fn ensure_argus_runtime() {
+    for path in [
+        "../scripts/bundle-argus.py",
+        "macos/ArgusPdfText.swift",
+        "macos/ArgusPdfBatch.swift",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    // A release promoted in the Argus channel is picked up by the next build.
+    let releases = std::env::var("ARGUS_RELEASES_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join(".argus/releases")
+        });
+    println!("cargo:rerun-if-changed={}", releases.join("latest.json").display());
+    for var in ["ARGUS_RELEASES_DIR", "NEO_ARGUS_RELEASE", "NEO_ARGUS_OPCIONAL"] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+
+    let manifest_dir =
+        std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let mut command = std::process::Command::new("npm");
+    command
+        .args(["run", "--silent", "argus:bundle"])
+        .current_dir(manifest_dir.join(".."));
+    if let Ok(target) = std::env::var("TARGET") {
+        command.env("TAURI_ENV_TARGET_TRIPLE", target);
+    }
+    let failure = match command.output() {
+        Ok(output) if output.status.success() => {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if let Some(aviso) = line.strip_prefix("AVISO: ") {
+                    println!("cargo:warning=Argus: {aviso}");
+                }
+            }
+            return;
+        }
+        Ok(output) => format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        Err(err) => format!("could not run `npm run argus:bundle`: {err}"),
+    };
+    let failure = failure.trim();
+    if std::env::var("NEO_ARGUS_OPCIONAL").as_deref() == Ok("1") {
+        for line in failure.lines() {
+            println!("cargo:warning=Argus runtime missing (NEO_ARGUS_OPCIONAL=1): {line}");
+        }
+        return;
+    }
+    panic!(
+        "The Neo Desktop needs the Argus runtime in src-tauri/argus-runtime.\n{failure}\n\
+         Set NEO_ARGUS_OPCIONAL=1 to build without it (content search will be unavailable)."
+    );
+}
+
+fn build_macos_helper(name: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -22,18 +89,18 @@ fn build_macos_notification_host() {
     let manifest_dir =
         std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
-    let source = manifest_dir.join("macos").join("NeoNotificationHost.swift");
+    let source = manifest_dir.join("macos").join(format!("{name}.swift"));
     println!("cargo:rerun-if-changed={}", source.display());
     let output = manifest_dir
         .join("target")
         .join(&profile)
-        .join("NeoNotificationHost");
+        .join(name);
     let clang_cache = manifest_dir.join("target").join("clang-module-cache");
     let _ = std::fs::create_dir_all(&clang_cache);
 
     if !source.exists() {
         println!(
-            "cargo:warning=NeoNotificationHost.swift not found at {}",
+            "cargo:warning={name}.swift not found at {}",
             source.display()
         );
         return;
@@ -51,17 +118,17 @@ fn build_macos_notification_host() {
     match output_result {
         Ok(output_result) if output_result.status.success() => {
             println!(
-                "cargo:warning=Built native notification host at {}",
+                "cargo:warning=Built {name} at {}",
                 output.display()
             );
         }
         Ok(output_result) => {
             let stderr = String::from_utf8_lossy(&output_result.stderr);
-            println!("cargo:warning=Failed to build native notification host: {}", stderr);
+            println!("cargo:warning=Failed to build {name}: {}", stderr);
         }
         Err(err) => {
             println!(
-                "cargo:warning=Unable to invoke swiftc for native notification host: {}",
+                "cargo:warning=Unable to invoke swiftc for {name}: {}",
                 err
             );
         }

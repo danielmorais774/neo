@@ -106,6 +106,7 @@ def spec_de_continuacao(parado: AgentJob, row: Any) -> dict[str, Any]:
         "confirm_sensitive_ok": antigo.get("confirm_sensitive_ok"),
         "autoridade": antigo.get("autoridade"),
         "pedido": antigo.get("pedido"),
+        "texto_em_arquivo": antigo.get("texto_em_arquivo"),
         # O que a memória respondeu antes da parada: a continuação preenche com
         # isto em vez de consultar de novo (ver `BrowserLocalDriver._consultar`).
         "respostas_memoria": sessao.get("respostas_memoria"),

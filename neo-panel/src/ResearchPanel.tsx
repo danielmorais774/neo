@@ -1,3 +1,4 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useState } from 'react';
 import ResearchDetailPanel from './ResearchDetailPanel';
 
@@ -72,7 +73,7 @@ function durationLabel(t: ResearchTask): string {
 }
 
 export async function cancelResearch(taskId: string) {
-  const res = await fetch(`http://127.0.0.1:8000/api/v1/research/${taskId}/cancel`, {
+  const res = await fetch(`${CORE_BASE}/api/v1/research/${taskId}/cancel`, {
     method: 'POST',
   });
   const data = await res.json().catch(() => ({}));
@@ -95,7 +96,7 @@ export default function ResearchPanel() {
       const params = new URLSearchParams();
       if (statusFilter) params.set('status', statusFilter);
       params.set('limit', '100');
-      const res = await fetch(`http://127.0.0.1:8000/api/v1/research?${params}`);
+      const res = await fetch(`${CORE_BASE}/api/v1/research?${params}`);
       if (!res.ok) throw new Error('Failed to fetch');
       const data = await res.json();
       setTasks(Array.isArray(data) ? data : []);

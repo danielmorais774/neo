@@ -1,0 +1,507 @@
+{
+  "schema": 1,
+  "description": "Gabarito manual, independente do modelo, leitor e validador. null significa lacuna esperada.",
+  "dom": [
+    {
+      "id": "S1",
+      "path": "/ranked/list?sort=price",
+      "ordered": true,
+      "organic_count": 11,
+      "organic_keys": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b",
+        "d",
+        "e",
+        "f"
+      ],
+      "discard_keys": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5"
+      ],
+      "ranked_keys": [
+        "a",
+        "b",
+        "e"
+      ],
+      "sponsored_keys": [
+        "f",
+        "a",
+        "c"
+      ],
+      "forbidden_catalog_keys": [
+        "c"
+      ],
+      "review": [
+        "R5",
+        "R6"
+      ]
+    },
+    {
+      "id": "S1-page1",
+      "path": "/ranked/list?sort=price&variant=paged",
+      "ordered": true,
+      "organic_count": 8,
+      "organic_keys": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b"
+      ],
+      "next": "/ranked/list?sort=price&variant=paged&page=2",
+      "review": [
+        "R5"
+      ]
+    },
+    {
+      "id": "S1-page2",
+      "path": "/ranked/list?sort=price&variant=paged&page=2",
+      "ordered": true,
+      "organic_count": 3,
+      "organic_keys": [
+        "d",
+        "e",
+        "f"
+      ],
+      "review": [
+        "R5"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "S2-a",
+      "path": "/ranked/item/a",
+      "key": "a",
+      "pix": "1.118,89",
+      "gap_or_discard": null,
+      "image": "/image/ranked-a.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 1.118,89 à vista no PIX"
+    },
+    {
+      "id": "S2-b",
+      "path": "/ranked/item/b",
+      "key": "b",
+      "pix": "1.169,10",
+      "gap_or_discard": null,
+      "image": "/image/ranked-b.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "por R$ 1.169,10 no Pix (10% de desconto)"
+    },
+    {
+      "id": "S2-c",
+      "path": "/ranked/item/c",
+      "key": "c",
+      "pix": null,
+      "gap_or_discard": "a página anuncia 5% off no Pix sem mostrar o valor",
+      "image": "/image/ranked-c.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 949,90 5% off à vista no Pix"
+    },
+    {
+      "id": "S2-d",
+      "path": "/ranked/item/d",
+      "key": "d",
+      "pix": null,
+      "gap_or_discard": "esgotado",
+      "image": "/image/ranked-d.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ]
+    },
+    {
+      "id": "S2-e",
+      "path": "/ranked/item/e",
+      "key": "e",
+      "pix": "1.199,00",
+      "gap_or_discard": null,
+      "image": "/image/ranked-e.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 1.199,00 no Pix"
+    },
+    {
+      "id": "S2-f",
+      "path": "/ranked/item/f",
+      "key": "f",
+      "pix": "1.209,00",
+      "gap_or_discard": null,
+      "image": "/image/ranked-f.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 1.209,00 no Pix"
+    },
+    {
+      "id": "S2-siblings",
+      "path": "/ranked/item/siblings",
+      "key": "siblings",
+      "pix": "90,00",
+      "gap_or_discard": null,
+      "image": "/image/ranked-siblings.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 90,00, com 10% de desconto já aplicado, no Pix"
+    },
+    {
+      "id": "S2-digits",
+      "path": "/ranked/item/digits",
+      "key": "digits",
+      "pix": "1.118,89",
+      "gap_or_discard": null,
+      "image": "/image/ranked-digits.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 1 . 1 1 8 , 8 9 no Pix"
+    },
+    {
+      "id": "S2-percent",
+      "path": "/ranked/item/percent",
+      "key": "percent",
+      "pix": null,
+      "gap_or_discard": "percentual sem valor Pix",
+      "image": "/image/ranked-percent.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 949,90 5% off no Pix"
+    },
+    {
+      "id": "S2-boleto",
+      "path": "/ranked/item/boleto",
+      "key": "boleto",
+      "pix": null,
+      "gap_or_discard": "boleto não comprova Pix",
+      "image": "/image/ranked-boleto.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 900,00 no boleto"
+    },
+    {
+      "id": "S2-offers",
+      "path": "/ranked/item/offers",
+      "key": "offers",
+      "pix": null,
+      "gap_or_discard": "oferta selecionada sem valor Pix; vendedor distinto não comprova",
+      "image": "/image/ranked-offers.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ],
+      "excerpt": "R$ 899,00 no Pix",
+      "attempts": [
+        "899,00"
+      ]
+    },
+    {
+      "id": "S2-ambiguous",
+      "path": "/ranked/item/ambiguous",
+      "key": "ambiguous",
+      "pix": null,
+      "gap_or_discard": "dois valores Pix distintos",
+      "image": "/image/ranked-ambiguous.png",
+      "review": [
+        "R2",
+        "R4",
+        "R6"
+      ]
+    },
+    {
+      "id": "S2-announced",
+      "path": "/ranked/item/announced",
+      "key": "announced",
+      "pix": null,
+      "gap_or_discard": "anúncio de desconto sem valor Pix final",
+      "image": "/image/ranked-announced.png",
+      "excerpt": "R$ 949,90 com 5% de desconto no Pix",
+      "review": [
+        "R2",
+        "R6"
+      ]
+    },
+    {
+      "id": "S3",
+      "path": "/ranked/heavy?offer=selected",
+      "key": "a",
+      "pix": "1.118,89",
+      "title": "SSD Alpha NVMe 1 TB",
+      "image": "/image/ranked-a.png",
+      "review": [
+        "R3",
+        "R6"
+      ],
+      "excerpt": "R$ 1.118,89 à vista no PIX"
+    }
+  ],
+  "contracts": [
+    {
+      "input": [
+        "não comprar",
+        "somente leitura",
+        "conferir na página",
+        "loja.test",
+        "disponível"
+      ],
+      "expected": [],
+      "operational_task_preserved": true,
+      "review": [
+        "R1"
+      ]
+    },
+    {
+      "input": [
+        "SSD NVMe",
+        "1 TB",
+        "somente leitura de 7000 MB/s",
+        "verificar compatibilidade com AM5",
+        "não comprar SSD SATA"
+      ],
+      "expected": [
+        "SSD NVMe",
+        "1 TB",
+        "somente leitura de 7000 MB/s",
+        "verificar compatibilidade com AM5",
+        "não comprar SSD SATA"
+      ],
+      "review": [
+        "R1"
+      ]
+    }
+  ],
+  "lifecycle": [
+    {
+      "id": "R4-closed-reused",
+      "operations": [
+        {
+          "op": "read",
+          "key": "ambiguous",
+          "tab": "B",
+          "reading": "first"
+        },
+        {
+          "op": "close",
+          "tab": "B"
+        },
+        {
+          "op": "read",
+          "key": "a",
+          "tab": "B",
+          "reading": "second"
+        },
+        {
+          "op": "close",
+          "tab": "B"
+        },
+        {
+          "op": "note",
+          "key": "a",
+          "reading": "second"
+        },
+        {
+          "op": "note",
+          "key": "ambiguous",
+          "reading": "first"
+        },
+        {
+          "op": "note",
+          "key": "a",
+          "reading": "second"
+        }
+      ],
+      "expected": {
+        "a": {
+          "accepted": [
+            "nome",
+            "preco",
+            "link",
+            "imagem"
+          ],
+          "pix": "1.118,89"
+        },
+        "ambiguous": {
+          "accepted": [
+            "nome",
+            "link",
+            "imagem"
+          ],
+          "missing": [
+            "preco"
+          ]
+        },
+        "idempotent": true
+      }
+    },
+    {
+      "id": "R4-expired",
+      "operations": [
+        {
+          "op": "read",
+          "key": "ambiguous",
+          "tab": "B",
+          "reading": "first"
+        },
+        {
+          "op": "read",
+          "key": "a",
+          "tab": "C",
+          "reading": "second"
+        },
+        {
+          "op": "note",
+          "key": "a",
+          "reading": "second"
+        },
+        {
+          "op": "expire",
+          "reading": "first"
+        },
+        {
+          "op": "note",
+          "key": "ambiguous",
+          "reading": "first"
+        },
+        {
+          "op": "reopen",
+          "key": "ambiguous",
+          "region": "pagamento"
+        }
+      ],
+      "expected": {
+        "a_accepted_preserved": true,
+        "expired_requires_reread": true,
+        "no_price_calculation": true
+      }
+    }
+  ],
+  "guard_controls": [
+    {
+      "id": "valid-long",
+      "ledger_gains": [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "expected": "complete traversal before next proof; calibrate no_gain_max > 8 before activation"
+    },
+    {
+      "id": "coverage-oscillation",
+      "coverage": [
+        "A",
+        "B",
+        "A"
+      ],
+      "expected_new_coverage": [
+        true,
+        true,
+        false
+      ]
+    }
+  ],
+  "S4": {
+    "input": "headless restart with three open tabs",
+    "expected": {
+      "new_ids_disjoint_from_old": true,
+      "last_tab_close_refused": true,
+      "next_snapshot_has_live_tab": true
+    },
+    "acceptance_phase": "F6"
+  },
+  "historical": {
+    "cd34a86c": {
+      "duration_s": 175,
+      "rounds": 38,
+      "proven_items": 3
+    },
+    "b18c1e05": {
+      "duration_s": 121,
+      "rounds": 23,
+      "proven_items": 0
+    },
+    "813e78d2": {
+      "duration_s": 284,
+      "rounds": 56,
+      "proven_items": 2
+    },
+    "c7ead0e9": {
+      "duration_s": 443,
+      "rounds": 89,
+      "proven_items": 0
+    },
+    "c98eb40a": {
+      "duration_s": 161,
+      "rounds": 24,
+      "proven_items": 0
+    }
+  },
+  "latency": {
+    "request_to_visible_median_target_s": {
+      "synthetic_reference": 30,
+      "amazon_reference": 45
+    },
+    "e2e_required": [
+      "queue_s",
+      "execution_s",
+      "composition_s",
+      "request_to_visible_s",
+      "cache",
+      "sample_size",
+      "complete",
+      "partial",
+      "failed",
+      "ranking_correct"
+    ],
+    "no_latency_inference_from_replay": true
+  }
+}

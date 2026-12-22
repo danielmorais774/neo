@@ -20,7 +20,7 @@ from shared.types import Message, MessageRole
 
 from tests.test_cognitive_url_de_memoria_e_imagem import _Executor, _Provider, _Resp, _svc
 
-_XLSX = "/Users/daniel/Neo/claude/4a5c6069/top10_paises_area_populacao.xlsx"
+_XLSX = "/Users/usuario/Neo/claude/4a5c6069/top10_paises_area_populacao.xlsx"
 
 
 def _pedido():

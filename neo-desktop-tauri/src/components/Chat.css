@@ -30,10 +30,10 @@
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
   border-radius: 20px;
-  color: #93c5fd;
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -42,9 +42,9 @@
 }
 
 .btn-new-chat-top:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.22);
-  border-color: rgba(59, 130, 246, 0.4);
-  color: #bfdbfe;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-text);
 }
 
 .btn-new-chat-top:disabled {
@@ -121,18 +121,18 @@
   animation: none;
 }
 
-/* Chat largo (App.tsx, colunas): mensagens e campo numa faixa de até 880 px no
+/* Chat largo (App.tsx, colunas): mensagens e campo numa faixa de até 1000 px no
    centro. O recuo vai no PADDING (que em % conta a largura do .chat-container),
    não numa caixa interna, para a barra de rolagem continuar na borda da coluna.
    Na janela compacta nada disto vale: o .chat-center--cols só existe com colunas. */
 .chat-center--cols .messages-container {
-  padding-left: max(16px, calc((100% - 880px) / 2));
-  padding-right: max(4px, calc((100% - 880px) / 2));
+  padding-left: max(16px, calc((100% - 1000px) / 2));
+  padding-right: max(4px, calc((100% - 1000px) / 2));
 }
 
 .chat-center--cols .input-container {
-  padding-left: max(16px, calc((100% - 880px) / 2));
-  padding-right: max(16px, calc((100% - 880px) / 2));
+  padding-left: max(16px, calc((100% - 1000px) / 2));
+  padding-right: max(16px, calc((100% - 1000px) / 2));
 }
 
 /* Mais larga que a global (6px): aqui a barra é alvo de arrasto, não só
@@ -158,7 +158,6 @@
 }
 
 .welcome-icon {
-  font-size: 48px;
   margin-bottom: 16px;
   animation: float 3s ease-in-out infinite;
 }
@@ -197,8 +196,8 @@
 
 .suggestions button {
   padding: 10px 16px;
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.15);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
   border-radius: 20px;
   color: var(--text-primary);
   font-size: 13px;
@@ -208,8 +207,8 @@
 }
 
 .suggestions button:hover {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.3);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   transform: translateY(-2px);
 }
 
@@ -218,11 +217,11 @@
    ======================================== */
 
 .input-container {
-  padding: 12px 16px 10px;
-  background: rgba(10, 14, 26, 0.6);
+  padding: 8px 16px 8px;
+  background: var(--sessions-bg);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(59, 130, 246, 0.08);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 8%, transparent);
   flex-shrink: 0;
 }
 
@@ -230,18 +229,18 @@
   display: flex;
   gap: 8px;
   align-items: flex-end;
-  background: rgba(20, 27, 45, 0.8);
-  border: 1px solid rgba(59, 130, 246, 0.15);
+  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
   border-radius: 24px;
-  padding: 6px 8px 6px 6px;
+  padding: 4px 6px 4px 6px;
   transition: all 0.2s;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   backdrop-filter: blur(10px);
 }
 
 .input-wrapper:focus-within {
-  border-color: rgba(59, 130, 246, 0.4);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15), 0 0 20px rgba(59, 130, 246, 0.05);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent), 0 0 20px color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 /* Anexos pendentes de envio (File Store): pill acima do campo, some no send. */
@@ -258,8 +257,8 @@
   gap: 6px;
   max-width: 240px;
   padding: 4px 6px 4px 10px;
-  background: rgba(20, 27, 45, 0.8);
-  border: 1px solid rgba(59, 130, 246, 0.15);
+  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
   border-radius: 14px;
   font-size: 12px;
   color: var(--text-primary);
@@ -300,8 +299,8 @@
 .attachment-spinner {
   width: 10px;
   height: 10px;
-  border: 2px solid rgba(59, 130, 246, 0.25);
-  border-top-color: rgba(59, 130, 246, 0.9);
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: color-mix(in srgb, var(--accent) 90%, transparent);
   border-radius: 50%;
   animation: attachment-spin 0.7s linear infinite;
   flex-shrink: 0;
@@ -406,8 +405,8 @@
   margin-bottom: 8px;
   padding: 6px 12px;
   border-radius: 14px;
-  background: rgba(20, 27, 45, 0.8);
-  border: 1px solid rgba(59, 130, 246, 0.15);
+  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
   font-size: 12.5px;
   color: var(--text-secondary);
   backdrop-filter: blur(10px);
@@ -419,7 +418,7 @@
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #3b82f6;
+  background: var(--accent);
 }
 
 .live-bar.live-listening .live-dot {
@@ -433,7 +432,7 @@
 }
 
 .live-bar.live-speaking .live-dot {
-  background: #3b82f6;
+  background: var(--accent);
   animation: live-blink 0.6s ease-in-out infinite;
 }
 
@@ -490,8 +489,8 @@
   width: 38px;
   height: 38px;
   border: none;
-  background: linear-gradient(135deg, #3b82f6, #06b6d4);
-  color: white;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
   border-radius: 50%;
   cursor: pointer;
   display: flex;
@@ -503,7 +502,7 @@
 
 .btn-send:hover:not(:disabled) {
   transform: scale(1.08);
-  box-shadow: 0 0 16px rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .btn-send:disabled {
@@ -553,8 +552,8 @@
 
 .chat-mode-select,
 .model-select {
-  background: rgba(20, 27, 45, 0.6);
-  border: 1px solid rgba(59, 130, 246, 0.12);
+  background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text-primary);
   padding: 5px 24px 5px 10px;
   border-radius: 16px;
@@ -582,18 +581,18 @@
 
 .chat-mode-select:hover,
 .model-select:hover {
-  background-color: rgba(30, 40, 65, 0.8);
-  border-color: rgba(59, 130, 246, 0.25);
+  background-color: var(--surface-2);
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .chat-mode-select:focus,
 .model-select:focus {
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .chat-mode-select option,
 .model-select option {
-  background: #141b2d;
+  background: var(--sessions-bg);
   color: var(--text-primary);
   padding: 10px;
 }
@@ -635,22 +634,22 @@
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  background: rgba(15, 20, 35, 0.6);
+  background: var(--sessions-bg);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(59, 130, 246, 0.1);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .progress-bar-container {
   flex: 1;
   height: 4px;
-  background: rgba(59, 130, 246, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-radius: 2px;
   overflow: hidden;
 }
 
 .progress-bar {
   height: 100%;
-  background: linear-gradient(90deg, #3b82f6, #06b6d4);
+  background: linear-gradient(90deg, var(--accent), var(--accent-secondary));
   border-radius: 2px;
   transition: width 0.3s ease;
 }
@@ -792,7 +791,7 @@
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #3b82f6;
+  background: var(--accent);
   animation: live-blink 1.4s ease-in-out infinite;
 }
 
@@ -923,7 +922,7 @@
   height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #3b82f6;
+  background: var(--accent);
 }
 
 .claude-anexo-label {

@@ -15,7 +15,7 @@ _SPEC.loader.exec_module(limpeza)
 
 def test_remove_so_os_itens_de_continuacao():
     exemplos = [
-        "[Continuação automática — não é mensagem do usuário. Uma tarefa sua em segundo plano terminou.] Job: 'Extrair questões do Portal para .txt'",
+        "[Continuação automática — não é mensagem do usuário. Uma tarefa sua em segundo plano terminou.] Job: 'Extrair questões do sistema para .txt'",
         "Abrir https://12axes.vercel.app/en e clicar em Discover my profile",
         "  [Continuação automática — não é mensagem do usuário.] Job: 'Ver cota do Claude'",
     ]

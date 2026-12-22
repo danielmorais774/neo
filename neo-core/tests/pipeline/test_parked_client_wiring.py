@@ -31,7 +31,7 @@ def _decision_em_cascata() -> RoutingDecision:
         intent=IntentType.CLIENT_TOOL,
         confidence=0.95,
         tool_name="run_command",
-        tool_arguments={"command": "mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais"},
+        tool_arguments={"command": "mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais"},
         needs_memory=False,
         needs_plan=False,
         pipeline_plan=[
@@ -85,7 +85,7 @@ def _install_handlers(svc: AIService, *, client_estaciona: bool):
                 session_id=session_id,
                 command_request={
                     "command_id": "cmd-1",
-                    "command": "mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais",
+                    "command": "mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais",
                     "explanation": "Criar a pasta",
                     "is_background": False,
                 },

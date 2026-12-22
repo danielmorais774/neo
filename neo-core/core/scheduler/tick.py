@@ -22,6 +22,7 @@ from typing import Any
 from core.authority import turno_de_fundo
 from core.scheduler import conditions as cond
 from core.scheduler.timing import apply_jitter, to_local, utcnow
+from db.models.scheduled_task import CREW_ROUTINE_ACTION
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,15 @@ class SchedulerTick:
     # ── Um disparo ────────────────────────────────────────────────────
 
     async def _fire(self, tarefa: Any) -> None:
+        if tarefa.action_kind == CREW_ROUTINE_ACTION:
+            from core.crew.bot_routines import enqueue_occurrence
+
+            try:
+                await enqueue_occurrence(self.service, tarefa, utcnow())
+            except Exception:
+                logger.exception("[agenda] falha ao enfileirar rotina '%s'", tarefa.name)
+            return
+
         venceu_em: datetime = tarefa.next_run_at
         agora = utcnow()
         atraso = (agora - venceu_em).total_seconds()

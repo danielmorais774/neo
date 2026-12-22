@@ -1,0 +1,530 @@
+/* Tela Presença (/presenca). Escopado em .neo-presence: o CSS do painel é um bundle global. */
+
+.neo-presence {
+  --presence-active: var(--neo-green);
+  --presence-busy: #f59e0b;
+  --presence-away: rgba(241, 240, 246, 0.16);
+  --presence-unknown: rgba(241, 240, 246, 0.05);
+}
+
+.neo-presence-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.neo-presence-actions .neo-input {
+  width: auto;
+}
+
+.neo-presence-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.neo-presence-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.neo-presence-now-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.neo-presence-line {
+  font-size: 14px;
+  color: var(--neo-text-dim);
+}
+
+.neo-presence-badge {
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+.neo-presence-badge.is-active {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.neo-presence-badge.is-busy {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.neo-presence-badge.is-away {
+  color: var(--neo-text-dim);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--neo-hairline);
+}
+.neo-presence-badge.is-unknown {
+  color: var(--neo-text-faint);
+  border: 1px dashed rgba(241, 240, 246, 0.2);
+}
+
+.neo-presence-device + .neo-presence-device {
+  margin-top: 10px;
+}
+
+/* Área do mouse: faixa + sinais (e o espaço dos triângulos em cima). */
+.neo-presence-lane {
+  position: relative;
+  padding-top: 10px;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.neo-presence-track {
+  position: relative;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--presence-unknown);
+  border: 1px solid var(--neo-hairline);
+  overflow: visible;
+  clip-path: inset(-12px 0 -6px 0);
+}
+
+.neo-presence-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.neo-presence-seg.is-active { background: var(--presence-active); opacity: 0.85; }
+.neo-presence-seg.is-busy { background: var(--presence-busy); opacity: 0.85; }
+.neo-presence-seg.is-away { background: var(--presence-away); }
+.neo-presence-seg.is-unknown {
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(241, 240, 246, 0.06) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+/* Gatilho: triângulo violeta acima da faixa. */
+.neo-presence-trigger {
+  position: absolute;
+  top: -9px;
+  width: 0;
+  height: 0;
+  margin-left: -6px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid var(--neo-violet-light);
+  cursor: help;
+}
+.neo-presence-trigger.is-late {
+  border-top-color: rgba(167, 139, 250, 0.4);
+}
+
+/* Sinais recebidos: um risquinho por sinal, embaixo da faixa. */
+.neo-presence-rug {
+  position: relative;
+  height: 8px;
+  margin-top: 3px;
+}
+.neo-presence-rug i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.neo-presence-rug i.is-routine,
+.neo-presence-rugkey.is-routine { background: rgba(241, 240, 246, 0.2); }
+.neo-presence-rug i.is-event,
+.neo-presence-rugkey.is-event { background: var(--neo-violet-light); }
+.neo-presence-rugkey {
+  display: inline-block;
+  width: 2px;
+  height: 11px;
+  vertical-align: -1px;
+  margin-right: 2px;
+}
+
+/* Faixa sob o cursor. */
+.neo-presence-hot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 2px rgba(241, 240, 246, 0.75);
+  pointer-events: none;
+}
+
+/* Cursor: linha fina; colado numa mudança, violeta e mais grosso. */
+.neo-presence-cross {
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+  background: rgba(241, 240, 246, 0.6);
+  pointer-events: none;
+}
+.neo-presence-cross.is-snap {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--neo-violet-light);
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.25);
+}
+
+/* Instante fixado (clique). */
+.neo-presence-pin {
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--neo-text);
+  pointer-events: none;
+}
+.neo-presence-pin::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--neo-text);
+}
+
+/* Arrastar para ampliar. */
+.neo-presence-brush {
+  position: absolute;
+  top: 10px;
+  bottom: 0;
+  background: rgba(139, 92, 246, 0.2);
+  border-left: 1px solid var(--neo-violet-light);
+  border-right: 1px solid var(--neo-violet-light);
+  pointer-events: none;
+}
+
+/* Cartão do hover: fixed, porque o .neo-card corta o que vaza. */
+.neo-presence-tip {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #14131d;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--neo-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.neo-presence-tip-title {
+  margin-bottom: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--neo-text);
+}
+.neo-presence-tip-title.is-cut { color: var(--neo-violet-light); }
+.neo-presence-tip-foot {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--neo-text-faint);
+}
+
+.neo-presence-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 5px 12px;
+  margin: 0;
+}
+.neo-presence-dl dt {
+  padding-top: 1px;
+  font-size: 11.5px;
+  color: var(--neo-text-faint);
+}
+.neo-presence-dl dd {
+  margin: 0;
+  color: var(--neo-text-dim);
+}
+.neo-presence-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--neo-text);
+}
+.neo-presence-arrow {
+  margin: 0 4px;
+  color: var(--neo-text-faint);
+}
+
+/* Detalhe fixado, embaixo da legenda. */
+.neo-presence-pinned {
+  margin-top: 20px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.neo-presence-pinned-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.neo-presence-pinned-head strong {
+  font-size: 14px;
+  color: var(--neo-text);
+}
+.neo-presence-pinned .neo-presence-table { margin-top: 14px; }
+
+.neo-presence-now-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--neo-violet-pale);
+  border-radius: 1px;
+}
+
+.neo-presence-hours {
+  position: relative;
+  height: 18px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--neo-text-faint);
+}
+.neo-presence-hours span {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.neo-presence-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 16px;
+  font-size: 12.5px;
+  color: var(--neo-text-muted);
+}
+
+.neo-presence-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.neo-presence-swatch.is-active { background: var(--presence-active); }
+.neo-presence-swatch.is-busy { background: var(--presence-busy); }
+.neo-presence-swatch.is-away { background: rgba(241, 240, 246, 0.3); }
+.neo-presence-swatch.is-unknown { border: 1px dashed rgba(241, 240, 246, 0.35); }
+
+.neo-presence-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 8px;
+}
+.neo-presence-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--neo-text-muted);
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--neo-hairline);
+}
+.neo-presence-table td {
+  padding: 6px 10px 6px 0;
+  color: var(--neo-text-dim);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  vertical-align: top;
+}
+
+.neo-presence-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.neo-presence-tag.is-cause {
+  color: var(--neo-violet-light);
+  border-color: rgba(167, 139, 250, 0.4);
+}
+
+.neo-presence-table tr.is-clickable { cursor: pointer; }
+.neo-presence-table tr.is-clickable:hover td { background: rgba(255, 255, 255, 0.03); }
+.neo-presence-table tr.is-pinned td,
+.neo-presence-table tr.is-cause td {
+  color: var(--neo-text);
+  background: rgba(139, 92, 246, 0.1);
+}
+.neo-presence-mark-row td {
+  font-weight: 600;
+  color: var(--neo-violet-light);
+  border-bottom: 1px dashed rgba(167, 139, 250, 0.35);
+}
+
+.neo-presence-summary {
+  cursor: pointer;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .neo-presence-table { font-size: 12px; }
+  .neo-presence-hours span:nth-child(even) { display: none; }
+}
+
+/* Cartão "Testar sem esperar" (PresenceTestCard.tsx). */
+.neo-presence-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.neo-presence-test-row .neo-select {
+  width: auto;
+  min-width: 220px;
+}
+.neo-presence-test-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--neo-text-muted);
+}
+.neo-presence-test-inline .neo-input {
+  width: 72px;
+}
+.neo-presence-test-log {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--neo-text-dim);
+}
+.neo-presence-test-log li {
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+.neo-presence-test-log li.is-error {
+  color: var(--neo-rose);
+}
+.neo-presence-test-sub {
+  margin-top: 24px;
+}
+.neo-presence-test-pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--neo-text-dim);
+}
+
+/* Cartão "Uso de apps" (PresenceActivityCard.tsx, V2). */
+.neo-activity-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.neo-activity-total {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--neo-text);
+  font-variant-numeric: tabular-nums;
+}
+.neo-activity-hours {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 2px;
+  height: 56px;
+  margin-top: 14px;
+  align-items: end;
+}
+.neo-activity-hour {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  cursor: default;
+  border-radius: 4px 4px 0 0;
+}
+.neo-activity-hour i {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  background: var(--neo-violet-light);
+  opacity: 0.75;
+  border-radius: 4px 4px 0 0;
+}
+.neo-activity-hour.is-hover { background: rgba(255, 255, 255, 0.04); }
+.neo-activity-hour.is-hover i { opacity: 1; }
+.neo-activity-hours-axis {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--neo-text-faint);
+  border-top: 1px solid var(--neo-hairline);
+}
+.neo-activity-hours-axis span { position: absolute; top: 2px; }
+.neo-activity-tip {
+  min-height: 18px;
+  font-size: 12.5px;
+  color: var(--neo-text-dim);
+  margin: 2px 0 10px;
+}
+.neo-activity-apps {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.neo-activity-apps td {
+  padding: 5px 10px 5px 0;
+  color: var(--neo-text-dim);
+  white-space: nowrap;
+}
+.neo-activity-name { color: var(--neo-text) !important; }
+.neo-activity-cat { color: var(--neo-text-muted) !important; }
+.neo-activity-bar { width: 50%; }
+.neo-activity-bar i {
+  display: block;
+  height: 10px;
+  background: var(--neo-violet-light);
+  border-radius: 0 4px 4px 0;
+}
+.neo-activity-bar i.is-neutral { opacity: 0.4; }
+.neo-activity-min { text-align: right; padding-right: 0 !important; }
+
+@media (max-width: 640px) {
+  .neo-activity-cat { display: none; }
+  .neo-activity-bar { width: 35%; }
+}
+
+/* Cartão "Rotina observada" (PresenceObservedCard.tsx, V4). */
+.neo-observed-status {
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--neo-hairline);
+  color: var(--neo-text-muted);
+}
+.neo-observed-status.is-candidate {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.neo-observed-status.is-covered { color: var(--neo-violet-light); border-color: rgba(167, 139, 250, 0.4); }
+.neo-observed-status.is-dismissed { color: var(--neo-text-faint); border-style: dashed; }

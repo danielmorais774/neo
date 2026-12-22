@@ -1,39 +1,92 @@
-"""Testa o WS /ws/panel: faz streaming de um wav e imprime parciais + final (JSON)."""
-import sys, json, asyncio, numpy as np, soundfile as sf, websockets
+"""Replay de WAV pelo mesmo WebSocket do Desktop, sem criar turnos no Core."""
 
-SR = 16000; CHUNK = SR * 100 // 1000  # 100ms
+import argparse
+import asyncio
+import json
+import os
+import time
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+import numpy as np
+import soundfile as sf
+import websockets
+
+SAMPLE_RATE = 16000
+CHUNK = SAMPLE_RATE // 10
 
 
 def load_pcm16(path):
-    data, sr = sf.read(path, dtype="float32")
-    if data.ndim > 1: data = data.mean(axis=1)
-    if sr != SR:
-        n = int(len(data) * SR / sr)
-        data = np.interp(np.linspace(0, len(data), n, endpoint=False), np.arange(len(data)), data).astype("float32")
-    return (np.clip(data, -1, 1) * 32767).astype("<i2")
+    data, rate = sf.read(path, dtype="float32", always_2d=True)
+    mono = data.mean(axis=1)
+    if not len(mono):
+        raise ValueError("WAV vazio")
+    if rate != SAMPLE_RATE:
+        steps = np.arange(round(len(mono) * SAMPLE_RATE / rate)) * rate / SAMPLE_RATE
+        mono = np.interp(steps, np.arange(len(mono)), mono)
+    return (np.clip(mono, -1, 1) * 32767).astype("<i2")
 
 
-async def main():
-    path = sys.argv[1]
-    url = sys.argv[2] if len(sys.argv) > 2 else "ws://localhost:5002/ws/panel"
-    pcm = np.concatenate([load_pcm16(path), np.zeros(int(SR * 1.2), "<i2")])
-    print(f"streaming {len(pcm)/SR:.1f}s -> {url}")
-    async with websockets.connect(url, max_size=None) as ws:
-        async def sender():
-            for i in range(0, len(pcm), CHUNK):
-                await ws.send(pcm[i:i+CHUNK].tobytes()); await asyncio.sleep(0.1)
-            await ws.send("flush")
-        t = asyncio.create_task(sender())
+def transcription_url(url):
+    parts = urlsplit(url)
+    params = dict(parse_qsl(parts.query))
+    params["transcribe_only"] = "1"
+    if key := os.environ.get("NEO_STT_APIKEY"):
+        params["api_key"] = key
+    return parts._replace(query=urlencode(params)).geturl()
+
+
+async def replay(args):
+    pcm = load_pcm16(args.wav)
+    # Suficiente para testar abertura e fechamento naturais com a pausa máxima padrão.
+    silence = np.zeros(round(SAMPLE_RATE * args.tail), dtype="<i2")
+    capture = np.concatenate([pcm, silence])
+    finals = 0
+    errors = 0
+    first_partial = None
+    async with websockets.connect(transcription_url(args.url)) as ws:
+        started = time.monotonic()
+        async def receive():
+            nonlocal finals, errors, first_partial
+            async for packet in ws:
+                event = json.loads(packet)
+                event["replay_ms"] = round((time.monotonic() - started) * 1000)
+                if event["type"] == "partial" and first_partial is None:
+                    first_partial = event["replay_ms"]
+                if event["type"] == "final" and event.get("text", "").strip():
+                    finals += 1
+                if event["type"] == "stt_error":
+                    errors += 1
+                print(json.dumps(event, ensure_ascii=False), flush=True)
+
+        receiver = asyncio.create_task(receive())
         try:
-            while True:
-                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=len(pcm)/SR+15))
-                if m["type"] == "partial": print(f"  parcial: {m['text']}")
-                elif m["type"] == "final": print(f"FINAL ({m.get('infer_ms')}ms): {m['text']}"); break
-                elif m["type"] == "response": print(f"  neo: {m['text']}")
-        except asyncio.TimeoutError:
-            print("timeout")
+            for offset in range(0, len(capture), CHUNK):
+                await ws.send(capture[offset:offset + CHUNK].tobytes())
+                target = started + (offset + CHUNK) / SAMPLE_RATE
+                await asyncio.sleep(max(0, target - time.monotonic()))
+            if args.flush:
+                await ws.send("flush")
+            # Continua ouvindo após o primeiro final, inclusive para detectar duplicatas.
+            done, _ = await asyncio.wait({receiver}, timeout=args.wait)
+            if done:
+                receiver.result()
         finally:
-            t.cancel()
+            receiver.cancel()
+            await asyncio.gather(receiver, return_exceptions=True)
+    print(json.dumps({"finals": finals, "errors": errors, "first_partial_ms": first_partial}))
+    return 0 if finals == args.expect and not errors else 1
 
 
-asyncio.run(main())
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wav")
+    parser.add_argument("url", nargs="?", default="ws://127.0.0.1:5002/ws/panel")
+    parser.add_argument("--expect", type=int, default=1, help="quantidade esperada de finais com texto")
+    parser.add_argument("--tail", type=float, default=2.0, help="segundos de silêncio após o arquivo")
+    parser.add_argument("--wait", type=float, default=6.0, help="segundos para coletar finais após a captura")
+    parser.add_argument("--flush", action="store_true", help="enviar fechamento manual após o áudio")
+    raise SystemExit(asyncio.run(replay(parser.parse_args())))
+
+
+if __name__ == "__main__":
+    main()

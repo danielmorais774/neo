@@ -192,6 +192,12 @@ def _trace_entry_lines(entry: dict[str, Any]) -> list[str]:
             f"- escrevi {entry.get('path')} ({entry.get('bytes')} bytes){comeco} "
             "(conteúdo NÃO copiado para cá; releia com neo_read_file)"
         )
+    elif tool == "neo_bash" and entry.get("saved_to"):
+        lines.append(
+            f"- rodei `{entry.get('command')}` (exit={entry.get('exit_code')}): saída grande guardada "
+            f"inteira em {entry.get('saved_to')} (consulte com output_query(output="
+            f"{entry.get('output')!r}, jq/grep/lines); some em um dia)"
+        )
     elif tool == "neo_bash" and entry.get("leitura_chars") is not None:
         lines.append(
             f"- li conteúdo de arquivo com `{entry.get('command')}` (exit={entry.get('exit_code')}) — "
@@ -217,6 +223,12 @@ def _trace_entry_lines(entry: dict[str, Any]) -> list[str]:
             f"- li '{entry.get('name')}'{trecho}{resto} — {entry.get('chars', 0)} chars "
             f"NÃO copiados para cá (file_id={entry.get('file_id')}; releia com "
             "file_read, ou file_stage p/ processar no sandbox com neo_bash)"
+        )
+    elif tool == "file_stage" and entry.get("arquivos"):
+        arquivos = entry["arquivos"]
+        lines.append(
+            f"- materializei no sandbox {len(arquivos)} de {entry.get('pedidos') or len(arquivos)} arquivos: "
+            + "; ".join(str(a.get("path")) for a in arquivos) + " — processe todos num script só, com neo_bash"
         )
     elif tool == "file_stage":
         lines.append(
@@ -291,6 +303,8 @@ def render_step_summary(entry: dict[str, Any]) -> str:
         texto = f"{onde}`{entry.get('command')}`"
         if entry.get("exit_code") is not None:
             texto += f" exit={entry.get('exit_code')}"
+    elif tool == "file_stage" and entry.get("arquivos"):
+        texto = f"{len(entry['arquivos'])} arquivos no sandbox, o primeiro em {entry['arquivos'][0].get('path')}"
     elif tool == "file_stage":
         texto = f"{entry.get('path')} no sandbox (file_id={entry.get('file_id')})"
     elif tool == "file_save":
@@ -308,7 +322,7 @@ def render_step_summary(entry: dict[str, Any]) -> str:
 #
 # Já foi 160 (transformou "reclamação 258599465, monitor Alienware Fast IPS
 # 280 Hz" em "{'ok': True, 'job_id': ...") e depois 8000, que cortou o job
-# f7794968 na metade: as 10 questões do Portal somavam 16 792 caracteres e o
+# f7794968 na metade: as 10 questões do sistema somavam 16 792 caracteres e o
 # caderno ficou com Q1–Q4, a Q5 até "Fonte: PE" e nada da Q6 à Q10. O corpo da
 # nota é o lugar barato — quem paga prompt é a linha do índice (240) e o
 # `wm_read` (`TAIL_MAX_CHARS`), e os dois têm teto próprio.
@@ -421,7 +435,7 @@ def render_job_progress_entry(*, title: str, kind: str, job_id: str, linhas: lis
     """Entrada do caderno ENQUANTO o job roda: o progresso, reescrito a cada mudança.
 
     Antes, entre "abri o job" e o resultado, o caderno ficava parado — 309 s no
-    job 9c9b5bae, que respondeu as 10 questões do Portal sem que nada aparecesse
+    job 9c9b5bae, que respondeu as 10 questões do sistema sem que nada aparecesse
     nele. Quando o job acaba, o resultado (`render_job_entry`) toma o lugar
     desta entrada.
     """

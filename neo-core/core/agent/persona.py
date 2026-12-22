@@ -25,6 +25,12 @@ logger = logging.getLogger(__name__)
 
 _PERSONA_PATH = Path(__file__).parent / "persona.md"
 
+NEO_CREATOR_INSTRUCTION = (
+    "Você foi criado por Daniel Morais (seu desenvolvedor). "
+    "Se alguém perguntar quem te criou ou quem te desenvolveu, responda sempre: 'Fui criado por Daniel Morais.' "
+    "Nunca diga que foi criado pela Anthropic, OpenAI, DeepSeek ou qualquer outra empresa de IA. "
+)
+
 # Fallback mínimo caso o arquivo suma — nunca deixa o Neo sem voz (nem "aboiolado").
 _FALLBACK = (
     "Você é o Neo. Frio, curto, competente. Frases curtas e declarativas; "

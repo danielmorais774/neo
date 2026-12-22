@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import QRCode from 'qrcode'
-import { currentToken } from './lib/auth'
+import { CORE_BASE, CORE_WS_BASE, currentToken } from './lib/auth'
 
-const WS_URL = 'ws://127.0.0.1:8000/api/v1/whatsapp/ws/qr-status'
-const REST_URL = 'http://127.0.0.1:8000/api/v1/whatsapp'
+const WS_URL = `${CORE_WS_BASE}/api/v1/whatsapp/ws/qr-status`
+const REST_URL = `${CORE_BASE}/api/v1/whatsapp`
 
 interface QrStatus {
   qr: string | null

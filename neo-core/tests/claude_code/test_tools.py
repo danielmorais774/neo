@@ -171,10 +171,13 @@ def test_pausa_por_permissao_entrega_as_acoes_literais_e_como_continuar():
     )
     t = _terminal(job, {}, "mac-1", desfecho, [], {"claude_mensagens": [{"texto": "oi"}]})
     assert t["status"] == "waiting"
-    itens = t["extra_metadata"]["entrega"]["itens"]
-    assert "• rodar `npm install`" in itens
-    assert "• Write em `/etc/hosts` (não dá para liberar daqui)" in itens
-    assert "Para abrir no terminal: `cd /Users/d/proj && claude --resume sess-1`" in itens
+    # Camadas (docs/resposta-final-e-bastidores-plan.md): o que ele precisa
+    # decidir é FATO (balão); o comando do terminal é bastidor (ⓘ).
+    entrega = t["extra_metadata"]["entrega"]
+    assert "• rodar `npm install`" in entrega["fatos"]
+    assert "• Write em `/etc/hosts` (não dá para liberar daqui)" in entrega["fatos"]
+    assert "Para abrir no terminal: `cd /Users/d/proj && claude --resume sess-1`" in entrega["bastidores"]
+    assert "conclusao" not in entrega, "pausa não é relatório: o texto do orquestrador vai como está"
     assert "claude_reply(job_id=" in t["result_summary"] and "liberar=true" in t["result_summary"]
     assert "17% da janela de 5 h" in t["result_summary"]
     # o que já estava no extra_metadata sobrevive (o `_settle` sobrescreve a coluna)
@@ -576,7 +579,7 @@ async def test_pasta_inventada_volta_ao_modelo_no_mesmo_turno(ligado, monkeypatc
         return "mac-1", ""
 
     monkeypatch.setattr(ex, "_mac_do_claude", mac)
-    r = await ex._claude_task({"objetivo": "pdf", "pasta": "/Users/daniel/Projetos/revolucao-industrial-claude"})
+    r = await ex._claude_task({"objetivo": "pdf", "pasta": "/Users/usuario/Projetos/revolucao-industrial-claude"})
     assert not r["ok"] and "SEM `pasta`" in r["error"] and db.criados == []
     # sem pasta, a tarefa nasce — e o aviso não deixa dizer que já funcionou
     r = await ex._claude_task({"objetivo": "pdf"})

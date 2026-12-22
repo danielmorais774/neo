@@ -448,7 +448,16 @@ def _frase_das_abas(outcome: Any) -> str:
     abertas = [a for a in abas if a.get("origem") != "inicial"]
     if not abertas:
         return ""
-    lidas = [a["rotulo"] for a in abertas if any(f"[aba {a['rotulo']}]" in n for n in notas)]
+    # Com contrato, a aba de cada prova está carimbada no livro; as notas só
+    # carregam a aba ativa na hora do registro ("1 página (B)" com B, C e D
+    # lidas no cd34a86c).
+    dr = getattr(outcome, "delivery_result", None) or {}
+    provas = {str(e.get("tab") or "") for it in (dr.get("items") or []) + (dr.get("partial_items") or [])
+              for e in (it.get("fields") or {}).values() if isinstance(e, dict)}
+    provas |= {str(p.get("tab") or "") for c in (dr.get("candidates") or []) for p in (c.get("prices") or [])
+               if isinstance(p, dict) and p.get("source") == "pagina_do_item"}
+    lidas = [a["rotulo"] for a in abertas
+             if a["rotulo"] in provas or any(f"[aba {a['rotulo']}]" in n for n in notas)]
     if not lidas:
         return f"Abri {len(abertas)} página(s) em abas separadas; nenhuma rendeu item."
     return (
@@ -636,6 +645,20 @@ def _itens_da_entrega(outcome: Any) -> list[str]:
     return campos + resto
 
 
+def _so_consultou(outcome: Any) -> bool:
+    """A tarefa terminou e o que ela traz é LEITURA, sem campo de formulário?
+
+    Só aí o redator da conclusão lê os itens (``conclusao_le_itens``). Num
+    formulário, os itens são os dados dele em cada campo: vão íntegros ao cartão e
+    não passam por mais um modelo.
+    """
+    return (
+        getattr(outcome, "status", "") == "completed"
+        and bool(getattr(outcome, "notes", None))
+        and not (getattr(outcome, "campos", None) or getattr(outcome, "revisao", None))
+    )
+
+
 def _estado_final(outcome: Any, pedido_liberacao: dict | None) -> str:
     """O estado do job no banco: ``completed``, ``waiting`` ou ``failed``.
 
@@ -654,13 +677,14 @@ def _estado_final(outcome: Any, pedido_liberacao: dict | None) -> str:
     return "failed"
 
 
-def _texto_da_pausa(job: AgentJob, pedido: dict) -> tuple[str, list[str], str]:
-    """``(fecho, itens, resumo_extra)`` da tarefa que parou pedindo liberação.
+def _texto_da_pausa(job: AgentJob, pedido: dict) -> tuple[str, list[str], list[str], str]:
+    """``(fecho, fatos, para_o_cerebro, resumo_extra)`` da tarefa que parou pedindo liberação.
 
-    Fatos íntegros (``itens``): o que foi pedido, onde aprovar e que a tarefa
-    CONTINUA SOZINHA — e, para o cérebro, que não há nada a pedir de novo. O
-    "sim" no chat não aprova nada (a aprovação exige o aparelho pareado), e foi
-    exatamente o que ele respondeu na sessão 1a605544.
+    Fatos íntegros (``fatos``, no balão): o que foi pedido, onde aprovar e que a
+    tarefa CONTINUA SOZINHA. O "sim" no chat não aprova nada (a aprovação exige o
+    aparelho pareado), e foi exatamente o que ele respondeu na sessão 1a605544.
+    O que é só para o cérebro (que não há nada a pedir de novo, e o uuid da
+    retomada) vai em ``para_o_cerebro``: nota de sistema, fora do balão.
     """
     from core.release.sensitive import humano
 
@@ -669,6 +693,7 @@ def _texto_da_pausa(job: AgentJob, pedido: dict) -> tuple[str, list[str], str]:
 
     host = pedido.get("host") or "o site"
     itens: list[str] = []
+    cerebro: list[str] = []
     if pedido.get("id"):
         itens.append(
             f"⏸ ESPERANDO A SUA LIBERAÇÃO: pedi {_nomes(pedido['pedir'])} para {host}. "
@@ -676,7 +701,7 @@ def _texto_da_pausa(job: AgentJob, pedido: dict) -> tuple[str, list[str], str]:
             "não vale como aprovação). Assim que você aprovar, esta tarefa continua "
             "sozinha, de onde parou."
         )
-        itens.append(
+        cerebro.append(
             f"(para o Neo: o pedido {pedido['id']} já existe — NÃO chame solicitar_dado "
             "nem refaça a tarefa. Se ele disser que aprovou e nada aconteceu, chame "
             f'`browser_local_task` com `continue_job="{job.id}"` e mais nada.)'
@@ -698,7 +723,7 @@ def _texto_da_pausa(job: AgentJob, pedido: dict) -> tuple[str, list[str], str]:
         if pedido.get("id")
         else "Parei: falta dado seu para continuar."
     )
-    return fecho, itens, "\n\n".join(itens)
+    return fecho, itens, cerebro, "\n\n".join([*itens, *cerebro])
 
 
 def build_browser_local_runner(
@@ -723,6 +748,7 @@ def build_browser_local_runner(
     async def run_browser_local_job(job: AgentJob) -> dict:
         from core.browser_local.driver import BrowserLocalDriver
         from core.browser_local.trace import RunTrace
+        from core.jobs.texto_em_arquivo import com_ordem, entregar
         from core.notifications.device_control import (
             DeviceOffline,
             DeviceTimeout,
@@ -974,26 +1000,28 @@ def build_browser_local_runner(
             titulo=job.title or "",
         )
 
-        async def falar_no_chat(texto: str) -> None:
+        async def falar_no_chat(texto: str, *, pergunta: bool = False) -> None:
             from core.jobs.dispatcher import dispatcher_atual
 
             dispatcher = dispatcher_atual()
             if dispatcher is None:
                 raise RuntimeError("o chat não está ligado neste processo")
-            await dispatcher.publicar_durante(job, texto)
+            await dispatcher.publicar_durante(job, texto, pergunta=pergunta)
 
         async def on_avisar(texto: str) -> None:
             await falar_no_chat(texto)
 
         async def on_perguntar(pergunta: str, opcoes: list[str]) -> None:
-            corpo = f"❓ {pergunta}"
+            # Sem emoji no texto: o cliente desenha o ícone de pergunta pelo
+            # `display.role`, que o dispatcher marca abaixo (`pergunta=True`).
+            corpo = pergunta
             if opcoes:
                 corpo += "\n\n" + " · ".join(f"**{o}**" for o in opcoes)
             corpo += (
                 "\n\n_(a tarefa está esperando, com a aba aberta: responda aqui ou no "
                 "painel da aba)_"
             )
-            await falar_no_chat(corpo)
+            await falar_no_chat(corpo, pergunta=True)
             try:
                 await db.update_agent_job(
                     job.id,
@@ -1033,6 +1061,8 @@ def build_browser_local_runner(
         )
 
         driver = BrowserLocalDriver(
+            delivery_contract=spec.get("delivery_contract"),
+            operation_id=str(getattr(job, "operation_id", "") or ""),
             act=act,
             llm=llm_router,
             model=step_model,
@@ -1085,7 +1115,7 @@ def build_browser_local_runner(
         try:
             outcome = await driver.run(
                 task,
-                context=str(spec.get("context") or ""),
+                context=com_ordem(str(spec.get("context") or ""), spec),
                 start_url=str(spec.get("start_url") or ""),
                 # Continuação de uma tarefa que parou: se a aba dela sumiu, é
                 # este endereço que se reabre (ver `core/jobs/release_resume.py`).
@@ -1146,16 +1176,29 @@ def build_browser_local_runner(
         # persona sem custo) e o que é FATO (tem de chegar caractere por
         # caractere). Preço, nome de arquivo, caminho e uuid de retomada não
         # sobrevivem a uma paráfrase — e hoje passam por uma.
+        #
+        # E cada pedaço nasce na CAMADA certa (docs/resposta-final-e-bastidores-plan.md):
+        # `itens` é o resultado (cartão abaixo da conclusão), `fatos` são linhas
+        # íntegras que o Daniel precisa ver junto da conclusão, `bastidores` são
+        # rodapés (ficam no ⓘ) e `cerebro` são instruções ao cérebro (nota de
+        # sistema no histórico). Antes tudo ia num bloco só, separado por glifo,
+        # e o Daniel lia "(diário do passo a passo: logs/…)" e "chame
+        # `browser_local_task` com continue_job=…" no balão.
         fecho: list[str] = [outcome.fecho or outcome.summary]
         itens: list[str] = _itens_da_entrega(outcome)
+        fatos: list[str] = []
+        bastidores: list[str] = []
+        cerebro: list[str] = []
         summary, itens = _com_revisao(outcome, summary, itens)
         if outcome.url:
             summary += f"\n\n(a aba ficou em {outcome.url})"
-            fecho.append(f"(a aba ficou em {outcome.url})")
+            # Bastidor, e não prosa do redator: com o endereço no fecho, ele o
+            # citava ("RDAD6wqKo51MU", job ef9ea89a).
+            bastidores.append(f"a aba ficou em {outcome.url}")
         rodape_abas = _rodape_das_abas(outcome)
         if rodape_abas:
             summary += f"\n\n{rodape_abas}"
-            itens.append(rodape_abas)  # liga o "[aba B]" das notas ao endereço
+            bastidores.append(rodape_abas)  # liga o "[aba B]" das notas ao endereço
             # E uma linha de PROSA para o redator, que não vê os itens: sem ela,
             # "(a aba ficou na busca)" + "4 itens" virou "os preços são da lista
             # de resultados — quer que eu abra os anúncios?" (job e8092a4b).
@@ -1173,7 +1216,7 @@ def build_browser_local_runner(
         # assim que ele acha a conta depois no neo-panel.
         for linha in cofre.relato:
             summary += f"\n\n🔐 {linha}"
-            itens.append(f"🔐 {linha}")
+            fatos.append(f"🔐 {linha}")
 
         # A pergunta que ficou sem resposta no prazo (docs/browser-conversa-plan.md
         # §4.4): a tarefa já não ouve, então a resposta volta por um pedido novo
@@ -1186,7 +1229,10 @@ def build_browser_local_runner(
                 "no `context` — a aba continua onde eu parei."
             )
             summary += f"\n\n{espera}"
-            itens.append(espera)
+            # A pergunta é do Daniel (fato); o "chame browser_local_task…" é do
+            # cérebro.
+            fatos.append(f"⏸ Minha pergunta: «{pergunta[:600]}»")
+            cerebro.append(espera)
             fecho.append("⏸ Fiz uma pergunta e parei esperando a sua resposta.")
 
         # Instrução acionável para o cérebro. Sem ela ele reimprovisa a tarefa
@@ -1203,19 +1249,23 @@ def build_browser_local_runner(
             # mensagem entregue, e até agora ele chegava lá depois de passar
             # pelo redator. Um uuid parafraseado não retoma nada — e o "MAIS
             # NADA / não reescreva a tarefa" é o que impediu três jobs mortos em
-            # sequência, então ele também não pode ser amaciado.
-            itens.append(retomada)
+            # sequência, então ele também não pode ser amaciado. Vai para o
+            # CÉREBRO (nota de sistema no histórico), não para o balão.
+            cerebro.append(retomada)
             # E uma linha de PROSA no fecho, para o redator abrir a mensagem
             # falando da autorização em vez de anunciar uma tarefa concluída. O
             # fato (o uuid) vai acima, íntegro; isto aqui é só o enquadramento.
             fecho.append("⏸ Parei e preciso da sua autorização para continuar.")
 
         if pedido_liberacao is not None:
-            linha, fatos, extra_resumo = _texto_da_pausa(job, pedido_liberacao)
+            linha, fatos_da_pausa, para_o_cerebro, extra_resumo = _texto_da_pausa(
+                job, pedido_liberacao
+            )
             fecho.append(linha)
             # Fatos íntegros, como o uuid da retomada acima: "aprove no aviso,
             # não no chat" e o id do pedido não sobrevivem a uma paráfrase.
-            itens.extend(fatos)
+            fatos.extend(fatos_da_pausa)
+            cerebro.extend(para_o_cerebro)
             if extra_resumo:
                 summary += f"\n\n{extra_resumo}"
 
@@ -1230,7 +1280,7 @@ def build_browser_local_runner(
             plural = "arquivos" if len(driver.downloaded) > 1 else "arquivo"
             baixados = f"⬇ {len(driver.downloaded)} {plural} na sua pasta de downloads: {nomes}"
             summary += f"\n\n{baixados}"
-            itens.append(baixados)  # nome de arquivo não se parafraseia
+            fatos.append(baixados)  # nome de arquivo não se parafraseia
             # Confirmação no registro: mesma linha, agora com o tamanho final.
             await registrar(driver.downloaded)
 
@@ -1246,12 +1296,12 @@ def build_browser_local_runner(
                 "terminar."
             )
             summary += f"\n\n{vindo}"
-            itens.append(vindo)  # o nome do arquivo é o que o usuário vai procurar
+            fatos.append(vindo)  # o nome do arquivo é o que o usuário vai procurar
 
         if trace is not None:
             # O rodapé quem escreve é o driver (passa por todos os finais).
             summary += f"\n\n(diário do passo a passo: {trace.dir})"
-            itens.append(f"(diário do passo a passo: {trace.dir})")  # caminho
+            bastidores.append(f"diário do passo a passo: {trace.dir}")
 
         terminal = {
             "status": _estado_final(outcome, pedido_liberacao),
@@ -1262,15 +1312,49 @@ def build_browser_local_runner(
             # prints já fazia, e agora ela não é mais o único caminho.
             "extra_metadata": {
                 **metadata,
-                "entrega": {"fecho": "\n\n".join(p for p in fecho if p), "itens": itens},
+                "entrega": {
+                    "fecho": "\n\n".join(p for p in fecho if p),
+                    "itens": itens,
+                    "fatos": fatos,
+                    "bastidores": bastidores,
+                    "cerebro": cerebro,
+                    **({"conclusao_le_itens": True} if _so_consultou(outcome) else {}),
+                },
             },
         }
+        if getattr(outcome, "delivery_result", None):
+            from core.entrega.redacao import fallback
+
+            result = outcome.delivery_result
+            terminal["extra_metadata"]["delivery_result"] = result
+            if result["contract"]["tipo"] != "livre":
+                conclusion, report = fallback(result)
+                terminal["extra_metadata"]["entrega"].update(
+                    conclusao=conclusion, relatorio=report, itens=[],
+                    conferencia={"outcome": result["outcome"], "result": result, "checks": [], "raw_notes": list(outcome.notes)},
+                )
+
+        # "Salva num .txt o que aparece na tela": o código grava o que foi lido.
+        await entregar(
+            terminal, job, _resolve_store(get_file_store),
+            trechos=itens, baixou=bool(driver.downloaded or driver.download_pending),
+        )
 
         # A legenda vem do driver, que é quem sabe qual print é o do FIM. Sem
         # ela as três imagens chegavam com o mesmo rótulo e o usuário tinha que
         # adivinhar qual mostrava a resposta. `zip` curto não perde imagem: o
         # fallback cobre o driver que não mandou legenda nenhuma.
         legendas = list(outcome.screenshot_captions)
+        # Onde cada print mora (docs/resposta-final-e-bastidores-plan.md, D2):
+        # o do fim vai para o balão SEM janela (é o único olho dele numa tarefa
+        # que ele não viu) e para os bastidores COM janela (ele assistiu). Os do
+        # caminho vão sempre para os bastidores. O teto do balão é do dispatcher.
+        def _onde(i: int) -> str:
+            if (getattr(outcome, "delivery_result", {}) or {}).get("contract", {}).get("tipo", "livre") != "livre":
+                return "backstage"
+            final = i < len(legendas) and legendas[i] == "a tela quando terminei"
+            return "bubble" if final and headless else "backstage"
+
         images = await ingest_shots(
             _resolve_store(get_file_store),
             [
@@ -1281,6 +1365,7 @@ def build_browser_local_runner(
                         legendas[i] if i < len(legendas) else "tela do seu navegador"
                     ),
                     "kind": "step",
+                    "where": _onde(i),
                 }
                 for i, data in enumerate(outcome.screenshots)
             ],
@@ -1294,9 +1379,8 @@ def build_browser_local_runner(
             plural = "prints" if len(images) > 1 else "print"
             anexo = f"📸 {len(images)} {plural} da tela em anexo."
             terminal["result_summary"] += f"\n\n{anexo}"
-            # Prosa: uma frase que o redator pode reescrever à vontade. Os
-            # arquivos em si vão pelo `_append_images`, que já passa por fora.
-            terminal["extra_metadata"]["entrega"]["fecho"] += f"\n\n{anexo}"
+            # Não entra mais no fecho do redator: o print aparece sozinho (ou
+            # fica no ⓘ), e "seguem os prints" era mais uma frase de bastidor.
 
         logger.info(
             "[BrowserLocal] job %s → %s em %d passo(s)",
@@ -1304,4 +1388,10 @@ def build_browser_local_runner(
         )
         return terminal
 
-    return run_browser_local_job
+    async def with_delivery(job: AgentJob) -> dict:
+        from core.entrega.terminal import attach_terminal
+
+        terminal = await run_browser_local_job(job)
+        return attach_terminal(terminal, job.spec_json or {})
+
+    return with_delivery

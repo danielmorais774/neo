@@ -9,6 +9,7 @@ description: >
 # palavra que marca "diretiva de memória, grava". Com ela na lista, "salva o meu
 # cep no pks" carregava esta skill — que só tem SELECT — e a gravação morria
 # (session-89b9aa31). As formas abaixo são as de QUERY, que é o que a skill faz.
+instead: 'search_pks acha um fato; contar e cruzar dados é SQL daqui.'
 keywords: [banco do neo, banco de dados do neo, postgres do neo, tabela do neo, tabela pks, pks_entity, consulta no pks, sql no pks]
 kind: tool_backed
 register: oficina

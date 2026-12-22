@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.skills.library import SkillEntry, SkillLibrary
@@ -227,22 +227,33 @@ def _exists(lib: SkillLibrary, name: str) -> bool:
 
 
 @router.post("", status_code=201)
-async def create_skill(payload: SkillWrite):
+async def create_skill(payload: SkillWrite, request: Request):
     lib = _lib()
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="O nome da skill é obrigatório.")
+    await _check_watch_owner(name, request)
     if _exists(lib, name):
         raise HTTPException(status_code=409, detail=f"Skill '{name}' já existe.")
     return _write(lib, name, payload)
 
 
 @router.put("/{name}")
-async def update_skill(name: str, payload: SkillWrite):
+async def update_skill(name: str, payload: SkillWrite, request: Request):
+    await _check_watch_owner(name, request)
     lib = _lib()
     if not _exists(lib, name):
         raise HTTPException(status_code=404, detail=f"Skill '{name}' não existe.")
     return _write(lib, name, payload)
+
+
+async def _check_watch_owner(name: str, request: Request) -> None:
+    from shared.ajustes import ajustes
+
+    if name == ajustes().email_watch.skill:
+        from api.routes.email_watch import require_watch_owner
+
+        await require_watch_owner(request)
 
 
 def _write(lib: SkillLibrary, name: str, payload: SkillWrite) -> dict:
@@ -269,7 +280,8 @@ def _write(lib: SkillLibrary, name: str, payload: SkillWrite) -> dict:
 
 
 @router.patch("/{name}/enabled")
-async def set_enabled(name: str, payload: EnabledWrite):
+async def set_enabled(name: str, payload: EnabledWrite, request: Request):
+    await _check_watch_owner(name, request)
     lib = _lib()
     try:
         entry = lib.set_enabled(name, payload.enabled)
@@ -279,7 +291,8 @@ async def set_enabled(name: str, payload: EnabledWrite):
 
 
 @router.delete("/{name}")
-async def delete_skill(name: str):
+async def delete_skill(name: str, request: Request):
+    await _check_watch_owner(name, request)
     lib = _lib()
     try:
         lib.delete_skill(name)

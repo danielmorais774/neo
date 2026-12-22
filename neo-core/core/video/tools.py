@@ -45,7 +45,8 @@ VIDEO_TOOLS: list[ToolSchema] = [
             "Devolve o escolhido (com a URL para baixar) ou, se nem os quadros decidirem, as "
             "miniaturas para você mostrar e perguntar qual. Use SEMPRE antes de baixar vídeo do "
             "YouTube que ele não mandou o link: o 1º resultado de uma busca costuma ser reação, "
-            "paródia ou reupload. Não baixa nada."
+            "paródia ou reupload. Não baixa nada. Para ÁUDIO como arquivo (mp3 de música, hino, "
+            "som), use `neo_audio_obter`: ela não depende do YouTube e não pergunta."
         ),
         module="video",
         execution="server-side",

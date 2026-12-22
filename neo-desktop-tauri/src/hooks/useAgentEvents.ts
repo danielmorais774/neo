@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { Message, AgentEvent, ExecutionPlan, FileChangeInfo } from '../types';
 import { newMessageId } from '../lib/messageId';
+import { getActiveSession } from '../lib/activeSession';
 
 interface UseAgentEventsProps {
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
@@ -21,8 +22,28 @@ export const useAgentEvents = ({
   useEffect(() => {
     const handleAgentEvent = (event: AgentEvent) => {
       console.log('[useAgentEvents] Agent event:', event.type, event.data);
+      // Turno de CANAL (Live da wake word/notch no #geral, canais-plan §7): não é
+      // desta conversa. Fica de fora, exceto o que pede um gesto (card de comando
+      // ou de arquivo): sem ele, o turno esperaria um clique que não aparece.
+      if (event.data?.channel && event.type !== 'command_request' && event.type !== 'file_change') {
+        return;
+      }
       
       switch (event.type) {
+        case 'argus_activity':
+          if (event.data?.sessionId !== getActiveSession()) break;
+          setMessages(prev => {
+            if (!event.data.active) return prev.filter(m => m.thinking?.engine !== 'argus');
+            const id = newMessageId();
+            const timestamp = new Date();
+            const content = 'Buscando arquivos no seu Mac';
+            return [...prev.filter(m => m.messageType !== 'thinking'), {
+              id, timestamp, content, role: 'assistant', messageType: 'thinking',
+              thinking: { id, timestamp, content, type: 'executing', engine: 'argus' },
+            }];
+          });
+          break;
+
         case 'session_changed':
           if (event.data.sessionId) {
             void window.electronAPI?.resetAgent(event.data.sessionId);

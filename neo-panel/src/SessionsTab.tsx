@@ -1,7 +1,8 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useState } from 'react'
 import WhatsAppModal from './WhatsAppModal'
 
-const REST_URL = 'http://127.0.0.1:8000/api/v1/whatsapp'
+const REST_URL = `${CORE_BASE}/api/v1/whatsapp`
 
 interface QrStatus {
   qr: string | null

@@ -1,7 +1,5 @@
 # Reverse proxy que expõe o session-worker da LAN para fora.
-# Alvo: 10.47.33.109:4100 — um nó da rede local, alcançado a partir da VPS pela
-# ZeroTier (mesmo caminho das engines de voz em 10.47.33.x). Um container nginx em
-# bridge chega nesse IP via MASQUERADE do host (testado com 10.47.33.237).
+# Alvo: 10.66.66.3:4100 — Mac local, acessível pela VPS via WireGuard.
 #
 # Só passa quem manda o header X-Session-Token igual ao SESSION_TOKEN do .env;
 # qualquer outra coisa => 403. ${SESSION_TOKEN} é substituído no start do container
@@ -13,7 +11,7 @@ limit_req_zone $binary_remote_addr zone=session_zone:10m rate=30r/s;
 
 # IP fixo do worker na ZeroTier. Estático, então não precisa de resolver.
 upstream session_worker {
-    server 10.47.33.109:4100;
+    server 10.66.66.3:4100;
 }
 
 server {

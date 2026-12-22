@@ -38,6 +38,8 @@ RELATORIO_SCHEMA: dict[str, Any] = {
         "resumo": {"type": "string"},
         "arquivos": {"type": "array", "items": {"type": "string"}},
         "pergunta": {"type": "string"},
+        # Só quando a tarefa abriu um pull request (o papel de coder do chamado).
+        "pr_url": {"type": "string"},
     },
     "required": ["status", "resumo", "arquivos"],
 }
@@ -78,7 +80,15 @@ class Tarefa:
     instrucao_inicial: str = ""
     #: `allowedTools` liberadas pelo Daniel nesta tarefa.
     liberadas: list[str] = field(default_factory=list)
+    #: `disallowedTools` fixas da tarefa (o perfil de um papel). Valem MESMO
+    #: com a ferramenta liberada: negar vence liberar.
+    negadas: list[str] = field(default_factory=list)
+    #: O texto do diálogo de confirmação no Mac, quando o `objetivo` é um prompt longo
+    #: demais para o Daniel ler ali (o do coder abria com "Você é o CODER…").
+    resumo_da_confirmacao: str = ""
     titulo: str = ""
+    #: O papel da tarefa ("coder" do chamado) quando ela tem perfil FIXO: nada se libera.
+    papel: str = ""
 
 
 @dataclass
@@ -113,6 +123,10 @@ class Desfecho:
     @property
     def arquivos(self) -> list[str]:
         return [str(a) for a in (self.relatorio or {}).get("arquivos") or [] if str(a).strip()]
+
+    @property
+    def pr_url(self) -> str:
+        return str((self.relatorio or {}).get("pr_url") or "").strip()
 
 
 class Supervisor(Protocol):
@@ -240,7 +254,7 @@ class Orquestrador:
             confirmar={
                 "tarefa": str(self.estado.get("tarefa_id") or self.tag),
                 "titulo": self.tarefa.titulo or self.tarefa.objetivo[:120],
-                "objetivo": self.tarefa.objetivo[:600],
+                "objetivo": (self.tarefa.resumo_da_confirmacao or self.tarefa.objetivo)[:600],
             },
         )
         try:
@@ -278,6 +292,10 @@ class Orquestrador:
         if self.tarefa.esforco:
             flags += ["--effort", self.tarefa.esforco]
         # Por último: `--allowedTools` é variádica e engoliria o que viesse depois.
+        if self.tarefa.negadas:
+            return flags + self.corpo.flags_de_permissao(
+                list(self.tarefa.liberadas), list(self.tarefa.negadas)
+            )
         return flags + self.corpo.flags_de_permissao(list(self.tarefa.liberadas))
 
     def _prompt_inicial(self) -> str:
@@ -463,7 +481,12 @@ class Orquestrador:
 
     def _texto_da_pausa(self, fim: Fim, pergunta: str) -> str:
         partes = []
-        if fim.recusas:
+        if fim.recusas and self.tarefa.papel:
+            partes.append(
+                f"O {self.tarefa.papel} parou pedindo uma ação fora do perfil fixo dele (listada abaixo). "
+                "Não há botão para liberar: o perfil de um papel só muda no código. Nada foi liberado."
+            )
+        elif fim.recusas:
             partes.append(
                 "O Claude parou porque precisa da sua permissão para algumas ações "
                 "(listadas abaixo). Se você liberar, ele continua de onde parou."

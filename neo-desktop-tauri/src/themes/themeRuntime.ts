@@ -1,6 +1,8 @@
 import { Effect, EffectState, getCurrentWindow } from '@tauri-apps/api/window';
 import type { AppTheme } from './themeTypes';
 
+export type ThemeSurface = 'main' | 'viewer' | 'overlay';
+
 const GLASS_EFFECT_CANDIDATES = [
   [Effect.Mica],
   [Effect.Acrylic],
@@ -22,13 +24,6 @@ const GLASS_TINTS: Partial<Record<AppTheme, [number, number, number, number]>> =
   glassmorphism: [10, 14, 26, 96],
   glassdark: [10, 6, 8, 165], // near-black with a faint red lean (cyberpunk HUD)
 };
-
-function setDocumentTheme(theme: AppTheme): void {
-  document.documentElement.dataset.theme = theme;
-  const transparent = isGlassTheme(theme) ? 'transparent' : '';
-  document.documentElement.style.background = transparent;
-  document.body.style.background = transparent;
-}
 
 async function applyNativeGlassEffects(theme: AppTheme): Promise<void> {
   const currentWindow = getCurrentWindow();
@@ -58,6 +53,8 @@ async function applyNativeGlassEffects(theme: AppTheme): Promise<void> {
 // Opaque native window background per theme. Only visible in the rounded-corner
 // gaps and during a live resize, but a matching color kills the color flash.
 const OPAQUE_BACKGROUNDS: Partial<Record<AppTheme, [number, number, number, number]>> = {
+  mint: [27, 27, 29, 255], // #1b1b1d, matches --app-bg
+  zen: [3, 9, 10, 255], // #03090a — shell do tema Zen da ilha, matches --app-bg
   minimal: [33, 33, 33, 255], // #212121 — neutral gray, matches --app-bg
   claymorphism: [42, 36, 64, 255], // #2a2440 — soft violet clay ground, matches --app-bg
 };
@@ -78,12 +75,19 @@ async function clearNativeGlassEffects(theme: AppTheme): Promise<void> {
   }
 }
 
-export async function applyThemeRuntime(theme: AppTheme): Promise<void> {
-  setDocumentTheme(theme);
+let pendingNativeTheme = Promise.resolve();
 
-  if (isGlassTheme(theme)) {
-    await applyNativeGlassEffects(theme);
-  } else {
-    await clearNativeGlassEffects(theme);
-  }
+export async function applyThemeRuntime(theme: AppTheme, surface: ThemeSurface): Promise<void> {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.dataset.themeSurface = surface;
+  if (import.meta.env.VITE_NEO_DESKTOP_DEV === '1') root.dataset.desktopProfile = 'dev';
+  if (surface === 'overlay') return;
+
+  // A slow glass effect must finish before the next selection updates the window.
+  const apply = pendingNativeTheme.then(() => surface === 'main' && isGlassTheme(theme)
+    ? applyNativeGlassEffects(theme)
+    : clearNativeGlassEffects(theme));
+  pendingNativeTheme = apply.catch(() => {});
+  await apply;
 }

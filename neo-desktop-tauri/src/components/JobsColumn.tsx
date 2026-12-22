@@ -7,7 +7,7 @@
 // card do chat, que é onde está a conferência.
 
 import { useEffect, useMemo, useState } from 'react';
-import type { JobSummary } from '../lib/tauriApi';
+import type { AgendaFinishedItem, AgendaItem, AgendaPage, JobSummary } from '../lib/tauriApi';
 import {
   ACTIVE_STATUSES,
   CANCELABLE_STATUSES,
@@ -22,11 +22,13 @@ import {
   type JobsColumnFilter,
 } from '../lib/chatPrefs';
 import { openConversation, useActiveSession } from '../lib/activeSession';
+import { channelSeenAt, openChannel } from '../lib/channels';
 import { refreshJobs, useJobs } from '../hooks/useJobs';
 import { useSessionsList } from '../hooks/useSessionsList';
 import { humanizeTime } from '../hooks/useSessionManagement';
 import { ColumnIcon, type ColumnIconName } from './ColumnIcon';
 import { StatusBadge } from './JobStatusBadge';
+import { ReleasePending } from './ReleasePending';
 import './JobsColumn.css';
 
 /** O cartão aberto mostra só o fim do log: poucas linhas, poucos bytes. */
@@ -149,8 +151,8 @@ function JobCard({ job, expanded, isHere, originTitle, fetchedAt, version, onTog
         <div className="bg-card-waiting">
           <span>
             {isHere
-              ? 'Parou esperando você. A liberação está no card desta conversa.'
-              : 'Parou esperando você. A liberação está no card da conversa dela.'}
+              ? 'Parou esperando você. A liberação está em Pendências, no topo desta coluna.'
+              : 'Parou esperando você. A liberação está em Pendências, no topo desta coluna.'}
           </span>
           {!isHere && job.session_id && (
             <button type="button" className="bg-btn bg-btn-waiting" onClick={goToConversation}>
@@ -197,6 +199,134 @@ function JobCard({ job, expanded, isHere, originTitle, fetchedAt, version, onTog
   );
 }
 
+const AGENDA_POLL_MS = 30_000;
+
+/** Regras ligadas da agenda: relê a cada 30 s e a cada volta da consulta de tarefas
+ *  (um disparo acabou de virar tarefa, então o "próximo" mudou). `null` = ainda não veio. */
+function useAgenda(version: number): AgendaPage | null {
+  const [page, setPage] = useState<AgendaPage | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      window.electronAPI
+        ?.listAgenda()
+        .then((next) => !cancelled && setPage(next))
+        .catch((err) => console.warn('[Neo] Agenda não veio:', err));
+    void load();
+    const timer = window.setInterval(() => !document.hidden && void load(), AGENDA_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [version]);
+  return page;
+}
+
+/** "em 12 min", "hoje 18:30", "amanhã 09:00", "sex 09:00". */
+function whenLabel(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const minutes = Math.round((at.getTime() - Date.now()) / 60000);
+  if (minutes <= 0) return 'agora';
+  if (minutes < 60) return `em ${minutes} min`;
+  const hour = at.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  const days = Math.round(
+    (new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() -
+      new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) /
+      86_400_000,
+  );
+  if (days === 0) return `hoje ${hour}`;
+  if (days === 1) return `amanhã ${hour}`;
+  const day = at.toLocaleDateString('pt-BR', days < 7 ? { weekday: 'short' } : { day: '2-digit', month: '2-digit' });
+  return `${day} ${hour}`;
+}
+
+/** Avisou depois da última vez que ele abriu o #agenda (o calado não acende). */
+function isNewResult(lastNotifiedAt: string | null | undefined): boolean {
+  if (!lastNotifiedAt) return false;
+  const at = new Date(lastNotifiedAt);
+  if (Number.isNaN(at.getTime())) return false;
+  const seen = channelSeenAt('agenda');
+  return !seen || at.getTime() > seen.getTime();
+}
+
+function HistoryButton({ sessionId }: { sessionId?: string | null }) {
+  if (!sessionId) return null;
+  // A conversa da tarefa é o bloco dela no #agenda (canais-plan §9).
+  return (
+    <div className="bg-card-actions">
+      <button type="button" className="bg-btn" onClick={() => openChannel('agenda', sessionId)}>
+        Histórico
+      </button>
+    </div>
+  );
+}
+
+function AgendaList({ agenda }: { agenda: AgendaPage | null }) {
+  if (!agenda) return <div className="bg-state">Carregando a agenda…</div>;
+  if (!agenda.ligada) return <div className="bg-state">A agenda está desligada no core.</div>;
+  const finished = agenda.encerradas ?? [];
+  if (agenda.count === 0 && !finished.length) return <div className="bg-state">Nenhum agendamento ligado.</div>;
+  return (
+    <>
+      {agenda.pausado_global && <div className="bg-state bg-state-error">Agenda pausada: nada dispara até religar.</div>}
+      {agenda.count === 0 ? <div className="bg-state">Nenhum agendamento ligado.</div> : null}
+      {agenda.tarefas.map((item: AgendaItem) => (
+        <article key={item.id} className="bg-card">
+          <div className="bg-card-head">
+            <span className="bg-card-icon">
+              <ColumnIcon name="clock" />
+            </span>
+            <span className="bg-card-text">
+              <span className="bg-card-title">
+                {item.name}
+                {isNewResult(item.last_notified_at) ? <span className="bg-new">novo</span> : null}
+              </span>
+              <span className="bg-card-sub">
+                {item.descricao_horario}
+                {item.action_kind === 'prompt' ? (item.memory ? ' · memória ligada' : ' · sem memória') : ''}
+              </span>
+            </span>
+            <span className="bg-card-sub">{whenLabel(item.next_run_at)}</span>
+          </div>
+          <HistoryButton sessionId={item.session_id} />
+        </article>
+      ))}
+      {finished.length ? (
+        <>
+          <div className="bg-group">Encerradas</div>
+          {finished.map((item: AgendaFinishedItem) => (
+            <article key={item.id} className="bg-card bg-card-finished">
+              <div className="bg-card-head">
+                <span className="bg-card-icon">
+                  <ColumnIcon name="clock" />
+                </span>
+                <span className="bg-card-text">
+                  <span className="bg-card-title">
+                    {item.name}
+                    {isNewResult(item.last_notified_at) ? <span className="bg-new">novo</span> : null}
+                  </span>
+                  <span className="bg-card-sub">
+                    {item.state}
+                    {item.paused_reason && item.paused_reason !== 'pausada pelo usuário' ? ` · ${item.paused_reason}` : ''}
+                  </span>
+                </span>
+                {item.last_run_at ? (
+                  <span className="bg-card-sub" title="Última execução">
+                    {humanizeTime(item.last_run_at)}
+                  </span>
+                ) : null}
+              </div>
+              <HistoryButton sessionId={item.session_id} />
+            </article>
+          ))}
+        </>
+      ) : null}
+    </>
+  );
+}
+
 interface JobsColumnProps {
   /** Na janela média a coluna abre por cima do chat: aí ela tem o X. */
   onClose?: () => void;
@@ -218,6 +348,7 @@ export function JobsColumn({ onClose }: JobsColumnProps) {
     () => (currentSessionId ? jobs.filter((job) => job.session_id === currentSessionId) : []),
     [jobs, currentSessionId],
   );
+  const agenda = useAgenda(version);
   const shown = filter === 'open' ? openJobs : filter === 'session' ? hereJobs : jobs;
 
   const setFilter = (next: JobsColumnFilter) => {
@@ -239,7 +370,8 @@ export function JobsColumn({ onClose }: JobsColumnProps) {
 
   const filters: { id: JobsColumnFilter; label: string; count?: number }[] = [
     { id: 'open', label: 'Ativas', count: openJobs.length },
-    { id: 'session', label: 'Desta conversa', count: hereJobs.length },
+    { id: 'session', label: 'Conversa', count: hereJobs.length },
+    { id: 'scheduled', label: 'Agenda', count: agenda?.count },
     { id: 'all', label: 'Todas' },
   ];
 
@@ -289,7 +421,10 @@ export function JobsColumn({ onClose }: JobsColumnProps) {
       </div>
 
       <div className="bg-list">
-        {status === 'idle' || status === 'loading' ? (
+        <ReleasePending />
+        {filter === 'scheduled' ? (
+          <AgendaList agenda={agenda} />
+        ) : status === 'idle' || status === 'loading' ? (
           <div className="bg-state">Carregando as tarefas…</div>
         ) : status === 'error' ? (
           <div className="bg-state bg-state-error">

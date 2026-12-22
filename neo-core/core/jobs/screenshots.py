@@ -87,6 +87,9 @@ async def ingest_shots(
             "caption": str(shot.get("caption") or "print do browser")[:120],
             "kind": str(shot.get("kind") or "step"),
             "url": (str(shot.get("url")) if shot.get("url") else None),
+            # Onde o print mora na entrega: "bubble" ou "backstage" (o ⓘ). Quem
+            # decide é o runner; sem isto, o dispatcher aplica só o teto do balão.
+            **({"where": str(shot["where"])} if shot.get("where") else {}),
         })
     return out
 

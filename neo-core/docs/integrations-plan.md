@@ -115,7 +115,7 @@ estende a fundação e põe tools tipadas por cima.
 ┌─ Painel /integracoes ────────────────────────────────────────┐
 │  Aba "Conexões HTTP"      → o Service Gateway de hoje         │
 │  Aba "Contas conectadas"  → NOVO                              │
-│     google-drive · daniel@gmail.com     ativa    [reautorizar]│
+│     google-drive · conta7@example.com     ativa    [reautorizar]│
 │     google-drive · daniel@empresa.com   ativa    [desconectar]│
 └───────────────────────────────────────────────────────────────┘
                               │

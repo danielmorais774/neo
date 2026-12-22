@@ -39,6 +39,12 @@ def _quality_summary(quality: dict) -> dict:
     """Resumo leve da qualidade para a lista (o detalhe traz quality inteiro)."""
     if not quality:
         return {}
+    conferencia = quality.get("conferencia")
+    if conferencia:  # web_pesquisa; o resto do resumo é das pesquisas antigas
+        return {
+            "validation_passed": not conferencia.get("parcial") and not conferencia.get("falhou"),
+            "failures": len((conferencia.get("links") or {}).get("removidos") or []),
+        }
     rubric = quality.get("rubric") or {}
     scores = [v for v in rubric.values() if isinstance(v, (int, float))]
     validation = quality.get("validation") or {}

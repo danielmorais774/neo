@@ -1,7 +1,7 @@
 """Resolução determinística de caminho pelo registro de artefatos.
 
 Sessão 081cd1c3: o Neo baixou `nfse_marco.pdf` pelo navegador local e, no turno
-seguinte, o classificador montou `cat /Users/daniel/Downloads/nfse_marco.pdf`
+seguinte, o classificador montou `cat /Users/usuario/Downloads/nfse_marco.pdf`
 compondo "pasta do Contexto do Sistema" + "nome do histórico". Acertou por
 sorte — o navegador pode salvar em qualquer pasta, e o nome muda quando o
 download completa.
@@ -21,8 +21,8 @@ from core.tools.registry import ToolRegistry
 from modules.desktop.tools import DESKTOP_TOOLS
 from shared import IntentType
 
-REAL = "/Users/daniel/Documents/Fiscal/nfse_marco.pdf"
-COMPOSTO = "/Users/daniel/Downloads/nfse_marco.pdf"
+REAL = "/Users/usuario/Documents/Fiscal/nfse_marco.pdf"
+COMPOSTO = "/Users/usuario/Downloads/nfse_marco.pdf"
 REGISTRO = {"nfse_marco.pdf": REAL}
 
 
@@ -106,7 +106,7 @@ def test_registro_fundamenta_arquivo_que_o_usuario_nunca_citou() -> None:
 def test_arquivo_desconhecido_continua_forcando_plano() -> None:
     router = _router()
     decision = router._parse_classification(
-        _raw(raw_command="cat /Users/daniel/Downloads/boleto_abril.pdf"),
+        _raw(raw_command="cat /Users/usuario/Downloads/boleto_abril.pdf"),
         user_message="lê o arquivo e me diz o que tem",
         conversation_history=[],
         artifact_paths=REGISTRO,

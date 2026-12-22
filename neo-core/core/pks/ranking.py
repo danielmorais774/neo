@@ -199,7 +199,7 @@ _PATH = re.compile(r"(?:~|/)[\w.\-]+(?:/[\w.\-]+)+")
 def _mask(text: str | None) -> str:
     """Caminho e URL viram só o nome do arquivo/último pedaço.
 
-    "/Users/daniel/Downloads/NFSE_novembro.pdf" trazia "daniel" para a consulta,
+    "/Users/usuario/Downloads/NFSE_novembro.pdf" trazia "daniel" para a consulta,
     e o "Daniel Morais" (400 tokens) entrava no bloco de um pedido sobre nota
     fiscal.
     """

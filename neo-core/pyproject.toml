@@ -24,6 +24,7 @@ dependencies = [
     "motor>=3.3.0",
     "tiktoken>=0.7.0",
     "numpy>=1.26.0",
+    "pillow>=12.2.0",
     "sentence-transformers>=3.0",
     "pyyaml>=6.0",
     "trafilatura>=1.12",

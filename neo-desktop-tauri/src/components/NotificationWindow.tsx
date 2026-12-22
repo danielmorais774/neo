@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import NeoMark from './NeoMark';
 import './NotificationWindow.css';
 
 interface NotificationAction {
@@ -41,7 +42,6 @@ interface NeoNotificationPayload {
 }
 
 const KIND_ICON: Record<string, string> = {
-  approval_required: '🤖',
   mission_update: '💬',
   unsolicited_message: '📩',
   mission_started: '⚡',
@@ -248,7 +248,7 @@ export default function NotificationWindow() {
 
   if (!notif) return null;
 
-  const icon = KIND_ICON[notif.kind || ''] || '🔔';
+  const icon = notif.kind ? KIND_ICON[notif.kind] : undefined;
   const draftMessages = Array.isArray(notif.payload?.draft_messages)
     ? notif.payload.draft_messages.map(String).filter(Boolean)
     : [];
@@ -270,11 +270,15 @@ export default function NotificationWindow() {
         ×
       </button>
       <div className="macos-notification-icon">
-        <div className="icon-bubble">{icon}</div>
+        {icon && notif.kind === 'release_request'
+          ? <div className="icon-bubble">{icon}</div>
+          : <NeoMark size={40} />}
       </div>
       <div className="macos-notification-content">
         <div className="macos-notification-header">
-          <span className="macos-notification-app">Neo Assistant</span>
+          <span className="macos-notification-app">
+            Neo Assistant {notif.kind !== 'release_request' && icon && <span aria-hidden="true">{icon}</span>}
+          </span>
           <span className="macos-notification-time">agora</span>
         </div>
         <div className="macos-notification-title">{notif.title || 'Nova notificação'}</div>

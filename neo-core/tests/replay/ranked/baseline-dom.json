@@ -1,0 +1,501 @@
+{
+  "mode": "baseline",
+  "results": [
+    {
+      "scene": "S1",
+      "check": "organic_count",
+      "expected": 11,
+      "actual": 11,
+      "pass": true
+    },
+    {
+      "scene": "S1",
+      "check": "certain",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "S1",
+      "check": "organic_order",
+      "expected": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b",
+        "d",
+        "e",
+        "f"
+      ],
+      "actual": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b",
+        "d",
+        "e",
+        "f"
+      ],
+      "pass": true
+    },
+    {
+      "scene": "S1",
+      "check": "selected_sort",
+      "expected": "Preço crescente",
+      "actual": "Preço crescente",
+      "pass": true
+    },
+    {
+      "scene": "S1-page1",
+      "check": "organic_count",
+      "expected": 8,
+      "actual": 8,
+      "pass": true
+    },
+    {
+      "scene": "S1-page1",
+      "check": "certain",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "S1-page1",
+      "check": "organic_order",
+      "expected": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b"
+      ],
+      "actual": [
+        "accessory-0",
+        "accessory-1",
+        "accessory-2",
+        "accessory-3",
+        "accessory-4",
+        "accessory-5",
+        "a",
+        "b"
+      ],
+      "pass": true
+    },
+    {
+      "scene": "S1-page1",
+      "check": "selected_sort",
+      "expected": "Preço crescente",
+      "actual": "Preço crescente",
+      "pass": true
+    },
+    {
+      "scene": "S1-page1",
+      "check": "next",
+      "expected": "/ranked/list?sort=price&variant=paged&page=2",
+      "actual": "/ranked/list?sort=price&variant=paged&page=2",
+      "pass": true
+    },
+    {
+      "scene": "S1-page2",
+      "check": "organic_count",
+      "expected": 3,
+      "actual": 3,
+      "pass": true
+    },
+    {
+      "scene": "S1-page2",
+      "check": "certain",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "S1-page2",
+      "check": "organic_order",
+      "expected": [
+        "d",
+        "e",
+        "f"
+      ],
+      "actual": [
+        "d",
+        "e",
+        "f"
+      ],
+      "pass": true
+    },
+    {
+      "scene": "S1-page2",
+      "check": "selected_sort",
+      "expected": "Preço crescente",
+      "actual": "Preço crescente",
+      "pass": true
+    },
+    {
+      "scene": "S2-a",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-a.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-a.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-a",
+      "check": "pix_candidates",
+      "expected": [
+        "1.118,89"
+      ],
+      "actual": [
+        "1.118,89"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$1.118,89 a vista no pix"
+    },
+    {
+      "scene": "S2-b",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-b.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-b.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-b",
+      "check": "pix_candidates",
+      "expected": [
+        "1.169,10"
+      ],
+      "actual": [
+        "1.169,10"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$1.299,00 em 10 x por r$1.169,10 no pix (10%de desconto)"
+    },
+    {
+      "scene": "S2-c",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-c.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-c.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-c",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [],
+      "pass": true,
+      "rejections": [
+        "preco: valor não aparece no trecho vinculado"
+      ],
+      "normalized_offer": "r$949,905%off a vista no pix"
+    },
+    {
+      "scene": "S2-c",
+      "check": "centavos_not_glued_to_percent",
+      "expected": true,
+      "actual": false,
+      "pass": false
+    },
+    {
+      "scene": "S2-d",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-d.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-d.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-d",
+      "check": "sold_out_in_evidence",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "S2-e",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-e.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-e.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-e",
+      "check": "pix_candidates",
+      "expected": [
+        "1.199,00"
+      ],
+      "actual": [
+        "1.199,00"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$1.500,00 no pix r$1.199,00 no pix"
+    },
+    {
+      "scene": "S2-f",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-f.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-f.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-f",
+      "check": "pix_candidates",
+      "expected": [
+        "1.209,00"
+      ],
+      "actual": [
+        "1.209,00"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$1.209,00 no pix"
+    },
+    {
+      "scene": "S2-siblings",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-siblings.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-siblings.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-siblings",
+      "check": "pix_candidates",
+      "expected": [
+        "90,00"
+      ],
+      "actual": [
+        "90,00"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$90,00, com 10%de desconto ja aplicado, no pix"
+    },
+    {
+      "scene": "S2-digits",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-digits.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-digits.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-digits",
+      "check": "pix_candidates",
+      "expected": [
+        "1.118,89"
+      ],
+      "actual": [
+        "1.118,89"
+      ],
+      "pass": true,
+      "rejections": [],
+      "normalized_offer": "r$1.118,89 no pix"
+    },
+    {
+      "scene": "S2-percent",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-percent.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-percent.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-percent",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [],
+      "pass": true,
+      "rejections": [
+        "preco: valor não aparece no trecho vinculado"
+      ],
+      "normalized_offer": "r$949,905%off no pix"
+    },
+    {
+      "scene": "S2-percent",
+      "check": "centavos_not_glued_to_percent",
+      "expected": true,
+      "actual": false,
+      "pass": false
+    },
+    {
+      "scene": "S2-boleto",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-boleto.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-boleto.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-boleto",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [],
+      "pass": true,
+      "rejections": [
+        "preco: rótulo não aparece no trecho"
+      ],
+      "normalized_offer": "r$900,00 no boleto 5%off no pix"
+    },
+    {
+      "scene": "S2-offers",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-offers.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-offers.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-offers",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [
+        "899,00"
+      ],
+      "pass": false,
+      "rejections": [],
+      "normalized_offer": "vendedor a r$949,90 no cartao 5%off no pix vendedor b r$899,00 no pix"
+    },
+    {
+      "scene": "S2-ambiguous",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-ambiguous.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-ambiguous.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-ambiguous",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [
+        "1.000,00",
+        "1.100,00"
+      ],
+      "pass": false,
+      "rejections": [],
+      "normalized_offer": "r$1.000,00 no pix r$1.100,00 no pix"
+    },
+    {
+      "scene": "S2-announced",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-announced.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-announced.png",
+      "pass": true
+    },
+    {
+      "scene": "S2-announced",
+      "check": "pix_candidates",
+      "expected": [],
+      "actual": [
+        "949,90"
+      ],
+      "pass": false,
+      "rejections": [],
+      "normalized_offer": "r$949,90 com 5%de desconto no pix"
+    },
+    {
+      "scene": "S3",
+      "check": "title_in_evidence",
+      "expected": true,
+      "actual": false,
+      "pass": false
+    },
+    {
+      "scene": "S3",
+      "check": "owned_image",
+      "expected": "http://127.0.0.1:18765/image/ranked-a.png",
+      "actual": "http://127.0.0.1:18765/image/ranked-a.png",
+      "pass": true
+    },
+    {
+      "scene": "S3",
+      "check": "pix_candidates",
+      "expected": [
+        "1.118,89"
+      ],
+      "actual": [],
+      "pass": false,
+      "rejections": [
+        "preco: trecho ausente da leitura atual"
+      ],
+      "normalized_offer": "r$1.118,89 a vista no pix"
+    },
+    {
+      "scene": "R1-0",
+      "check": "restrictions",
+      "expected": [],
+      "actual": [
+        "não comprar",
+        "somente leitura",
+        "conferir na página",
+        "loja.test",
+        "disponível"
+      ],
+      "pass": false
+    },
+    {
+      "scene": "R1-1",
+      "check": "restrictions",
+      "expected": [
+        "SSD NVMe",
+        "1 TB",
+        "somente leitura de 7000 MB/s",
+        "verificar compatibilidade com AM5",
+        "não comprar SSD SATA"
+      ],
+      "actual": [
+        "SSD NVMe",
+        "1 TB",
+        "somente leitura de 7000 MB/s",
+        "verificar compatibilidade com AM5",
+        "não comprar SSD SATA"
+      ],
+      "pass": true
+    },
+    {
+      "scene": "R4-closed-reused",
+      "check": "other_item_preserved",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "R4-closed-reused",
+      "check": "closed_reading_retained",
+      "expected": true,
+      "actual": false,
+      "pass": false
+    },
+    {
+      "scene": "R4-closed-reused",
+      "check": "duplicate_note_idempotent",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "R4-expired",
+      "check": "other_item_preserved",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "scene": "R4-expired",
+      "check": "expired_requires_reread",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    }
+  ],
+  "passed": 42,
+  "failed": 9,
+  "request_to_visible_s": null,
+  "model_used": false
+}

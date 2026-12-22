@@ -48,7 +48,7 @@ def _plano(texto: str) -> str:
 def valores_afirmados(resposta: str) -> list[str]:
     """Valores concretos que a resposta destaca: identificador com número ou nome próprio.
 
-    "R.A. **12345678-9**", "**Carlos Daniel Morais**", "**29/11/2026 até 23:59**"
+    "R.A. **12345678-9**", "**Maria Souza Lima**", "**29/11/2026 até 23:59**"
     entram; "**Cabeçalho**", "**As 10 questões**", "`questoes_preenchido.docx`",
     "`[ X ]`" não — palavra solta, contagem e nome de arquivo não são o conteúdo.
     """

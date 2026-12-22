@@ -169,6 +169,11 @@ pub fn hostname() -> Option<String> {
 /// Modelo do hardware ("MacBookPro18,3"). Diferente do `metadata["model"]` que
 /// o gRPC carrega — aquele é o modelo do LLM, não da máquina.
 pub fn hardware_model() -> String {
+    static MODEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MODEL.get_or_init(detect_hardware_model).clone()
+}
+
+fn detect_hardware_model() -> String {
     #[cfg(target_os = "macos")]
     {
         if let Ok(output) = std::process::Command::new("sysctl")

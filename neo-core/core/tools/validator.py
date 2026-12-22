@@ -56,8 +56,11 @@ class ToolValidator:
             errors.append(f"Parâmetros desconhecidos: {', '.join(extra_params)}")
 
         if errors:
+            # Os erros vão no TEXTO: quem devolve ao modelo usa `str(e)`, e só o
+            # título não diz o que corrigir. Na régua da busca rápida (C5, 10/12) o
+            # modelo mandou `recency: "year"` duas vezes e a guarda encerrou o turno.
             raise ToolValidationError(
-                f"Erros de validação na tool '{tool.name}'",
+                f"Erros de validação na tool '{tool.name}': " + "; ".join(errors),
                 details={"tool": tool.name, "errors": errors},
             )
 

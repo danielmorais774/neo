@@ -118,7 +118,10 @@ def test_a_ferramenta_oferece_o_then():
 
     tool = next(t for t in JOB_TOOLS if t.name == "browser_local_task")
     assert "then" in tool.parameters
-    assert "qual compensa mais" in tool.parameters["then"].description
+    descricao = tool.parameters["then"].description
+    # É para TRABALHO: o relato já chega sozinho na entrega (fai_20261203_aj4n).
+    assert "TRABALHO" in descricao and "file_save" in descricao
+    assert "não use `then` só para relatar" in descricao
 
 
 # ── o bloco [[HANDOFF:continuar]] escrito pelo cérebro (session-bd44cc03) ──────

@@ -1,4 +1,33 @@
-# neo_wake — wake word local pela sua voz (few-shot)
+# Wake word local no Neo Desktop
+
+## Piloto Axios com LiveKit
+
+Treine o `axios.onnx` conforme a F1 do [plano Axios](../../../neo-core/docs/wake-word-axios-livekit-plan.md#f1--treino-e-calibração). Coloque o modelo em `sidecar/wake/models/axios.onnx` ou indique seu caminho absoluto em `NEO_WAKE_LIVEKIT_MODEL`. A aba `/wake` do Neo Panel grava o roteiro em voz real. **Baixar sessão** exporta um `.tar` com o manifesto e todos os WAVs. Extraia o conteúdo na mesma pasta antes de medir.
+
+```sh
+cd neo-desktop-tauri
+./sidecar/wake/setup-livekit.sh
+NEO_WAKE_ENABLED=1 NEO_WAKE_ENGINE=livekit npx tauri dev
+```
+
+Abra **Configurações → Palavra de despertar → Testar reconhecimento**, inicie o teste e diga “Axios” e “acesso”. O piloto registra detecções sem abrir o Modo Live. O log `[Wake]` mostra o motor, a entrada e os disparos. Depois do aceite descrito no plano, `NEO_WAKE_LIVEKIT_ACTIVATE=1` permite abrir o Live por voz. Para usar o detector anterior, inicie sem `NEO_WAKE_ENGINE=livekit`.
+
+O sidecar LiveKit usa Python 3.11 e abre o microfone uma vez. Quando há referências de interrupção cadastradas, ele passa PCM ao processo que roda EfficientWord-Net no ambiente original `.venv-eff`. Ajuste `NEO_WAKE_STOP_PYTHON` se esse ambiente estiver em outro caminho. O desktop pareado busca somente a política de wake no core. Em caso de indisponibilidade, usa a última política válida ou o padrão local. A inferência roda no Mac.
+
+Para comparar o áudio do painel com o caminho nativo, use o mesmo microfone e repita um manifesto. Para calibrar, examine vários limiares. Na validação, use o limiar já escolhido e o áudio contínuo reservado. WAVs externos precisam ser PCM 16-bit mono a 16 kHz.
+
+```sh
+cd neo-desktop-tauri/sidecar/wake
+.venv-livekit/bin/python record_dataset.py --from-manifest /caminho/axios-rodada.json --output /caminho/amostras-nativas
+.venv-livekit/bin/python bench_wake.py --model models/axios.onnx --split calibracao \
+  --threshold .35 .5 .65 --manifest /caminho/axios-rodada.json --negative /caminho/audio-continuo
+.venv-eff/bin/python bench_wake.py --engine openwakeword --model models/ei_neo.onnx --split calibracao \
+  --threshold .6 --frames 1 --manifest /caminho/axios-rodada.json --negative /caminho/audio-continuo
+```
+
+Na linha de base, ajuste `--threshold`, `--frames` e `--cooldown-ms` para refletir o processo atual. Além do roteiro do painel, passe gravações de “Ei Neo” com `--positive` para medir o gatilho antigo em mais condições. O relatório fornece o hash do modelo, o recall por limiar e os falsos disparos por hora do áudio contínuo. O teste no desktop mede latência, TTS e a abertura do Live.
+
+## Cadastro few-shot e interrupção por voz
 
 Detector de palavra-de-despertar do Neo Desktop. Roda **no Mac**, na CPU,
 **offline** — independe do PC gamer e da rede. É o **Estágio 1** do Modo Live:
@@ -30,11 +59,9 @@ cd sidecar/wake
 
 ## Como usar
 
-1. App → **Configurações → Palavra de despertar**.
-2. Digite o rótulo (ex.: "Ei Neo"), clique no mic e fale a frase. Repita até
-   ter **≥ 4 amostras** (requisito do EfficientWord-Net).
-3. **Gerar referência** (enroll) → ativa o detector.
-4. Ligue o toggle. Fale a frase → o Modo Live acende.
+1. Abra **Configurações → Palavra de despertar → Configurar interrupção por voz**.
+2. Clique em **Gravar amostra** e diga “pare”. Repita até completar a contagem exibida.
+3. Clique em **Ativar** na frase cadastrada. Com a escuta local ligada, diga “pare” durante uma resposta do Modo Live.
 
 ## Arquivos
 

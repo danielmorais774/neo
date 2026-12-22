@@ -1,3 +1,4 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useState } from 'react'
 
 interface DeviceInfo {
@@ -268,7 +269,7 @@ function DeviceModal({ device, onClose }: { device: DeviceInfo; onClose: () => v
         })),
       };
 
-      const response = await fetch('http://127.0.0.1:8000/api/v1/debug/test-notification', {
+      const response = await fetch(`${CORE_BASE}/api/v1/debug/test-notification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -766,7 +767,7 @@ function PairingCodeCard({ devices }: { devices: DeviceInfo[] }) {
     try {
       const query = userId.trim() ? `?user_id=${encodeURIComponent(userId.trim())}` : '';
       const response = await fetch(
-        `http://127.0.0.1:8000/api/v1/devices/pairing-code${query}`,
+        `${CORE_BASE}/api/v1/devices/pairing-code${query}`,
         { method: 'POST' },
       );
       if (!response.ok) {
@@ -870,7 +871,7 @@ function RemoveDeviceButton({ device, onRemoved }: { device: DeviceInfo; onRemov
     setBusy(true);
     try {
       const r = await fetch(
-        `http://127.0.0.1:8000/api/v1/devices/${encodeURIComponent(device.device_id)}`,
+        `${CORE_BASE}/api/v1/devices/${encodeURIComponent(device.device_id)}`,
         { method: 'DELETE' },
       );
       if (r.ok) onRemoved();
@@ -899,7 +900,7 @@ export default function ConnectedDevicesPanel() {
 
   const fetchDevices = async () => {
     try {
-      const response = await fetch('http://127.0.0.1:8000/api/v1/devices');
+      const response = await fetch(`${CORE_BASE}/api/v1/devices`);
       if (response.ok) {
         const data = await response.json();
         setDevices(data.devices || []);

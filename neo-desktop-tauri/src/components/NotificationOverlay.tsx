@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { NeoNotification } from '../types/electron';
+import NeoMark from './NeoMark';
 import './NotificationOverlay.css';
 
 interface ToastItem {
@@ -12,7 +13,6 @@ interface NotificationOverlayProps {
 }
 
 const KIND_ICON: Record<string, string> = {
-  approval_required: '🤖',
   mission_update: '💬',
   unsolicited_message: '📩',
   mission_started: '⚡',
@@ -58,7 +58,7 @@ export default function NotificationOverlay({ onReply }: NotificationOverlayProp
   return (
     <div className="notification-overlay" role="region" aria-label="Notificações">
       {toasts.map(({ notification }) => {
-        const icon = KIND_ICON[notification.kind] || '🔔';
+        const icon = KIND_ICON[notification.kind];
         const isReplyable =
           notification.kind === 'mission_update' ||
           notification.kind === 'unsolicited_message';
@@ -68,7 +68,7 @@ export default function NotificationOverlay({ onReply }: NotificationOverlayProp
             className={`notification-card kind-${notification.kind}`}
             role="alert"
           >
-            <div className="notification-icon">{icon}</div>
+            <div className="notification-icon">{icon || <NeoMark size={28} />}</div>
             <div className="notification-content">
               <div className="notification-title">{notification.title}</div>
               <div className="notification-body">{notification.description}</div>

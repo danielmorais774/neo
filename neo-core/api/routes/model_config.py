@@ -45,6 +45,9 @@ class ModelConfigUpdate(BaseModel):
 
     provider: str = Field(..., description="LLM provider, e.g. 'deepseek', 'groq', 'openai'")
     model: str = Field(..., min_length=1, description="Model id for that provider")
+    raciocinio: str | None = Field(
+        default=None, description="desligado | teto | livre (só nos slots que oferecem)"
+    )
 
 
 def _available_providers() -> list[str]:
@@ -61,6 +64,11 @@ async def get_model_config_catalog() -> dict:
     """Return every role's active provider/model plus the provider catalog for the UI."""
     if _db is None:
         raise HTTPException(status_code=503, detail="Service not ready")
+    # A marca "lê imagem" decide o que os slots de visão oferecem: confere com o
+    # OpenRouter antes de montar a lista (cacheado; nunca levanta).
+    from modules.llm_catalog import store as catalog_store
+
+    await catalog_store.sincronizar_visao(_db, _llm_router)
     current = await get_all_configs(_db)
     return build_catalog(_available_providers(), current)
 
@@ -121,6 +129,6 @@ async def update_model_config(role: str, payload: ModelConfigUpdate) -> dict:
             ),
         )
 
-    await set_model_config(_db, role, provider, payload.model)
+    await set_model_config(_db, role, provider, payload.model, raciocinio=payload.raciocinio)
     current = await get_all_configs(_db)
     return build_catalog(available, current)

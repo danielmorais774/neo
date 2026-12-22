@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Neo Music Bridge",
-  "version": "1.4.0",
-  "description": "Ponte enxuta entre o Neo Desktop e o navegador: reporta abas de música (YouTube/Spotify) e executa o comando de play vindo do Neo.",
+  "version": "1.5.0",
+  "description": "Ponte entre o Neo e o navegador: reporta abas de música (YouTube/Spotify), executa os comandos do Neo e toca playlists sozinha, com um chip de controle na guia.",
   "permissions": [
     "storage",
     "tabs",

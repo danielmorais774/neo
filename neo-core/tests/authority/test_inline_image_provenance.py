@@ -43,7 +43,7 @@ def test_legenda_vira_aviso_em_vez_de_sumir_calado():
 
 def test_caminho_local_e_file_id_nao_sao_checados():
     """Quem resolve esses é o cliente, lendo disco/File Store — sem terceiro."""
-    texto = "[[IMAGE:/Users/daniel/Downloads/foto.png]] e [[IMAGE:file:abc123]]"
+    texto = "[[IMAGE:/Users/usuario/Downloads/foto.png]] e [[IMAGE:file:abc123]]"
     saneado, recusadas = check_inline_images(texto, _com_foto())
     assert saneado == texto and recusadas == []
 

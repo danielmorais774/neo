@@ -2,15 +2,18 @@
 // pela coluna Conversas do chat largo (ConversationsPanel). As classes são as da
 // gaveta (SessionsSidebar.css); a coluna só acrescenta grupos e o selo.
 //
-// Botão direito num item abre o menu de "Apagar conversa" (SessionDelete.tsx). O
-// que vem depois de apagar mora aqui, igual nas duas vistas: a conversa sai da
-// lista das colunas e, se era a aberta, o chat vai para uma conversa nova.
+// Botão direito num item abre o menu de "Copiar ID"/"Apagar conversa"
+// (SessionDelete.tsx). O que vem depois de apagar mora aqui, igual nas duas
+// vistas: a conversa sai da lista das colunas e, se era a aberta, o chat vai
+// para uma conversa nova.
 
 import { useCallback, useState, type MouseEvent, type ReactNode } from 'react';
 import type { SessionWithHumanizedTime } from '../hooks/useSessionManagement';
 import { forgetSession } from '../hooks/useSessionsList';
 import { startNewChat } from '../lib/activeSession';
+import { clearSessionUnread, useUnreadSessions } from '../lib/unreadSessions';
 import { DeleteSessionDialog, SessionContextMenu } from './SessionDelete';
+import './SessionsSidebar.css';
 
 export interface SessionGroup {
   label: string;
@@ -51,6 +54,9 @@ export function SessionsList({
   const [menu, setMenu] = useState<{ session: SessionWithHumanizedTime; x: number; y: number } | null>(null);
   const [toDelete, setToDelete] = useState<SessionWithHumanizedTime | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  // Resultado que chegou com outra conversa aberta (regra da bolha): fica marcado
+  // aqui até ele abrir a conversa (o ChatPage limpa ao abrir).
+  const unread = useUnreadSessions();
 
   const openMenu = (event: MouseEvent<HTMLButtonElement>, session: SessionWithHumanizedTime) => {
     event.preventDefault();
@@ -69,6 +75,7 @@ export function SessionsList({
   const handleDeleted = (sessionId: string) => {
     setToDelete(null);
     forgetSession(sessionId);
+    clearSessionUnread(sessionId);
     if (sessionId === currentSessionId) startNewChat();
     onDeleted?.(sessionId);
   };
@@ -78,12 +85,24 @@ export function SessionsList({
   const renderItem = (session: SessionWithHumanizedTime) => {
     const isCurrent = session.session_id === currentSessionId;
     const title = <span className="session-title">{session.title || 'Conversa sem título'}</span>;
-    const badge = renderBadge?.(session.session_id);
+    const isUnread = !isCurrent && unread.has(session.session_id);
+    const jobsBadge = renderBadge?.(session.session_id);
+    const badge =
+      isUnread || jobsBadge ? (
+        <>
+          {isUnread && (
+            <span className="session-unread" title="Mensagem nova que chegou com outra conversa aberta">
+              novo
+            </span>
+          )}
+          {jobsBadge}
+        </>
+      ) : null;
     return (
       <button
         key={session.session_id}
         type="button"
-        className={`session-item${isCurrent ? ' current' : ''}${menu?.session.session_id === session.session_id ? ' menu-open' : ''}`}
+        className={`session-item${isCurrent ? ' current' : ''}${isUnread ? ' unread' : ''}${menu?.session.session_id === session.session_id ? ' menu-open' : ''}`}
         onClick={() => onSelect(session.session_id)}
         onContextMenu={(event) => openMenu(event, session)}
         title={session.title ?? undefined}
@@ -135,6 +154,7 @@ export function SessionsList({
           x={menu.x}
           y={menu.y}
           onClose={closeMenu}
+          sessionId={menu.session.session_id}
           onDelete={() => {
             setToDelete(menu.session);
             setMenu(null);

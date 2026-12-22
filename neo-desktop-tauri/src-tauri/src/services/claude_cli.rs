@@ -254,7 +254,7 @@ fn conferir_pasta_pedida(pedida: &str) -> Value {
 
 fn pasta_das_rodadas() -> Result<PathBuf, String> {
     let base = dirs::data_dir().ok_or("sem pasta de dados do app")?;
-    let pasta = base.join("neo-desktop").join("claude-runs");
+    let pasta = base.join(crate::profile::STORAGE_DIR).join("claude-runs");
     fs::create_dir_all(&pasta).map_err(|e| format!("não criei {}: {}", pasta.display(), e))?;
     Ok(pasta)
 }
@@ -375,19 +375,31 @@ fn guardar_confirmada(tarefa: &str) {
     }
 }
 
+/// O texto do diálogo. `restrito` = a tarefa vem de um PAPEL com ferramentas fixas
+/// (`acceptEdits` + `--allowedTools`), e aí "modo automático" seria mentira: o que
+/// não está na lista é negado, e o que decide é a lista, não o julgamento do Claude.
+fn texto_da_confirmacao(pasta: &str, objetivo: &str, restrito: bool) -> String {
+    let objetivo: String = objetivo.chars().take(500).collect();
+    let regra = if restrito {
+        "Ele usa a sua conta do Claude, só com as ferramentas que o Neo liberou para esta \
+         tarefa (editar o código desta pasta e rodar testes, git e gh). O que não está na \
+         lista é negado, e merge e revisão não estão nela."
+    } else {
+        "Ele usa a sua conta do Claude, no modo automático: o que for seguro ele \
+         faz sozinho, e o que for arriscado volta para você como pergunta no chat."
+    };
+    format!(
+        "O Neo quer que o Claude Code trabalhe nesta pasta:\n{}\n\nTarefa: {}\n\n{}",
+        pasta, objetivo, regra
+    )
+}
+
 /// Diálogo nativo: quem decide é quem está na frente da máquina (o mesmo padrão
 /// de desligar/suspender no `websocket.rs`).
-async fn confirmar(app: &AppHandle, pasta: &Path, objetivo: &str) -> bool {
+async fn confirmar(app: &AppHandle, pasta: &Path, objetivo: &str, restrito: bool) -> bool {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-    let objetivo: String = objetivo.chars().take(500).collect();
-    let corpo = format!(
-        "O Neo quer que o Claude Code trabalhe nesta pasta:\n{}\n\nTarefa: {}\n\n\
-         Ele usa a sua conta do Claude, no modo automático: o que for seguro ele \
-         faz sozinho, e o que for arriscado volta para você como pergunta no chat.",
-        pasta.display(),
-        objetivo
-    );
+    let corpo = texto_da_confirmacao(&pasta.display().to_string(), objetivo, restrito);
     trazer_para_a_frente(app, &pasta.display().to_string());
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -455,7 +467,9 @@ async fn start(app: &AppHandle, args: &Value) -> Result<Value, String> {
     if !confirmadas().contains(&tarefa) {
         let objetivo = pedido.get("objetivo").and_then(Value::as_str).unwrap_or("");
         let inicio = Instant::now();
-        if !confirmar(app, &pasta, objetivo).await {
+        let restrito = valor_da_flag(&flags, "--permission-mode").as_deref() == Some("acceptEdits")
+            && flags.iter().any(|f| f == "--allowedTools");
+        if !confirmar(app, &pasta, objetivo, restrito).await {
             return Err(format!("{} o Daniel recusou no Mac", RECUSADO));
         }
         if inicio.elapsed() > CONFIRMACAO_VALE {
@@ -977,6 +991,17 @@ mod tests {
         ]))
         .unwrap();
         assert!(ok.iter().any(|f| f == "--strict-mcp-config"));
+    }
+
+    #[test]
+    fn dialogo_de_papel_restrito_nao_diz_modo_automatico() {
+        let papel = texto_da_confirmacao("/p", "Corrigir um chamado", true);
+        assert!(papel.contains("só com as ferramentas que o Neo liberou"));
+        assert!(!papel.contains("modo automático"));
+        let comum = texto_da_confirmacao("/p", "Faça x", false);
+        assert!(comum.contains("modo automático"));
+        let longo = texto_da_confirmacao("/p", &"x".repeat(900), true);
+        assert!(longo.matches('x').count() == 500);
     }
 
     #[test]

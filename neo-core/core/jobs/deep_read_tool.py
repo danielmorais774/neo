@@ -86,7 +86,7 @@ def _qkey(question: str) -> str:
 
 
 def _tail(path: str) -> str:
-    """Caminho sem a raiz do usuário: ``~/Documents/x`` e ``/Users/daniel/Documents/x`` batem."""
+    """Caminho sem a raiz do usuário: ``~/Documents/x`` e ``/Users/usuario/Documents/x`` batem."""
     limpo = str(path or "").strip().strip("\"'").rstrip("/.,;:)")
     return re.sub(r"^(?:~|/Users/[^/]+|/home/[^/]+)", "", limpo).rstrip("/")
 
@@ -294,6 +294,9 @@ class DeepReadEnqueuer:
         then = str(args.get("then") or "").strip()
         if then:
             spec["then"] = then[:4000]
+            from core.jobs.manager import guardar_pedido_da_continuacao
+
+            guardar_pedido_da_continuacao(spec, self.user_message)
 
         rotulo = "Leitura (ampliada)" if base is not None else "Leitura"
         job = await self.db.create_agent_job(

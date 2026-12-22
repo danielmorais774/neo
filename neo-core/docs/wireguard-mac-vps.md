@@ -6,7 +6,7 @@ Desde 20/11/2026, o Mac fala com o neo-core da VPS por WireGuard. Isso substitui
 
 | Ponta | IP no túnel | Onde está a configuração |
 |---|---|---|
-| VPS Contabo `178.18.241.170` | `10.66.66.1` (interface `wg0`, UDP 51820) | `/etc/wireguard/wg0.conf` |
+| VPS Contabo `192.0.2.10` | `10.66.66.1` (interface `wg0`, UDP 51820) | `/etc/wireguard/wg0.conf` |
 | iPhone | `10.66.66.2` (peer `celular`) | app WireGuard; cópia em `~/Downloads/wg-celular.conf` e QR em `wg-celular.png` |
 | Mac | `10.66.66.3` (peer `mac`) | WireGuard.app, túnel `neo-vps`; a chave privada fica só no Keychain |
 
@@ -37,8 +37,8 @@ do Docker (`/etc/systemd/system/docker.service.d/zion-7077.conf`) barra no `DOCK
 que não entra pela `wg0`. Ver `zion-integracao-plan.md`.
 
 Fora do túnel:
-- **pontuax-redis** (6379): é de outro projeto e usa o ZeroTier.
-- **neo-voice**: o desktop e o painel usam o da LAN (`192.168.4.210:5002`), não o da VPS.
+- **redis-externo** (6379): é de outro projeto e usa o ZeroTier.
+- **neo-voice**: a instância da VPS também fica acessível pelo túnel em `10.66.66.1:5002`.
 - **Home Assistant e Portainer**: escutam em todos os IPs da VPS. Pelo túnel, abra direto `http://10.66.66.1:8123` e `:9000`. No IP público, o firewall da Contabo barra os dois.
 
 O neo-core usa o IP do cliente só em log (`api/auth/principal.py`, `api/routes/auth.py`). A origem passou a ser `10.66.66.3` em vez do gateway do Docker, e nada depende disso.
@@ -48,12 +48,13 @@ O neo-core usa o IP do cliente só em log (`api/auth/principal.py`, `api/routes/
 **VPS**
 - `/etc/wireguard/wg0.conf` (backup em `wg0.conf.bak-20261120`). Além dos dois peers, tem um `PostUp` que descarta, na tabela `raw`, qualquer pacote que chegue pela `eth0` com destino `10.66.66.0/24`. O DNAT do Docker para `10.66.66.1` aceitaria um pacote forjado que viesse por fora; com essa regra, só o que sai do túnel alcança o postgres.
 - `/etc/systemd/system/docker.service.d/after-wg.conf`: o Docker só sobe depois do `wg-quick@wg0`. Sem isso, a publicação em `10.66.66.1` falha no boot ("cannot assign requested address") e o neo-core não volta depois de um reboot.
-- `docker-compose.override.yml` na raiz do monorepo. Fica fora do git (a lista de permitidos do `.gitignore` já o ignora), e o Mutagen o leva para a VPS. Ele **soma** `10.66.66.1` às portas `127.0.0.1` do compose base: neo-core 8000 e 50051, neo-postgres 5434. O `127.0.0.1` continua lá, então um túnel SSH ainda funciona como plano B.
+- `docker-compose.override.yml` na raiz do monorepo. Fica fora do git (a lista de permitidos do `.gitignore` já o ignora), e o Mutagen o leva para a VPS. Ele **soma** `10.66.66.1` às portas `127.0.0.1` do compose base: neo-core 8000 e 50051, neo-postgres 5434 e neo-voice 5002. O `127.0.0.1` continua lá, então um túnel SSH ainda funciona como plano B.
 - **Firewall da Contabo** (no painel, fora da VPS): tem uma regra de entrada liberando UDP 51820. Ver a seção abaixo.
 
 **Mac**
 - WireGuard.app, túnel `neo-vps`, com `PersistentKeepalive = 25`.
-- `~/Library/LaunchAgents/dev.neo.wg-fwd.{8000,50051,5434}.plist`: um `socat` por porta (instalado pelo Homebrew), com `KeepAlive`, escutando só em `127.0.0.1`, com `connect-timeout=5`. Log em `~/Library/Logs/neo-wg-fwd-<porta>.log`.
+- `~/Library/LaunchAgents/dev.neo.wg-fwd.{8000,50051,5434}.plist`: um `socat` por porta (instalado pelo Homebrew), com `KeepAlive`, escutando só em `127.0.0.1`, com `connect-timeout=5` e `backlog=128`. Log em `~/Library/Logs/neo-wg-fwd-<porta>.log`.
+  - O `backlog` é obrigatório. O padrão do `socat` é 5, e uma rajada de conexões novas perde o excedente com "connection reset by peer" sem nada no log dele. Medido em 02/12/2026 com 40 downloads juntos: 7 deram certo com 5, todos com 128. Para conferir: `netstat -Lan -p tcp | grep 127.0.0.1` (o terceiro número é o limite).
 
 ## A pegadinha: o firewall da Contabo
 
@@ -82,7 +83,7 @@ Desligue o `neo-vps` no WireGuard.app, rode `launchctl bootout gui/$(id -u)/dev.
 
 1. Gere o par de chaves no próprio aparelho (no app WireGuard, "Add empty tunnel").
 2. Acrescente um `[Peer]` no `wg0.conf` com `AllowedIPs = 10.66.66.N/32` e rode `wg syncconf wg0 <(wg-quick strip wg0)`. Isso não derruba os outros peers.
-3. No aparelho, use `Endpoint = 178.18.241.170:51820`, `AllowedIPs = 10.66.66.0/24` e `PersistentKeepalive = 25`.
+3. No aparelho, use `Endpoint = 192.0.2.10:51820`, `AllowedIPs = 10.66.66.0/24` e `PersistentKeepalive = 25`.
 
 ## Pendências
 

@@ -60,7 +60,7 @@ class WhatsAppGatewayClient:
                     data = response.json()
                     return data["message_id"]
                 if response.status_code < 500:
-                    logger.warning({response.status_code, payload}, "Gateway reject, no retry")
+                    logger.warning("Gateway reject, no retry (HTTP %s)", response.status_code)
                     raise ValueError(f"Gateway rejected ({response.status_code}): {response.text}")
                 # 5xx — retry
                 last_error = Exception(f"Gateway 5xx: {response.status_code}")

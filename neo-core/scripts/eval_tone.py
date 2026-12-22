@@ -116,10 +116,10 @@ def _check_offline(scenario: dict, register: Register, composed: str) -> list[st
 
 async def _run_live(scenario: dict, composed: str) -> list[str]:
     """Chama o modelo real + LLM-judge. Falha do judge = lista de motivos."""
-    from core.llm.router import LLMRouter
+    from modules.llm_catalog.store import roteador_como_o_servidor
     from shared import Message, MessageRole
 
-    router = LLMRouter()
+    router, _ = await roteador_como_o_servidor()
     if not router.list_available_providers():
         return ["--live: nenhum provider LLM configurado (rode na VPS ou exporte as chaves)"]
 

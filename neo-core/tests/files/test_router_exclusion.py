@@ -34,7 +34,7 @@ def test_agent_owned_prefixes_still_excluded():
 
 def test_router_prompt_forbids_treating_attachment_as_local_file():
     """Bug de prod (session a65830cf): o follow-up "de qual instituição de ensino?"
-    virou CLIENT_TOOL read_file num path INVENTADO (/Users/daniel/Downloads/form.html,
+    virou CLIENT_TOOL read_file num path INVENTADO (/Users/usuario/Downloads/form.html,
     que não existe). Excluir as file_* da palette não basta — o classificador ainda
     tinha read_file e um nome de arquivo no histórico.
     """

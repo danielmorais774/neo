@@ -6,10 +6,15 @@ written from real connection metadata, never transcribed by an LLM.
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
+import grpc_server
+import neo_desktop_pb2
 from core.pks.writer import PKSWriter
 from modules.desktop.ai_service import AIService
 
@@ -50,6 +55,52 @@ def test_device_context_excludes_llm_model():
 def test_device_context_empty_without_identity():
     assert AIService._build_current_device_context({}) == ""
     assert AIService._build_current_device_context({"os_platform": "macos"}) == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reported_device,expected_hardware,expected_version",
+    [
+        ({"hardware_model": "Mac14,2", "device_client_version": "0.1.0"}, "Mac14,2", "0.1.0"),
+        ({}, None, None),
+    ],
+)
+async def test_tauri_chat_registers_only_device_metadata(
+    monkeypatch, reported_device, expected_hardware, expected_version,
+):
+    device_id = str(uuid4())
+    user_id = uuid4()
+    monkeypatch.setattr(grpc_server, "_grpc_device_owner", AsyncMock(return_value=(True, user_id)))
+    registry = grpc_server.ConnectedDevicesRegistry()
+    monkeypatch.setattr(grpc_server, "_connected_devices", registry)
+    monkeypatch.setattr("core.attention.release.spawn", Mock())
+
+    async def empty_turn(**kwargs):
+        assert kwargs["metadata"]["model"] == "provider/chat-model"
+        for response in ():
+            yield response
+
+    db = SimpleNamespace(upsert_connected_device=AsyncMock(), mark_device_offline=AsyncMock())
+    servicer = grpc_server.NeoDesktopServicer(SimpleNamespace(db=db, process_user_input=empty_turn))
+
+    async def requests():
+        yield neo_desktop_pb2.DesktopMessage(
+            session_id=str(uuid4()),
+            user_input=neo_desktop_pb2.UserInput(message="Olá", metadata={
+                "device_id": device_id,
+                "client": "neo-desktop-tauri",
+                "model": "provider/chat-model",
+                **reported_device,
+            }),
+        )
+
+    assert [reply async for reply in servicer.ExecuteTask(requests(), None)] == []
+    await asyncio.sleep(0)
+    db.upsert_connected_device.assert_awaited_once()
+    recorded = db.upsert_connected_device.await_args.kwargs
+    assert recorded["model"] == expected_hardware
+    assert recorded["client_version"] == expected_version
+    assert registry.get(device_id)["model"] == (expected_hardware or "unknown")
 
 
 # ── Deterministic writer ───────────────────────────────────────────────────────

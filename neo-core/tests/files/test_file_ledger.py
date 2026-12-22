@@ -17,9 +17,9 @@ CONC = "conclusao-custos-regulacao-metas.md"
 A = "414166c4-a33e-4cb8-8f9d-68dbc7bf4862"
 L = "6b22eab5-fe16-4a4d-a65f-1131e7c65ef7"
 B = "a6be6066-17ce-4fdd-805f-fd246ab2728b"
-DESK = f"/Users/daniel/Desktop/{CONC}"
-TESTE = f"/Users/daniel/Desktop/teste-de-analise/{CONC}"
-CHARLIE_HOST = "/Users/daniel/Documents/analises/relatorios-anuais-2026/Relatorio_Charlie.pdf"
+DESK = f"/Users/usuario/Desktop/{CONC}"
+TESTE = f"/Users/usuario/Desktop/teste-de-analise/{CONC}"
+CHARLIE_HOST = "/Users/usuario/Documents/analises/relatorios-anuais-2026/Relatorio_Charlie.pdf"
 
 
 class _Ledger:

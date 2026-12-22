@@ -85,7 +85,7 @@ async def test_caminho_do_disco_do_usuario_e_recusado_na_hora(ws):
     db = _FakeDB()
     out = await _call(
         _executor(db, _PathSandbox(ws)),
-        files=["/Users/daniel/Documents/analises/relatorios-anuais-2026/Relatorio_Foxtrot.pdf"],
+        files=["/Users/usuario/Documents/analises/relatorios-anuais-2026/Relatorio_Foxtrot.pdf"],
         questions=["regulação"], goal="x", title="x",
     )
     assert out["ok"] is False and not db.jobs
@@ -218,7 +218,7 @@ def _svc_para_toolset(*, flag: bool, runner: bool):
 
     svc = AIService.__new__(AIService)
     svc.settings = SimpleNamespace(
-        deep_read_enabled=flag, research_enabled=True, web_search_enabled=True,
+        deep_read_enabled=flag, web_search_enabled=True,
         browser_agent_enabled=True, browser_local_enabled=True,
     )
     svc.job_manager = SimpleNamespace(_deep_read_runner=(lambda job: None) if runner else None)

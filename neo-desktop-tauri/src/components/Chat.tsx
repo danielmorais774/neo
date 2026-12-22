@@ -6,6 +6,7 @@ import { modelOptions, providerOptions } from '../lib/models';
 import MessageList from './MessageList';
 import GlassSelect from './GlassSelect';
 import ClaudeBar from './ClaudeBar';
+import NeoMark from './NeoMark';
 import './Chat.css';
 
 interface ChatProps {
@@ -28,6 +29,9 @@ interface ChatProps {
   onStop: () => void;
   onPermissionResponse: (messageId: string, requestId: string, approved: boolean) => void;
   onMissionResponse: (missionId: string, approved: boolean, editedText?: string) => void;
+  /** A resposta que falhou e pode ser repetida (lib/retry.ts). */
+  retryMessageId?: string;
+  onRetry?: () => void;
   onModelChange: (model: string) => void;
   onModeChange: (mode: 'agent' | 'plan' | 'ask') => void;
   onProviderChange: (provider: string) => void;
@@ -85,6 +89,8 @@ function Chat({
   onStop,
   onPermissionResponse,
   onMissionResponse,
+  retryMessageId,
+  onRetry,
   onModelChange, 
   onModeChange,
   onProviderChange,
@@ -269,7 +275,7 @@ function Chat({
       {messages.length === 0 ? (
         <div className="messages-container">
           <div className="welcome-message">
-            <div className="welcome-icon">🤖</div>
+            <NeoMark className="welcome-icon" size={60} />
             <h2>Olá! Sou o Neo</h2>
             <p>Seu assistente pessoal de IA para automação do sistema.</p>
             <p className="welcome-subtitle">Agora com execução em ciclos - vou tentar até conseguir!</p>
@@ -292,6 +298,8 @@ function Chat({
           showTyping={isLoading && !isExecuting}
           onPermissionResponse={onPermissionResponse}
           onMissionResponse={onMissionResponse}
+          retryMessageId={retryMessageId}
+          onRetry={onRetry}
         />
       )}
 

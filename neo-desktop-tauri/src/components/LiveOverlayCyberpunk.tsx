@@ -1,5 +1,6 @@
 import './LiveOverlayCyberpunk.css';
 import type { LiveState } from '../hooks/useLiveMode';
+import NeoMark from './NeoMark';
 
 interface LiveOverlayCyberpunkProps {
   liveState: LiveState;
@@ -11,7 +12,7 @@ interface LiveOverlayCyberpunkProps {
 
 /**
  * Modo Live no visual "Cyberpunk 2077" (tema `glassdark`): HUD vermelho neon
- * sobre vidro quase-preto, com grid + scanline, núcleo em losango, brackets de
+ * sobre vidro quase-preto, com grid + scanline, marca do Neo, brackets de
  * mira, equalizador reativo ao microfone e legenda estilo terminal.
  *
  * Os estágios são dirigidos pelo processo real (`liveState` do useLiveMode):
@@ -51,7 +52,7 @@ export default function LiveOverlayCyberpunk({
               <span className="cyber-bracket br" />
               <span className="cyber-ring cyber-l-ring1" />
               <span className="cyber-ring cyber-l-ring2" />
-              <span className="cyber-diamond" />
+              <NeoMark className="cyber-neo-mark" size={70} />
             </div>
 
             <div
@@ -81,7 +82,7 @@ export default function LiveOverlayCyberpunk({
               <span className="cyber-ring cyber-t-ring1" />
               <span className="cyber-ring cyber-t-ring2" />
               <span className="cyber-ring cyber-t-ring3" />
-              <span className="cyber-orb" />
+              <NeoMark className="cyber-neo-mark cyber-neo-mark-thinking" size={58} />
             </div>
 
             <div className="cyber-state-block">
@@ -102,7 +103,7 @@ export default function LiveOverlayCyberpunk({
           <div className="cyber-col cyber-col-say">
             <div className="cyber-core-wrap cyber-core-sm">
               <span className="cyber-ring cyber-s-ring" />
-              <span className="cyber-diamond cyber-diamond-sm" />
+              <NeoMark className="cyber-neo-mark cyber-neo-mark-speaking" size={52} />
             </div>
 
             <div className="cyber-say">

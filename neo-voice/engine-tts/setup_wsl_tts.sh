@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup do neo-voice TTS engine dentro do WSL2 Ubuntu (roda como root).
-#   wsl -d Ubuntu -u root -- bash /mnt/c/Users/dmdan/setup_wsl_tts.sh
+#   wsl -d Ubuntu -u root -- bash /mnt/c/Users/usuario/setup_wsl_tts.sh
 set -e
 export DEBIAN_FRONTEND=noninteractive
 

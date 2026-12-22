@@ -124,9 +124,9 @@ mesmo documento.
 
 ## §8. Terceira rodada: dois anéis e versões (2026-11-10, session-20cb02b6)
 
-O R6 trouxe o contrário do problema: numa conversa NOVA, sobre o template MAPA de
-Processos de Software que ele anexou, o bloco "ARQUIVOS DESTA CONVERSA" mostrava um
-TXT de questões de semiótica de outra conversa (08/11), com a regra "na dúvida, o
+O R6 trouxe o contrário do problema: numa conversa NOVA, sobre o template trabalho de
+Matéria de Exemplo que ele anexou, o bloco "ARQUIVOS DESTA CONVERSA" mostrava um
+TXT de questões de estatística de outra conversa (08/11), com a regra "na dúvida, o
 gerado mais recente". O Neo batizou o anexo de `questoes.docx`, no turno 2 reabriu o
 original em branco (perdendo o turno 1) e no turno 3 propôs encher o template com
 aquelas questões. O TXT chegou por 5 canais; este registro era o principal.

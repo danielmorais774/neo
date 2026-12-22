@@ -866,7 +866,7 @@ JWT do painel). A chave mora em `core/claude_code/chave.py`:
   atrás da janela em uso. Não deu para provar — o log do desktop era UM arquivo
   de 40 KB (padrão do `tauri-plugin-log`) e já tinha descartado esse trecho.
 - **`21b91d36` (13:10): pasta inventada.** "tenta de novo pq deu erro" não cita o
-  Claude, foi SERVER_TOOL direto, e o classificador pôs `pasta=/Users/daniel/
+  Claude, foi SERVER_TOOL direto, e o classificador pôs `pasta=/Users/usuario/
   Projetos/revolucao-industrial-claude` (nem `~/Projetos` existe). Morreu no Mac
   em 1 s, um turno depois. O "Dessa vez foi" do Neo veio antes de a tarefa
   começar.

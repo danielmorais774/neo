@@ -5,8 +5,7 @@ other places in neo-core that run their own LLM and whose model should be
 switchable from the neo-panel without a restart:
 
 - ``memory_planner``  — the PKS write planner (subagente que estrutura a memória)
-- ``research_volume`` — o modelo barato do Deep Research (plan/triagem/evidência…)
-- ``research_writer`` — o modelo forte do Deep Research (escreve/critica/revisa)
+- ``pesquisa_*``      — os três modelos da pesquisa na web (GPT Researcher)
 - ``browser_agent``   — o subagente browser-use que dirige o Chromium do servidor
 
 Each role is one global ``user_preference`` row (user_id NULL) under
@@ -77,6 +76,10 @@ class RoleSpec:
     #: aparecem aqui — antes eram uma lista solta, e o select do navegador do
     #: SERVIDOR ficava no meio dos três do navegador local.
     grupo: str = ""
+    #: O slot oferece a escolha de RACIOCÍNIO no painel (desligado / com teto /
+    #: livre). O valor mora junto do modelo; o padrão é ``raciocinio_padrao``.
+    raciocinio: bool = False
+    raciocinio_padrao: str = "teto"
 
     def accepts(self, provider: str) -> bool:
         """O slot aceita este provider? (sem restrição = aceita todos)"""
@@ -84,7 +87,8 @@ class RoleSpec:
 
     @property
     def default(self) -> dict[str, str]:
-        return {"provider": self.default_provider, "model": self.default_model}
+        par = {"provider": self.default_provider, "model": self.default_model}
+        return {**par, "raciocinio": self.raciocinio_padrao} if self.raciocinio else par
 
 
 def _brain_env_default() -> tuple[str, str]:
@@ -143,27 +147,33 @@ ROLES: dict[str, RoleSpec] = {
         default_provider="deepseek",
         default_model="deepseek-flash",
     ),
-    "research_volume": RoleSpec(
-        key="research_volume",
+    # Pesquisa na web com o GPT Researcher (docs/pesquisa-web-implementacao-plan.md
+    # §2.3): o contêiner pede um APELIDO ao proxy do neo-core e o proxy resolve o
+    # papel aqui. O padrão de fábrica é o modelo que os três herdavam antes de
+    # terem padrão próprio, para a virada não trocar de modelo sem ninguém ver.
+    "pesquisa_rapido": RoleSpec(
+        key="pesquisa_rapido",
         grupo="Pesquisa",
-        label="Deep Research — volume (barato)",
-        description=(
-            "Modelo do VOLUME da pesquisa profunda: intake/plan/triagem/"
-            "evidência/reflect/organize. São muitas chamadas sobre texto de web."
-        ),
-        default_provider="deepseek",
-        default_model="deepseek-flash",
+        label="Pesquisa na web — rápido",
+        description="FAST_LLM do GPT Researcher: resumos de fonte e etapas curtas, muitas chamadas.",
+        default_provider="openrouter",
+        default_model="deepseek/deepseek-v4-flash@baidu",
     ),
-    "research_writer": RoleSpec(
-        key="research_writer",
+    "pesquisa_redator": RoleSpec(
+        key="pesquisa_redator",
         grupo="Pesquisa",
-        label="Deep Research — redator (forte)",
-        description=(
-            "Modelo FORTE da pesquisa: escreve por seção, faz resumo executivo/"
-            "conclusão, critica e revisa. Poucas chamadas — decide a qualidade."
-        ),
-        default_provider="deepseek",
-        default_model="deepseek-v4-pro",
+        label="Pesquisa na web — redator",
+        description="SMART_LLM do GPT Researcher: escreve o relatório. Decide a qualidade.",
+        default_provider="openrouter",
+        default_model="deepseek/deepseek-v4-flash@baidu",
+    ),
+    "pesquisa_estrategico": RoleSpec(
+        key="pesquisa_estrategico",
+        grupo="Pesquisa",
+        label="Pesquisa na web — planejador",
+        description="STRATEGIC_LLM do GPT Researcher: decide as subconsultas.",
+        default_provider="openrouter",
+        default_model="deepseek/deepseek-v4-flash@baidu",
     ),
     "document_reader": RoleSpec(
         key="document_reader",
@@ -206,7 +216,7 @@ ROLES: dict[str, RoleSpec] = {
         # driver rodou cego por dois jobs inteiros. Este foi verificado contra a
         # API em 2026-08-31 e é o mais barato com visão entre as chaves ativas.
         default_provider="openrouter",
-        default_model="google/gemini-3.1-flash-lite",
+        default_model="google/gemini-2.5-flash-lite",
         vision=True,
     ),
     "browser_local_judge": RoleSpec(
@@ -235,6 +245,77 @@ ROLES: dict[str, RoleSpec] = {
             "anthropic/claude-opus-5.5",
         ),
     ),
+    "email_watch": RoleSpec(
+        key="email_watch",
+        grupo="E-mail",
+        label="Vigia de e-mail",
+        description="Aplica as regras da skill email-watch e cita as linhas que justificam cada ação.",
+        default_provider="openrouter",
+        default_model="z-ai/glm-5.3-flash",
+        sugeridos=("z-ai/glm-5.3-flash",),
+    ),
+    "revisao": RoleSpec(
+        key="revisao",
+        grupo="Suporte",
+        label="Revisor do PR (suporte)",
+        description=(
+            "Lê a issue, o diff, o REGRAS.md e o NORMAS.md e julga o que o código "
+            "não mede (escopo, regra de negócio, dinheiro em centavos). Devolve um "
+            "JSON curto. A parte mecânica (CI, commits, segredos, teste novo) é "
+            "conferida em código e vale mais que o veredito dele. Use um modelo "
+            "barato e DIFERENTE do coder (Sonnet), para não ser o mesmo olho."
+        ),
+        default_provider="openrouter",
+        default_model="anthropic/claude-haiku-5.5",
+        sugeridos=("anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"),
+    ),
+    "attention_composer": RoleSpec(
+        key="attention_composer",
+        grupo="Contato proativo",
+        label="Redator dos avisos",
+        description=(
+            "Escreve, em 1 a 3 frases, a mensagem que o Neo manda sozinho: o bom dia, "
+            "o resumo do que aconteceu enquanto você estava fora, o 'como foi o "
+            "treino?'. Não decide nada — quando falar e o que entra já vêm do código; "
+            "ele só escreve. Falhou ou demorou (prazo em [attention] do neo.toml), sai "
+            "um texto pronto. Use um modelo barato e rápido, sem raciocínio obrigatório."
+        ),
+        default_provider="openrouter",
+        default_model="anthropic/claude-haiku-5.5",
+        sugeridos=("anthropic/claude-haiku-5.5", "google/gemini-3.1-flash-lite"),
+    ),
+    "channel_router": RoleSpec(
+        key="channel_router",
+        grupo="Canais",
+        label="Roteador dos canais",
+        description=(
+            "Quando o roteador em código não sabe em qual bloco entra a sua mensagem "
+            "(continuação com pronome, resposta tardia a uma pergunta do Neo), lê os "
+            "blocos e aponta um deles numa lista fechada; quem aceita é o código. Também "
+            "escreve os chips de sugestão abaixo do campo. Chamada curta (≈2 mil tokens, "
+            "prazo em [channels] do neo.toml): use um modelo barato e rápido, sem "
+            "raciocínio obrigatório. Medido em 27/11: o Haiku 5.5 acertou mais e foi o "
+            "mais estável (p95 de 1,2 s)."
+        ),
+        default_provider="openrouter",
+        default_model="anthropic/claude-haiku-5.5",
+        sugeridos=("anthropic/claude-haiku-5.5", "deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"),
+    ),
+    "delegation_planner": RoleSpec(
+        key="delegation_planner",
+        grupo="Canais",
+        label="Briefing da tarefa à parte",
+        description=(
+            "Quando o bloco do canal passa um trabalho pesado (pdf, planilha, pesquisa) para "
+            "uma sessão à parte, este modelo reescreve o pedido para ela: a tarefa completa, "
+            "as mensagens em que se apoia (que vão íntegras) e o que não achou (vira pergunta "
+            "para você). Chamada curta, prazo em [delegation] do neo.toml: use um modelo "
+            "barato e rápido, sem raciocínio obrigatório."
+        ),
+        default_provider="openrouter",
+        default_model="anthropic/claude-haiku-5.5",
+        sugeridos=("anthropic/claude-haiku-5.5", "google/gemini-3.1-flash-lite"),
+    ),
     "browser_agent": RoleSpec(
         key="browser_agent",
         grupo="Navegador do servidor (VPS)",
@@ -251,7 +332,19 @@ ROLES: dict[str, RoleSpec] = {
         # banco vazio se comportar exatamente como antes.
         default_provider="openrouter",
         default_model="google/gemini-2.5-flash",
+        # Mesmo molde dos slots dos Canais: o default fica no topo do select e o
+        # 3.1 Flash Lite entra como alternativa barata com visão. Sem isto o
+        # dropdown só mostrava o que estivesse semeado no catálogo — o parece
+        # "lista fixa" que o painel mostrava para este slot.
+        sugeridos=("google/gemini-2.5-flash", "tencent/hy4-flash", "google/gemini-3.1-flash-lite"),
         vision=True,
+        # O GLM 5.3 (raciocínio obrigatório) gastava os 4096 tokens pensando e a
+        # ação saía cortada (sessões 04a88f81 e 56629bdc). Com modelo que aceita
+        # desligar, "desligado" é o mais rápido e barato; "teto" usa o número de
+        # `[navegador.servidor] raciocinio_max_tokens`.
+        raciocinio=True,
+        # Não é fixo no painel: é o container que só tem a chave do OpenRouter.
+        # Oferecer outro provider aqui seria um 404 num job assíncrono.
         only_providers=("openrouter",),
     ),
 }
@@ -263,6 +356,15 @@ _CACHE_TTL_SEC = 30.0
 _cache: dict[str, tuple[dict[str, str], float]] = {}
 
 
+#: As escolhas de raciocínio de um slot, na ordem do select.
+RACIOCINIO_OPCOES: tuple[tuple[str, str], ...] = (
+    ("desligado", "Desligado — o modelo não pensa antes de agir (mais rápido e barato)"),
+    ("teto", "Com teto — pensa até o limite do neo.toml"),
+    ("livre", "Livre — o modelo decide quanto pensa"),
+)
+_RACIOCINIO_VALIDO = frozenset(chave for chave, _ in RACIOCINIO_OPCOES)
+
+
 def invalidate_cache(role: str | None = None) -> None:
     """Drop the memoized config for ``role`` (or all roles when None)."""
     if role is None:
@@ -271,7 +373,19 @@ def invalidate_cache(role: str | None = None) -> None:
         _cache.pop(role, None)
 
 
-def normalize(role: str, provider: str | None, model: str | None) -> dict[str, str]:
+def normalize(
+    role: str, provider: str | None, model: str | None, raciocinio: str | None = None
+) -> dict[str, str]:
+    """O par (provider, modelo) válido para ``role``, com o raciocínio se o slot oferece."""
+    config = _normalize_par(role, provider, model)
+    spec = ROLES[role]
+    if spec.raciocinio:
+        escolha = (raciocinio or "").strip().lower()
+        config["raciocinio"] = escolha if escolha in _RACIOCINIO_VALIDO else spec.raciocinio_padrao
+    return config
+
+
+def _normalize_par(role: str, provider: str | None, model: str | None) -> dict[str, str]:
     """Coerce a (provider, model) pair into a complete, valid config for ``role``.
 
     Repairs partial input: an unknown/blank provider falls back to the role's
@@ -289,7 +403,7 @@ def normalize(role: str, provider: str | None, model: str | None) -> dict[str, s
         # é o do PRÓPRIO role — inclusive porque ninguém escolheu nada —, o
         # palpite genérico não tem por que ganhar do default do role, e ganhar
         # quebra a promessa de que banco vazio se comporta como antes. Era o que
-        # acontecia com o `research_writer` (default v4-pro, sugerido v4-flash):
+        # acontecia com um slot de redator (default v4-pro, sugerido v4-flash):
         # sem o fallback do chamador, o redator FORTE virava o barato calado.
         mdl = (
             spec.default_model
@@ -305,7 +419,7 @@ def normalize(role: str, provider: str | None, model: str | None) -> dict[str, s
             "Role '%s' exige visão e '%s' não lê imagem — usando %s",
             role, mdl, spec.default_model,
         )
-        return dict(spec.default)
+        return {"provider": spec.default_provider, "model": spec.default_model}
     return {"provider": prov, "model": mdl}
 
 
@@ -339,7 +453,9 @@ async def get_model_config(
             for pref in prefs:
                 if pref.key == role:
                     data = json.loads(pref.value)
-                    config = normalize(role, data.get("provider"), data.get("model"))
+                    config = normalize(
+                        role, data.get("provider"), data.get("model"), data.get("raciocinio")
+                    )
                     break
         except Exception as e:  # pragma: no cover - defensive; never break the subsystem
             logger.warning("get_model_config(%s) failed, using fallback: %s", role, e)
@@ -349,7 +465,12 @@ async def get_model_config(
 
 
 async def set_model_config(
-    db: Any, role: str, provider: str, model: str, source_message: str | None = None
+    db: Any,
+    role: str,
+    provider: str,
+    model: str,
+    source_message: str | None = None,
+    raciocinio: str | None = None,
 ) -> dict[str, str]:
     """Persist a new ``{provider, model}`` for ``role`` and invalidate its cache.
 
@@ -359,7 +480,11 @@ async def set_model_config(
     """
     if role not in ROLES:
         raise KeyError(f"Unknown model-config role '{role}'")
-    config = normalize(role, provider, model)
+    if raciocinio is None and ROLES[role].raciocinio:
+        # Trocar só o modelo (ou renomeá-lo no catálogo) não desfaz a escolha.
+        invalidate_cache(role)
+        raciocinio = (await get_model_config(db, role)).get("raciocinio")
+    config = normalize(role, provider, model, raciocinio)
     await db.upsert_preference(
         service=PREF_SERVICE,
         category=PREF_CATEGORY,
@@ -414,6 +539,11 @@ def build_catalog(
             "only_providers": list(spec.only_providers),
             "suggested_models": (
                 {spec.default_provider: list(spec.sugeridos)} if spec.sugeridos else {}
+            ),
+            **(
+                {"reasoning_options": [{"value": v, "label": r} for v, r in RACIOCINIO_OPCOES]}
+                if spec.raciocinio
+                else {}
             ),
         }
         for spec in ROLES.values()

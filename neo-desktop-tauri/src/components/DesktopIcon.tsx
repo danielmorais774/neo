@@ -1,0 +1,53 @@
+import type { ReactNode } from 'react';
+
+const icons = {
+  chat: <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3.1A7.5 7.5 0 1 1 20 11.5Z"/>,
+  newChat: <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3.1A7.5 7.5 0 1 1 20 11.5ZM12 8v7m-3.5-3.5h7"/>,
+  reply: <path d="m10 5-6 6 6 6m-6-6h11a5 5 0 0 1 5 5v3"/>,
+  question: <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3.1A7.5 7.5 0 1 1 20 11.5ZM10 9a2 2 0 1 1 3.4 1.5c-.7.6-1.4.7-1.4 1.8m0 3h.01"/>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
+  promote: <path d="M12 4v11m-4-4 4 4 4-4M6 19h12"/>,
+  diff: <path d="M7 3v12m-3-3 3 3 3-3m7 9V9m-3 3 3-3 3 3"/>,
+  terminal: <path d="m4 6 5 6-5 6m8 0h8"/>,
+  layers: <path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/>,
+  rooms: <><path d="M4 7h16M4 17h16M10 3 7 21M17 3l-3 18"/></>,
+  bot: <><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 3v4M2 12v3m20-3v3M9 13v1m6-1v1"/></>,
+  devices: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></>,
+  settings: <><circle cx="12" cy="12" r="3"/><path d="M20 13.5v-3l-2-.8-.6-1.5.8-2-2.1-2.1-2 .8-1.5-.6-.8-2h-3l-.8 2-1.5.6-2-.8-2.1 2.1.8 2-.6 1.5-2 .8v3l2 .8.6 1.5-.8 2 2.1 2.1 2-.8 1.5.6.8 2h3l.8-2 1.5-.6 2 .8 2.1-2.1-.8-2 .6-1.5Z" transform="translate(1 0)"/></>,
+  search: <><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></>,
+  plus: <path d="M12 5v14M5 12h14"/>,
+  send: <path d="M12 20V5m-6 6 6-6 6 6"/>,
+  mentions: <><circle cx="11" cy="12" r="3"/><path d="M14 9v5a2 2 0 0 0 4 0v-2a7 7 0 1 0-7 7h3"/></>,
+  tune: <><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></>,
+  zion: <><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></>,
+  chevron: <path d="m9 6 6 6-6 6"/>,
+  sidebar: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></>,
+  back: <path d="M19 12H5m6-6-6 6 6 6"/>,
+  close: <path d="m6 6 12 12M18 6 6 18"/>,
+  edit: <path d="m14 6 4 4M4 20l4-.9L20 7.2l-3.2-3.2L5 16l-1 4Z"/>,
+  eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></>,
+  refresh: <><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></>,
+  more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
+  context: <><path d="M8 12a4 4 0 0 0 4 4h5a4 4 0 0 0 0-8h-2M16 12a4 4 0 0 0-4-4H7a4 4 0 0 0 0 8h2"/></>,
+  check: <path d="m5 12 4 4L19 6"/>,
+  sparkles: <path d="M12 2l2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2Zm7 14v6m-3-3h6"/>,
+  code: <path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>,
+  book: <path d="M12 6C9 3 6 3 3 4v15c4-1 7 0 9 2 2-2 5-3 9-2V4c-3-1-6-1-9 2Zm0 0v15"/>,
+  folder: <path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>,
+  user: <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
+  file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6m-6 4h4"/></>,
+  memory: <><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a3 3 0 0 0-3-1Z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/></>,
+  shield: <><path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6Z"/><path d="m9 12 2 2 4-4"/></>,
+  clock: <><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></>,
+  share: <><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.6-3.6m-7.6 6 7.6 3.6"/></>,
+  table: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 10v10"/></>,
+  list: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>,
+  numbered: <path d="M10 6h10M10 12h10M10 18h10M4 5l1.5-1V9M3.5 15.5a1.5 1.5 0 1 1 2.5 1.2L3.5 19H6"/>,
+  link: <><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7L12 7"/><path d="M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7L12 17"/></>,
+  trash: <path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/>,
+} satisfies Record<string, ReactNode>;
+
+export default function DesktopIcon({ name, size = 20 }: { name: keyof typeof icons; size?: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg>;
+}

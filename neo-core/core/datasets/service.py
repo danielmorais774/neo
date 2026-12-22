@@ -19,6 +19,7 @@ definição). Todo VALOR vai por bind param.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from datetime import datetime
@@ -42,6 +43,7 @@ from core.datasets.schema import (
     coerce_value,
     serialize_value,
 )
+from shared.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +76,9 @@ class DatasetService:
 
     async def ensure_table(self, dataset: Dataset) -> None:
         """Materializa a tabela do cadastro. Idempotente (tudo IF NOT EXISTS)."""
-        statements = [create_schema_sql()] + create_table_sql(dataset.table_name, dataset.schema)
+        statements = create_table_sql(dataset.table_name, dataset.schema)
+        if get_settings().neo_environment == "production":
+            statements.insert(0, create_schema_sql())
         async with self._db.get_session() as session:
             for stmt in statements:
                 try:
@@ -146,9 +150,9 @@ class DatasetService:
                 await session.execute(
                     text(
                         "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_schema = 'neo_data' AND table_name = :t"
+                        "WHERE table_schema = :schema AND table_name = :t"
                     ),
-                    {"t": dataset.table_name},
+                    {"schema": get_settings().datasets_schema, "t": dataset.table_name},
                 )
             ).fetchall()
         return [r[0] for r in rows]
@@ -359,6 +363,12 @@ class DatasetService:
                 raise SchemaError(
                     f"Campos obrigatórios não podem ficar vazios: {', '.join(emptied)}."
                 )
+        # JSONB vai ao banco como TEXTO: o asyncpg não tem codec de jsonb registrado
+        # e recusa list/dict ("'list' object has no attribute 'encode'"). Achado no
+        # primeiro cadastro com campo json (resumos_noticias.itens, 22/11).
+        for field in schema.fields:
+            if field.type == "json" and prepared.get(field.name) is not None:
+                prepared[field.name] = json.dumps(prepared[field.name], ensure_ascii=False)
         return prepared
 
     async def create_row(

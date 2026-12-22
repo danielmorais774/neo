@@ -1,6 +1,6 @@
 """Progresso da tarefa pelo contador da página (sessão dade900f, 2026-11-08).
 
-O Daniel abriu o caderno durante e depois de três jobs do Portal e não achou o
+O Daniel abriu o caderno durante e depois de três jobs do sistema e não achou o
 que procurava: em que questão a tarefa estava, que alternativa ficou marcada e
 quantas faltavam. O caderno é escrito pelo modelo, e progresso escrito pelo
 modelo falhou dos dois jeitos nos 20 diários da VPS: o job f43e2f02 respondeu 36
@@ -29,7 +29,7 @@ _ALTERNATIVAS = {
 
 
 def _portal(questao: int, total: int = 10, marcada: int | None = None, salva: bool = False):
-    """O snapshot como o do Portal real (diário 9c9b5bae): cada alternativa vem
+    """O snapshot como o do sistema real (diário 9c9b5bae): cada alternativa vem
     duas vezes — o `<label>` com o texto e o rádio sem texto — e o contador fica
     no resto da página, junto dos botões."""
     elementos = []
@@ -80,14 +80,14 @@ def test_portal_marcar_e_responder_e_respondida_marcar_so_nao_e():
     p.ver(_portal(1))
     p.marcou(f"Alternativa 3: {_ALTERNATIVAS[3]}")
     p.ver(_portal(1, marcada=3))
-    p.clicou("Responder")  # no Portal, salva e já pula para a próxima
+    p.clicou("Responder")  # no sistema, salva e já pula para a próxima
     p.ver(_portal(2))
     p.marcou(f"Alternativa 2: {_ALTERNATIVAS[2]}")
     p.ver(_portal(2, marcada=2))
 
     serie = p.series["questao"]
     assert serie.itens[1].respondida and serie.itens[1].como == "marquei"
-    assert not serie.itens[2].respondida, "marcar sem Responder não salva no Portal"
+    assert not serie.itens[2].respondida, "marcar sem Responder não salva no sistema"
     linhas = p.linhas()
     assert linhas[0] == "Progresso — Questão: 1 de 10 respondidas, 1 marcada(s) sem envio confirmado"
     assert any(l.startswith("- Questão 1 ✓ respondida — marquei «Alternativa 3:") for l in linhas)
@@ -148,8 +148,8 @@ def test_placar_no_prompt_e_numeros_e_manda_nao_anotar():
 def test_caderno_na_ordem_das_questoes_e_nao_na_da_coleta():
     # A ordem real do job f7794968: a aba abriu na Questão 3.
     coleta = [
-        "Q3 — Enunciado: 'A abordagem semiótica…'",
-        "Q1 — Enunciado: 'A análise semiótica…'",
+        "Q3 — Enunciado: 'A abordagem estatística…'",
+        "Q1 — Enunciado: 'A análise estatística…'",
         "Q2 — Enunciado: 'A interpretação de mapas…'",
         "Q7 — Enunciado: 'O gráfico intitulado…'",
         "Questão 7 — a tela mostrava: O gráfico tem 3 linhas",
@@ -261,7 +261,7 @@ async def test_o_progresso_vai_ao_vivo_para_fora_e_no_topo_do_resumo():
 
 
 def test_clicar_de_novo_na_alternativa_ja_salva_nao_desfaz_o_envio():
-    # Job 9c9b5bae: depois da Q10 o Portal voltou à Q1, o modelo achou que era a
+    # Job 9c9b5bae: depois da Q10 o sistema voltou à Q1, o modelo achou que era a
     # Q9 e clicou na alternativa que já estava salva. A Q1 continuou respondida.
     p = Progresso()
     p.ver(_portal(1))

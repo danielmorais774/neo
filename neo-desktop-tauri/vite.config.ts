@@ -12,6 +12,7 @@ export default defineConfig({
   server: {
     port: 5176,
     strictPort: true,
+    watch: { ignored: ['**/src-tauri/argus-runtime/**', '**/src-tauri/target/**'] },
   },
   base: './',
   build: {

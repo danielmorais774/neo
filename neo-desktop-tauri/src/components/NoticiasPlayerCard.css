@@ -1,0 +1,151 @@
+/* Cartão do áudio do resumo de notícias (NoticiasPlayerCard.tsx).
+   Tokens de tema, como o LocalFiles.css, para acompanhar os 5 temas; o tom
+   vem do --accent de cada um. Nada anima parado: o cartão fica no histórico. */
+
+.noticias-player-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  max-width: 520px;
+  padding: 12px 46px 12px 12px;
+  border: 1px solid var(--accent-border, rgba(59, 130, 246, 0.3));
+  /* O raio da bolha (18px no MessageBubble.css), não o --app-radius: no tema
+     padrão ele é 0 e o cartão ficava quadrado embaixo da bolha redonda. */
+  border-radius: 14px;
+  background:
+    linear-gradient(
+      120deg,
+      color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent),
+      transparent 65%
+    ),
+    var(--surface-1, rgba(15, 20, 35, 0.7));
+}
+
+.noticias-player-icone {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--accent, #3b82f6);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #3b82f6) 30%, transparent);
+}
+
+.noticias-player-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.noticias-player-rotulo {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noticias-player-principal {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary, #e2e8f0);
+}
+
+.noticias-player-detalhe {
+  font-size: 11.5px;
+  color: var(--text-secondary, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Download discreto no canto: quase apagado até o mouse chegar no cartão. */
+.noticias-player-baixar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: var(--text-secondary, #94a3b8);
+  background: transparent;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.noticias-player-card:hover .noticias-player-baixar,
+.noticias-player-baixar:focus-visible {
+  opacity: 1;
+}
+
+.noticias-player-baixar:hover:not(:disabled) {
+  color: var(--text-primary, #e2e8f0);
+  background: var(--control-bg-hover, rgba(255, 255, 255, 0.1));
+  border-color: var(--surface-border, rgba(255, 255, 255, 0.14));
+}
+
+.noticias-player-baixar:disabled {
+  opacity: 1;
+  cursor: wait;
+}
+
+.noticias-player-girando {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: noticiasPlayerGira 0.8s linear infinite;
+}
+
+@keyframes noticiasPlayerGira {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Sem notch: o mp3 é o jeito de ouvir, então o botão aparece inteiro. */
+.noticias-player-card.sem-player {
+  border-color: var(--surface-border, rgba(59, 130, 246, 0.15));
+  background: var(--surface-1, rgba(15, 20, 35, 0.7));
+}
+
+.noticias-player-card.sem-player .noticias-player-icone {
+  color: var(--text-secondary, #94a3b8);
+  background: var(--control-bg, rgba(255, 255, 255, 0.05));
+  border-color: var(--surface-border, rgba(255, 255, 255, 0.14));
+}
+
+.noticias-player-card.sem-player .noticias-player-principal {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.noticias-player-card.sem-player .noticias-player-baixar {
+  opacity: 1;
+  color: var(--text-primary, #e2e8f0);
+  border-color: var(--surface-border, rgba(255, 255, 255, 0.14));
+}
+
+/* glassdark é de cantos secos (bolha com 4px): o cartão acompanha. */
+[data-theme='glassdark'] .noticias-player-card {
+  border-radius: 4px;
+}
+
+[data-theme='glassdark'] .noticias-player-icone {
+  border-radius: 3px;
+}

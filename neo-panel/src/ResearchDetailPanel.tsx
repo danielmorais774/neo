@@ -1,3 +1,4 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
@@ -17,6 +18,28 @@ interface ResearchSource {
   title: string;
   url: string;
   published_at?: string | null;
+  // web_pesquisa: montadas pelo código a partir do diário da pesquisa.
+  host?: string;
+  preferida?: boolean;
+  citada?: boolean;
+}
+
+/** Conferência em código da entrega (core/pesquisa/conferencia.py). */
+interface Conferencia {
+  parcial?: boolean;
+  falhou?: boolean;
+  links?: { citados: number; removidos: string[] };
+  fontes_citadas?: number;
+  min_fontes?: number | null;
+  sem_corpo?: boolean;
+  lacunas?: string[];
+  numeros?: {
+    total: number;
+    conferidos: number;
+    sem_texto: number;
+    taxa: number | null;
+    nao_conferidos: { numero: string; trecho: string }[];
+  };
 }
 
 interface ValidationFailure {
@@ -39,6 +62,7 @@ interface ResearchQuality {
   rubric?: Record<string, number>;
   issues?: { section: string; issue: string; fix: string }[];
   revised?: boolean;
+  conferencia?: Conferencia;
 }
 
 interface ResearchRequirements {
@@ -89,7 +113,7 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
 
   const fetchDetail = async () => {
     try {
-      const res = await fetch(`http://127.0.0.1:8000/api/v1/research/${taskId}`);
+      const res = await fetch(`${CORE_BASE}/api/v1/research/${taskId}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setTask(await res.json());
       setError(null);
@@ -128,6 +152,8 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
   const active = task ? isActiveResearch(task.status) : false;
   const phaseIndex = task ? PHASES.indexOf(task.status) : -1;
   const hasQuality = Boolean(validation || Object.keys(rubric).length || coverage.length);
+  const conferencia = quality.conferencia;
+  const exigencia = stats.fontes && stats.fontes !== 'qualquer' ? String(stats.fontes) : null;
 
   return (
     <div style={overlayStyle} onClick={onClose}>
@@ -213,6 +239,14 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
                 <Field label="Criada em">{fmt(task.created_at)}</Field>
                 <Field label="Iniciada em">{fmt(task.started_at)}</Field>
                 <Field label="Terminada em">{fmt(task.finished_at)}</Field>
+                {stats.motor && <Field label="Motor">{stats.motor === 'gptr' ? 'GPT Researcher' : stats.motor}</Field>}
+                {stats.profundidade && <Field label="Profundidade pedida">{stats.profundidade}</Field>}
+                {exigencia && <Field label="Fontes exigidas">{exigencia} ({stats.fontes_preferidas ?? 0} achadas)</Field>}
+                {stats.chamadas_llm != null && <Field label="Chamadas LLM">{stats.chamadas_llm}</Field>}
+                {stats.tokens_entrada != null && (
+                  <Field label="Tokens">{(stats.tokens_entrada + (stats.tokens_saida || 0)).toLocaleString('pt-BR')}</Field>
+                )}
+                {Array.isArray(stats.modelos) && stats.modelos.length > 0 && <Field label="Modelos">{stats.modelos.join(', ')}</Field>}
                 {stats.writer_model && <Field label="Modelo escritor">{stats.writer_model}</Field>}
                 {stats.queries != null && <Field label="Queries planejadas">{stats.queries}</Field>}
                 {stats.searches != null && <Field label="Buscas executadas">{stats.searches}</Field>}
@@ -300,6 +334,8 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
                 </div>
               )}
 
+              {conferencia && <ConferenciaBox c={conferencia} />}
+
               {task.instructions && (
                 <div style={{ marginBottom: 16 }}>
                   <SectionTitle>Direcionamento</SectionTitle>
@@ -319,11 +355,14 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
                   <SectionTitle>Fontes ({task.sources.length})</SectionTitle>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {task.sources.map(s => (
-                      <div key={s.n} style={{ fontSize: 12, color: '#94a3b8' }}>
+                      <div key={s.n} style={{ fontSize: 12, color: '#94a3b8', opacity: s.citada === false ? 0.6 : 1 }}>
                         <span style={{ color: '#64748b' }}>[{s.n}]</span>{' '}
                         <a href={s.url} target="_blank" rel="noreferrer" style={{ color: '#93c5fd' }}>
                           {s.title || s.url}
                         </a>
+                        {s.host && <span style={{ color: '#64748b' }}> · {s.host}</span>}
+                        {s.preferida && <Tag cor="#22c55e">{exigencia === 'academicas' ? 'acadêmica' : exigencia === 'oficiais' ? 'oficial' : 'referência'}</Tag>}
+                        {s.citada && <Tag cor="#3b82f6">citada</Tag>}
                         {s.published_at && <span style={{ color: '#64748b' }}> — {s.published_at}</span>}
                       </div>
                     ))}
@@ -376,6 +415,66 @@ export default function ResearchDetailPanel({ taskId, onClose }: ResearchDetailP
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function Tag({ cor, children }: { cor: string; children: React.ReactNode }) {
+  return (
+    <span style={{
+      marginLeft: 6, padding: '0 6px', borderRadius: 4, fontSize: 10, fontWeight: 600,
+      border: `1px solid ${cor}`, color: cor,
+    }}>
+      {children}
+    </span>
+  );
+}
+
+function ConferenciaBox({ c }: { c: Conferencia }) {
+  const removidos = c.links?.removidos || [];
+  const n = c.numeros;
+  const linha = (ok: boolean, texto: React.ReactNode) => (
+    <div style={{ fontSize: 12, color: ok ? '#86efac' : '#fbbf24' }}>{ok ? '✓' : '⚠️'} {texto}</div>
+  );
+  return (
+    <div style={{ marginBottom: 18, padding: '12px 16px', background: '#13161f', border: '1px solid #2d3355', borderRadius: 8 }}>
+      <SectionTitle>Conferência da entrega</SectionTitle>
+      {c.falhou ? (
+        linha(false, 'a conferência não rodou: o relatório foi entregue sem ela')
+      ) : (
+        <>
+          {linha(
+            removidos.length === 0,
+            removidos.length === 0
+              ? `${c.links?.citados ?? 0} link(s) citados, todos entre as páginas lidas`
+              : `${removidos.length} link(s) fora das páginas lidas foram tirados`,
+          )}
+          {removidos.map(u => (
+            <div key={u} style={{ fontSize: 11, color: '#64748b', marginLeft: 18, wordBreak: 'break-all' }}>{u}</div>
+          ))}
+          {c.min_fontes
+            ? linha((c.fontes_citadas ?? 0) >= c.min_fontes, `${c.fontes_citadas} fonte(s) citadas de ${c.min_fontes} pedidas`)
+            : null}
+          {c.sem_corpo && linha(false, 'relatório quase sem conteúdo (parcial)')}
+          {n && n.total > 0 && (
+            <div style={{ fontSize: 12, color: '#94a3b8' }}>
+              ◦ números: {n.conferidos} de {n.total - n.sem_texto} achados no texto das fontes
+              {n.sem_texto > 0 && `, ${n.sem_texto} sem texto para conferir`} (só medido)
+            </div>
+          )}
+          {n && n.nao_conferidos.length > 0 && (
+            <details style={{ marginLeft: 18, fontSize: 11, color: '#64748b' }}>
+              <summary style={{ cursor: 'pointer' }}>não achados ({n.nao_conferidos.length})</summary>
+              {n.nao_conferidos.map((x, i) => (
+                <div key={i}><strong>{x.numero}</strong> — {x.trecho}</div>
+              ))}
+            </details>
+          )}
+          {(c.lacunas || []).length > 0 && (
+            <div style={{ fontSize: 12, color: '#94a3b8' }}>◦ buscas sem fonte: {(c.lacunas || []).join('; ')}</div>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -1,0 +1,73 @@
+name: neo
+
+services:
+  neo-core:
+    image: ${NEO_PROD_IMAGE:?configure a imagem de Produção}
+    pull_policy: never
+    container_name: neo-core
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "5"]
+    restart: unless-stopped
+    env_file:
+      - path: core.env
+        format: raw
+    environment:
+      NEO_ENVIRONMENT: production
+      NEO_CORE_REVISION: ${NEO_PROD_REVISION:?configure o SHA de Produção}
+      NEO_AJUSTES_OVERLAY: /run/neo/overrides.toml
+      PYTHONPATH: /app
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:50051:50051"
+      - "${NEO_PROD_WIREGUARD_IP:-10.66.66.1}:8000:8000"
+      - "${NEO_PROD_WIREGUARD_IP:-10.66.66.1}:50051:50051"
+    networks:
+      - default
+      - browser
+      - zion
+      - research
+    volumes:
+      - type: bind
+        source: ./overrides.toml
+        target: /run/neo/overrides.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - logs:/app/logs
+      - /var/run/docker.sock:/var/run/docker.sock
+      - files:/data/files
+      - workspace:/workspace:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import json, os, socket, urllib.request; status = json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)); assert status['environment'] == 'production' and status['revision'] == os.environ['NEO_CORE_REVISION']; socket.create_connection(('127.0.0.1', 50051), timeout=3).close()
+      interval: 10s
+      timeout: 9s
+      retries: 5
+      start_period: 60s
+
+networks:
+  default:
+    external: true
+    name: neo_default
+  browser:
+    external: true
+    name: neo_browser-net
+  zion:
+    external: true
+    name: neo_zion-net
+  research:
+    external: true
+    name: neo_research-net
+
+volumes:
+  logs:
+    external: true
+    name: neo_neo-core-logs
+  files:
+    external: true
+    name: neo_neo-files
+  workspace:
+    external: true
+    name: neo_neo-workspace

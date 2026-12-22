@@ -37,6 +37,11 @@ class DesktopChatMessage(BaseModel):
     # entrada mais fácil de injetar. Quem sabe é o cliente — o core só vê o texto
     # final. Ver docs/release-request-plan.md §21.
     pasted_chars: int | None = Field(default=None, ge=0)
+    # Mensagem mandada num CANAL (#geral, #agenda), não numa conversa: o roteador
+    # escolhe o bloco e `session_id` é ignorado. `channel_pick` = bloco escolhido no
+    # "Vai para" (R1). Ver docs/canais-plan.md §5, §8.
+    channel: str | None = Field(default=None, max_length=40)
+    channel_pick: UUID | None = None
 
 
 class ExecuteTaskRequest(BaseModel):

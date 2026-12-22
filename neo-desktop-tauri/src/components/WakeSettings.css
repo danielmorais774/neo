@@ -1,0 +1,258 @@
+/* Toggle da palavra de despertar (wake word) */
+.wake-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wake-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.wake-toggle.on {
+  border-color: var(--success, #34d399);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.wake-toggle-track {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  position: relative;
+  transition: background 0.15s ease;
+}
+
+.wake-toggle.on .wake-toggle-track {
+  background: var(--success, #34d399);
+}
+
+.wake-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.wake-toggle.on .wake-toggle-thumb {
+  transform: translateX(18px);
+}
+
+.wake-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wake-toggle-copy strong {
+  font-size: 13px;
+}
+
+.wake-toggle-copy small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.wake-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wake-newrow {
+  display: flex;
+  gap: 8px;
+}
+
+.wake-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #fff);
+  font-size: 13px;
+}
+
+.wake-input:disabled {
+  opacity: 0.6;
+}
+
+.wake-rec-btn {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #fff);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wake-rec-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.wake-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.6));
+}
+
+.wake-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+/* Amostra aceita, porém fraca: avisa sem bloquear (ver analyzeLevel). */
+.wake-notice {
+  margin: 0;
+  font-size: 12px;
+  color: #fcd34d;
+}
+
+.wake-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wake-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.wake-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wake-item-main strong {
+  font-size: 13px;
+}
+
+.wake-item-main small {
+  font-size: 11px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.6));
+}
+
+.wake-item-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.wake-mini {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #fff);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wake-mini:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.wake-mini:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wake-mini.primary {
+  border-color: var(--success, #34d399);
+  color: #86efac;
+}
+
+.wake-mini.danger {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+}
+
+.wake-details {
+  margin-top: 8px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: var(--control-bg);
+}
+
+.wake-toggle + .wake-error {
+  margin-top: 8px;
+}
+
+.wake-details summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wake-details[open] summary {
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.wake-details > .wake-section {
+  padding: 12px;
+}
+
+.wake-item,
+.wake-item-actions,
+.wake-test-actions {
+  flex-wrap: wrap;
+}
+
+.wake-test-actions,
+.wake-test-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wake-test-results {
+  display: grid;
+  gap: 6px;
+}
+
+.wake-test-results meter {
+  width: 100%;
+}
+
+.wake-test-result {
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}

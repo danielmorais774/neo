@@ -3,7 +3,7 @@
 O classificador (LLM single-shot, sem tools, sem chance de verificar nada)
 decidiu "relatorio de financas em csv na minha area de trabalho" (usuário
 pedindo pra GERAR, sem dizer nome de arquivo) → CLIENT_TOOL read_file com
-file_path="/Users/daniel/Desktop/relatorio.csv" — caminho 100% inventado. O
+file_path="/Users/usuario/Desktop/relatorio.csv" — caminho 100% inventado. O
 desktop tentou ler o arquivo fantasma e travou ~2min30s até a conexão cair.
 
 Duas causas raiz distintas, dois guards:
@@ -61,7 +61,7 @@ def test_dead_tool_name_downgrades_to_direct_response():
     treinado em exemplos antigos ainda pode "lembrar" dele — sessão bd7a304d."""
     router = _router()
     decision = router._parse_classification(
-        _raw("read_file", {"file_path": "/Users/daniel/Desktop/relatorio.csv"}),
+        _raw("read_file", {"file_path": "/Users/usuario/Desktop/relatorio.csv"}),
         user_message="relatorio de financas em csv na minha area de trabalho",
     )
     assert decision.intent == IntentType.DIRECT_RESPONSE
@@ -95,7 +95,7 @@ def test_invented_file_path_forces_verification_plan():
     verdade em vez de inventar OU de só perguntar."""
     router = _router()
     decision = router._parse_classification(
-        _raw("run_command", raw_command="cat /Users/daniel/Desktop/relatorio.csv"),
+        _raw("run_command", raw_command="cat /Users/usuario/Desktop/relatorio.csv"),
         user_message="relatorio de financas em csv na minha area de trabalho",
     )
     assert decision.intent == IntentType.CLIENT_TOOL
@@ -183,7 +183,7 @@ def test_invented_path_still_blocked_after_dotfile_fix():
     """A correção do dotfile não pode abrir a porta que o guard fechou."""
     router = _router()
     decision = router._parse_classification(
-        _raw("run_command", raw_command="cat /Users/daniel/Desktop/relatorio.csv"),
+        _raw("run_command", raw_command="cat /Users/usuario/Desktop/relatorio.csv"),
         user_message="relatorio de financas em csv na minha area de trabalho",
     )
     assert decision.needs_plan is True
@@ -207,12 +207,12 @@ def test_name_listed_by_neo_grounds_the_derived_extension():
         )},
     ]
     decision = router._parse_classification(
-        _raw("run_command", raw_command="cat /Users/daniel/.ssh/pc_gamer.pub"),
+        _raw("run_command", raw_command="cat /Users/usuario/.ssh/pc_gamer.pub"),
         user_message="me retorna aqui na coonversa a chave pulbica dela",
         conversation_history=historico,
     )
     assert decision.needs_plan is False
-    assert decision.raw_command == "cat /Users/daniel/.ssh/pc_gamer.pub"
+    assert decision.raw_command == "cat /Users/usuario/.ssh/pc_gamer.pub"
 
 
 def test_common_word_in_prose_does_not_ground_a_guessed_filename():
@@ -222,7 +222,7 @@ def test_common_word_in_prose_does_not_ground_a_guessed_filename():
     de prosa não."""
     router = _router()
     decision = router._parse_classification(
-        _raw("run_command", raw_command="cat /Users/daniel/Desktop/relatorio.csv"),
+        _raw("run_command", raw_command="cat /Users/usuario/Desktop/relatorio.csv"),
         user_message="relatorio de financas em csv na minha area de trabalho",
     )
     assert decision.needs_plan is True
@@ -233,7 +233,7 @@ def test_unlisted_name_still_blocked_even_with_sibling_files_cited():
     """Nome que nunca apareceu continua bloqueado mesmo com irmãos listados."""
     router = _router()
     decision = router._parse_classification(
-        _raw("run_command", raw_command="cat /Users/daniel/.ssh/inventada.pub"),
+        _raw("run_command", raw_command="cat /Users/usuario/.ssh/inventada.pub"),
         user_message="mostra a pública",
         conversation_history=[{"role": "assistant", "content": "Tem `pc_gamer` e `id_ed25519_github`."}],
     )

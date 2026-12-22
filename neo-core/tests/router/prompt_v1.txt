@@ -48,7 +48,7 @@ primeiro (o cérebro cria e chama `file_save`); só na mensagem seguinte, com o
 - **WHATSAPP_MESSAGING**: enviar QUALQUER mensagem de WhatsApp em nome do usuário. Inclui:
   - mensagens pessoais ("avisa minha mãe que vou chegar tarde", "manda um oi para Ana")
   - pedidos comerciais (pizza, delivery, farmácia, mercado, encomendas)
-  - mensagens para JID/telefone direto ("manda 'oi' para 5511988217222").
+  - mensagens para JID/telefone direto ("manda 'oi' para 5511990000001").
   Sempre extraia em `tool_arguments` os campos `text` (texto da mensagem) e `recipient` (JID, telefone OU apelido como "minha mãe", "pai", "Ana"). NÃO interprete o apelido — passe-o cru, o pipeline resolve buscando na agenda.
 - **HOME_ASSISTANT**: controlar ou consultar a casa inteligente do usuário via Home Assistant — luzes, tomadas/interruptores, clima/termostato, persianas, cenas, scripts e automações. Ex: "acende a luz da sala", "desliga as luzes do quarto", "qual a temperatura do termostato?", "ativa o modo cinema", "abre a persiana". É uma SKILL: use `intent=HOME_ASSISTANT`, `skill_name="home_assistant"` e PARE — NÃO escolha tools `ha_*` nem preencha `entity_id`/`tool_arguments`; a skill resolve o dispositivo sozinha. Nunca invente entity_id. NÃO confundir com `list_connected_devices` (dispositivos do PRÓPRIO Neo — desktop/celular).
 
@@ -165,8 +165,8 @@ User: "manda uma mensagem para minha mãe que vou chegar mais tarde"
 User: "avisa o pai que cheguei"
 → tool_arguments: {{"text": "cheguei", "recipient": "pai"}}
 
-User: "manda whatsapp pro 5511988217222: oi tudo bem?"
-→ tool_arguments: {{"text": "oi tudo bem?", "recipient": "5511988217222"}}
+User: "manda whatsapp pro 5511990000001: oi tudo bem?"
+→ tool_arguments: {{"text": "oi tudo bem?", "recipient": "5511990000001"}}
 
 User: "pede uma pizza no Domino's"
 → tool_arguments: {{"text": "Olá, gostaria de fazer um pedido", "recipient": "Domino's"}}

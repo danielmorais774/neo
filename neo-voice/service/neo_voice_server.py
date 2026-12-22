@@ -17,8 +17,12 @@ Config (env):
   NEO_STT_PORT         default 5002
   VAD_SILENCE_SEC / VAD_MIN_SPEECH_SEC / VAD_PREROLL_SEC / VAD_PARTIAL_SEC
 
-  Cascata de STT: PC gamer (GPU) -> parakeet-cpu (LXC) -> OpenRouter (so finais).
+  Cascata de STT: PC gamer (GPU) -> parakeet-cpu (LXC) -> celular -> OpenRouter (so
+  finais). Cada fala vai direto ao 1o engine que o monitor ve como UP, nessa ordem;
+  quem nao esta disponivel nem e tentado (ver `stt_route` em /engines/status).
   NEO_STT_CPU_ENGINE_URL        default http://192.168.4.230:5005 ("" desliga a camada)
+  NEO_STT_PHONE_URL             ws://<celular>:5007 (Parakeet no Termux; "" = sem)
+  NEO_STT_PHONE_TOKEN           token do engine do celular, se ele exigir
 
   Fallback de STT (so quando os engines locais estao offline):
   OPENROUTER_API_KEY            chave OpenRouter; sem ela o fallback fica desligado
@@ -27,6 +31,7 @@ Config (env):
   NEO_STT_FALLBACK_PARTIALS     default 0 (1 manda tambem parciais p/ a nuvem)
   NEO_STT_ENGINE_DOWN_COOLDOWN  default 15s (circuit breaker do engine local)
   NEO_STT_ENGINE_CONNECT_TIMEOUT/NEO_STT_ENGINE_TIMEOUT/NEO_STT_OPENROUTER_TIMEOUT
+  NEO_STT_TIMEOUT_BASE/NEO_STT_TIMEOUT_PER_SEC  prazo por fala: base + N x duracao
 
   STT: o texto transcrito passa por stt_text.py ANTES de sair (corrige o nome do
   assistente — "Neil/Nil/New/knew" -> "Neo" — e descarta eco do wake word). O WS
@@ -47,25 +52,32 @@ import io
 import re
 import json
 import base64
+import copy
+import secrets
 import time
 import logging
 import asyncio
 from collections import deque
+from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 import numpy as np
 import soundfile as sf
 import httpx
 import uvicorn
-from fastapi import FastAPI, WebSocket, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, WebSocket, HTTPException, UploadFile, File, Form, Request, Depends
 from fastapi.responses import FileResponse, Response, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
 from engine_monitor import EngineHealthMonitor, EngineState, UP, DOWN, UNKNOWN
 from tts_text import normalize_tts_text
 import stt_text
 from stt_text import normalize_stt_text
+from stt_ws import transcribe_ws
+from stt_pipeline import CorrectionMode, SmartTurn, VoicePipelineConfig, contextual_correction, save_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("neo-voice")
@@ -85,6 +97,10 @@ ENGINE_URL = os.environ.get("NEO_STT_ENGINE_URL", "http://192.168.4.185:5005").r
 # 2o engine local: mesmo Parakeet em CPU pura (LXC parakeet-cpu). Cobre o PC gamer
 # desligado sem mandar audio (nem dinheiro) pra nuvem. Vazio desliga a camada.
 CPU_ENGINE_URL = os.environ.get("NEO_STT_CPU_ENGINE_URL", "http://192.168.4.230:5005").rstrip("/")
+# 3o engine local: Parakeet no celular (Termux), por WebSocket. Sem default: o IP e
+# de cada rede.
+PHONE_STT_URL = os.environ.get("NEO_STT_PHONE_URL", "").strip().rstrip("/")
+PHONE_STT_TOKEN = os.environ.get("NEO_STT_PHONE_TOKEN") or None
 TTS_ENGINE_URL = os.environ.get("NEO_TTS_ENGINE_URL", "http://192.168.4.185:5006").rstrip("/")
 COQUI_ENGINE_URL = os.environ.get("NEO_COQUI_ENGINE_URL", "http://192.168.4.185:5007").rstrip("/")
 DIA_ENGINE_URL = os.environ.get("NEO_DIA_ENGINE_URL", "http://192.168.4.185:5008").rstrip("/")
@@ -102,6 +118,7 @@ def tts_url(backend):
 
 
 API_KEY = os.environ.get("NEO_STT_APIKEY") or None
+ENGINE_API_KEY = os.environ.get("NEO_ENGINE_APIKEY") or API_KEY
 NEO_CORE_URL = os.environ.get("NEO_CORE_URL") or None
 PORT = int(os.environ.get("NEO_STT_PORT", "5002"))
 
@@ -112,12 +129,20 @@ PORT = int(os.environ.get("NEO_STT_PORT", "5002"))
 # FINAIS — parciais (legenda ao vivo, a cada VAD_PARTIAL_SEC) sao puladas.
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY") or os.environ.get("NEO_OPENROUTER_APIKEY") or None
 OPENROUTER_STT_MODEL = os.environ.get("NEO_STT_OPENROUTER_MODEL", "nvidia/parakeet-tdt-0.6b-v3")
-OPENROUTER_STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
+# Idioma enviado a nuvem; vazio = nao envia. Depende do modelo: o deepgram/nova-3 EXIGE
+# ("multi"), o nvidia/nemotron-3.5-transcribe inventa mais texto quando recebe.
+OPENROUTER_STT_LANGUAGE = os.environ.get("NEO_STT_OPENROUTER_LANGUAGE", "").strip()
+OPENROUTER_STT_URL = os.environ.get("NEO_STT_OPENROUTER_URL", "https://openrouter.ai/api/v1/audio/transcriptions")
+OPENROUTER_STT_FORMAT = os.environ.get("NEO_STT_OPENROUTER_FORMAT", "json").strip().lower()
 STT_FALLBACK = os.environ.get("NEO_STT_FALLBACK", "1").lower() not in ("0", "false", "no")
 STT_FALLBACK_PARTIALS = os.environ.get("NEO_STT_FALLBACK_PARTIALS", "0").lower() in ("1", "true", "yes")
 # timeouts: conexao curta p/ detectar PC gamer caido rapido; leitura maior p/ inferencia.
-ENGINE_CONNECT_TIMEOUT = float(os.environ.get("NEO_STT_ENGINE_CONNECT_TIMEOUT", "4"))
-ENGINE_READ_TIMEOUT = float(os.environ.get("NEO_STT_ENGINE_TIMEOUT", "20"))
+# So engines que o monitor ve UP recebem trafego; estes prazos cobrem a janela em que
+# um deles acabou de sumir e a tabela ainda nao soube.
+ENGINE_CONNECT_TIMEOUT = float(os.environ.get("NEO_STT_ENGINE_CONNECT_TIMEOUT", "1.5"))
+ENGINE_READ_TIMEOUT = float(os.environ.get("NEO_STT_ENGINE_TIMEOUT", "20"))  # teto
+STT_TIMEOUT_BASE = float(os.environ.get("NEO_STT_TIMEOUT_BASE", "4"))
+STT_TIMEOUT_PER_SEC = float(os.environ.get("NEO_STT_TIMEOUT_PER_SEC", "0.5"))
 OPENROUTER_TIMEOUT = float(os.environ.get("NEO_STT_OPENROUTER_TIMEOUT", "30"))
 # circuit breaker: apos uma falha do local, vai direto p/ OpenRouter por N s
 # (evita esperar timeout do host morto a cada chamada).
@@ -138,7 +163,7 @@ def _fallback_enabled() -> bool:
 
 def _fallback_available() -> bool:
     """So usa OpenRouter se o fallback estiver LIGADO e houver chave."""
-    return bool(_fallback_enabled() and OPENROUTER_API_KEY)
+    return bool(pipeline_config().stt_route == "auto" and _fallback_enabled() and OPENROUTER_API_KEY)
 
 
 def _load_fallback_state():
@@ -403,6 +428,42 @@ MAX_UTTER_SEC = float(os.environ.get("VAD_MAX_UTTER_SEC", "28"))  # limite do Pa
 PREROLL_SEC = float(os.environ.get("VAD_PREROLL_SEC", "0.2"))     # captura o ataque da fala (onset)
 PARTIAL_SEC = float(os.environ.get("VAD_PARTIAL_SEC", "0.6"))     # intervalo entre transcricoes parciais
 
+_PIPELINE_STATE_FILE = Path(_STATE_DIR) / "stt_pipeline.json"
+_SMART_TURN_PATH = Path(os.getenv(
+    "NEO_SMART_TURN_MODEL", str(Path(_STATE_DIR) / "smart-turn-v3.2-cpu.onnx")
+))
+_LOCAL_STT_MODEL = os.getenv("NEO_STT_LOCAL_MODEL", "").strip()
+_VOICE_BENCH = os.getenv("NEO_VOICE_BENCH") == "1"
+_pipeline: VoicePipelineConfig | None = None
+_smart_turn: SmartTurn | None = None
+
+
+def pipeline_config() -> VoicePipelineConfig:
+    if _pipeline is not None:
+        return _pipeline
+    return VoicePipelineConfig(
+        silence_seconds=SILENCE_SEC,
+        stt_model=OPENROUTER_STT_MODEL,
+        stt_format=OPENROUTER_STT_FORMAT,
+        stt_language=OPENROUTER_STT_LANGUAGE,
+    )
+
+
+def _load_pipeline():
+    global _pipeline, _smart_turn
+    if _PIPELINE_STATE_FILE.is_file():
+        try:
+            _pipeline = VoicePipelineConfig.model_validate_json(_PIPELINE_STATE_FILE.read_text())
+        except (OSError, ValueError) as exc:
+            log.warning("Configuração de voz indisponível: %s", type(exc).__name__)
+    if not (_VOICE_BENCH or pipeline_config().turn_detection == "smart_turn"):
+        return
+    try:
+        _smart_turn = SmartTurn(_SMART_TURN_PATH)
+    except Exception as exc:
+        log.warning("Smart Turn indisponível: %s", type(exc).__name__)
+
+
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 app = FastAPI(title="neo-voice service", version="1.0")
@@ -422,8 +483,8 @@ def _load_vad():
 
 def _engine_headers(extra=None):
     h = dict(extra or {})
-    if API_KEY:
-        h["X-API-Key"] = API_KEY
+    if ENGINE_API_KEY:
+        h["X-API-Key"] = ENGINE_API_KEY
     return h
 
 
@@ -444,6 +505,8 @@ _MONITOR_ENGINES = [
     EngineState("stt", ENGINE_URL, "stt", "engine", "engine_url"),
     *([EngineState("stt_cpu", CPU_ENGINE_URL, "stt", "stt_cpu", "stt_cpu_engine_url")]
       if CPU_ENGINE_URL else []),
+    *([EngineState("stt_phone", PHONE_STT_URL, "stt", "stt_phone", "stt_phone_engine_url")]
+      if PHONE_STT_URL else []),
     EngineState("qwen", TTS_ENGINE_URL, "tts", "tts", "tts_engine_url"),
     EngineState("coqui", COQUI_ENGINE_URL, "tts", "coqui", "coqui_engine_url"),
     EngineState("dia", DIA_ENGINE_URL, "tts", "dia", "dia_engine_url"),
@@ -460,19 +523,31 @@ monitor = EngineHealthMonitor(
 
 async def _engine_transcribe_local(pcm_int16: bytes, sr: int, base_url: str = "",
                                    source: str = "local") -> dict:
-    """Transcreve num engine local (Parakeet). Levanta se inacessivel."""
+    """Transcreve num engine local (Parakeet), HTTP ou WebSocket conforme a URL.
+    Levanta se inacessivel."""
+    url = base_url or ENGINE_URL
+    # prazo proporcional a fala: um engine que sumiu no meio nao segura a resposta
+    # pelo teto inteiro.
+    audio_s = len(pcm_int16) / 2 / sr
+    read_timeout = min(ENGINE_READ_TIMEOUT, STT_TIMEOUT_BASE + STT_TIMEOUT_PER_SEC * audio_s)
+    if url.startswith(("ws://", "wss://")):
+        data = await transcribe_ws(url, pcm_int16, sr, token=PHONE_STT_TOKEN,
+                                   connect_timeout=ENGINE_CONNECT_TIMEOUT,
+                                   read_timeout=read_timeout)
+        data["source"] = source
+        return data
     r = await _http.post(
-        f"{base_url or ENGINE_URL}/transcribe",
+        f"{url}/transcribe",
         content=pcm_int16,
         headers=_engine_headers({
             "Content-Type": "application/octet-stream",
             "X-Sample-Rate": str(sr),
         }),
-        timeout=httpx.Timeout(ENGINE_READ_TIMEOUT, connect=ENGINE_CONNECT_TIMEOUT),
+        timeout=httpx.Timeout(read_timeout, connect=ENGINE_CONNECT_TIMEOUT),
     )
     r.raise_for_status()
     data = r.json()
-    data["source"] = source  # "local" (PC gamer) ou "local-cpu" (LXC) p/ logs/health
+    data["source"] = source  # "local" | "local-cpu" | "local-phone" p/ logs/health
     return data
 
 
@@ -484,42 +559,78 @@ def _pcm_to_wav_bytes(pcm_int16: bytes, sr: int) -> bytes:
     return bio.getvalue()
 
 
-async def _engine_transcribe_openrouter(pcm_int16: bytes, sr: int) -> dict:
+async def _engine_transcribe_openrouter(
+    pcm_int16: bytes, sr: int, config: VoicePipelineConfig | None = None,
+) -> dict:
     """Fallback: transcreve via OpenRouter (mesmo modelo Parakeet, na nuvem)."""
     if not OPENROUTER_API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY ausente — sem fallback de STT")
-    b64 = base64.b64encode(_pcm_to_wav_bytes(pcm_int16, sr)).decode("ascii")
-    r = await _http.post(
-        OPENROUTER_STT_URL,
-        headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"},
-        json={"model": OPENROUTER_STT_MODEL, "input_audio": {"data": b64, "format": "wav"}},
-        timeout=OPENROUTER_TIMEOUT,
-    )
+    config = config or pipeline_config()
+    wav = _pcm_to_wav_bytes(pcm_int16, sr)
+    payload = {"model": config.stt_model}
+    if config.stt_language:
+        payload["language"] = config.stt_language
+    headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}"}
+    if config.stt_format == "multipart":
+        r = await _http.post(OPENROUTER_STT_URL, headers=headers, data=payload,
+                             files={"file": ("audio.wav", wav, "audio/wav")},
+                             timeout=OPENROUTER_TIMEOUT)
+    elif config.stt_format == "json":
+        payload["input_audio"] = {"data": base64.b64encode(wav).decode("ascii"), "format": "wav"}
+        r = await _http.post(OPENROUTER_STT_URL, headers=headers, json=payload,
+                             timeout=OPENROUTER_TIMEOUT)
+    else:
+        raise ValueError("NEO_STT_OPENROUTER_FORMAT deve ser json ou multipart")
     r.raise_for_status()
     data = r.json()
-    data.setdefault("source", "openrouter")  # marca a origem (o local nao envia isto)
-    log.info("STT via OpenRouter (FALLBACK) modelo=%s -> %r",
-             OPENROUTER_STT_MODEL, (data.get("text") or "").strip()[:80])
+    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
+        raise ValueError("Resposta de transcrição inválida")
+    data["source"] = "openrouter"
+    data.setdefault("model", config.stt_model)
+    log.info("STT via OpenRouter modelo=%s", data["model"])
     return data
 
 
 def _local_stt_tiers() -> list[tuple[str, str, str]]:
     """Engines locais em ordem de preferencia: (nome no monitor, url, rotulo da origem).
-    A GPU do PC gamer vem primeiro; o LXC so-CPU e a rede de seguranca local."""
+    GPU do PC gamer, depois o LXC so-CPU, depois o celular."""
     tiers = [("stt", ENGINE_URL, "local")]
     if CPU_ENGINE_URL:
         tiers.append(("stt_cpu", CPU_ENGINE_URL, "local-cpu"))
+    if PHONE_STT_URL:
+        tiers.append(("stt_phone", PHONE_STT_URL, "local-phone"))
     return tiers
 
 
-async def engine_transcribe_pcm(pcm_int16: bytes, sr: int = SAMPLE_RATE, partial: bool = False) -> dict:
-    """STT em cascata: PC gamer (GPU) -> LXC parakeet-cpu -> OpenRouter (so finais).
+def stt_route() -> dict:
+    """A lista de destinos do STT, na ordem, e quem recebe a proxima fala."""
+    route = [{"name": name, "source": source, "url": url, "status": monitor.status(name)}
+             for name, url, source in _local_stt_tiers()]
+    nxt = next((t["source"] for t in route if monitor.should_try(t["name"])), None)
+    if pipeline_config().stt_route == "openrouter":
+        nxt = "openrouter" if OPENROUTER_API_KEY else None
+    elif nxt is None and _fallback_available():
+        nxt = "openrouter"
+    return {"next": nxt, "route": route}
 
-    Roteamento pela tabela do monitor: um engine marcado DOWN nem e' tentado (0ms), sem
-    pagar o connect/read timeout do host morto a cada parcial/final. Um sucesso/falha
-    real aqui realimenta a tabela na hora. O engine de CPU e local e gratuito, entao
-    serve tambem as parciais -- so a nuvem e' que fica reservada aos finais."""
+
+async def engine_transcribe_pcm(
+    pcm_int16: bytes, sr: int = SAMPLE_RATE, partial: bool = False, *,
+    config: VoicePipelineConfig | None = None,
+) -> dict:
+    """STT em cascata: PC gamer (GPU) -> LXC parakeet-cpu -> celular -> OpenRouter
+    (so finais).
+
+    Roteamento pela tabela do monitor: a fala vai direto ao 1o engine UP; os demais
+    nem sao tentados (0ms). Um sucesso/falha real aqui realimenta a tabela na hora, e
+    uma falha passa ao proximo UP na mesma chamada. Engines locais sao gratuitos, entao
+    servem tambem as parciais -- so a nuvem e' que fica reservada aos finais."""
     global _engine_down_until
+    config = config or pipeline_config()
+    if config.stt_route == "openrouter":
+        if partial:
+            return {"text": "", "source": "openrouter-skip"}
+        return await _engine_transcribe_openrouter(pcm_int16, sr, config)
     err = None
     for name, url, source in _local_stt_tiers():
         # _engine_down_until segue significando "a GPU do PC gamer esta fora" — e' o que
@@ -532,10 +643,12 @@ async def engine_transcribe_pcm(pcm_int16: bytes, sr: int = SAMPLE_RATE, partial
         try:
             res = await _engine_transcribe_local(pcm_int16, sr, url, source)
             monitor.record_request(name, True)
+            if name == "stt" and _LOCAL_STT_MODEL:
+                res.setdefault("model", _LOCAL_STT_MODEL)
             if name == "stt":
                 _engine_down_until = 0.0  # a GPU respondeu
             else:
-                log.info("STT via engine de CPU (%s) — PC gamer indisponivel", url)
+                log.debug("STT via reserva %s (%s)", source, url)
             return res
         except Exception as e:
             err = e
@@ -545,7 +658,9 @@ async def engine_transcribe_pcm(pcm_int16: bytes, sr: int = SAMPLE_RATE, partial
             log.warning("STT engine %s (%s) indisponivel: %s", name, url, e)
 
     # nenhum engine local atendeu (falhou agora ou ja estava DOWN na tabela)
-    if not _fallback_available():
+    if config.stt_route == "local":
+        raise err or RuntimeError("Engines locais de STT indisponíveis")
+    if not (_fallback_enabled() and OPENROUTER_API_KEY):
         why = "sem chave OpenRouter" if not OPENROUTER_API_KEY else "fallback DESLIGADO no painel"
         if err is None:
             raise RuntimeError(f"engines locais de STT indisponiveis e {why}")
@@ -553,7 +668,7 @@ async def engine_transcribe_pcm(pcm_int16: bytes, sr: int = SAMPLE_RATE, partial
     # parciais sao so legenda ao vivo: nao vale o custo/latencia de mandar pro OpenRouter.
     if partial and not STT_FALLBACK_PARTIALS:
         return {"text": "", "source": "openrouter-skip"}
-    return await _engine_transcribe_openrouter(pcm_int16, sr)
+    return await _engine_transcribe_openrouter(pcm_int16, sr, config)
 
 
 async def call_neo_core(text: str) -> str | None:
@@ -572,6 +687,7 @@ async def call_neo_core(text: str) -> str | None:
 @app.on_event("startup")
 def _startup():
     _load_vad()
+    _load_pipeline()
     _load_fallback_state()
     _load_tts_fallback_state()
     _load_tts_hedge_state()
@@ -595,9 +711,11 @@ def _startup():
 
 @app.on_event("startup")
 async def _start_monitor():
-    """Sobe o poller da tabela de status dos engines (constroi a tabela no boot)."""
+    """Constroi a tabela de status ANTES de aceitar requests e sobe o poller."""
     if MONITOR_ENABLED:
+        await monitor.prime()
         monitor.start()
+        log.info("rota de STT: proxima fala vai para %s", stt_route()["next"])
     else:
         log.info("monitor de engines DESLIGADO (NEO_VOICE_MONITOR=0) — roteamento por tentativa/timeout")
 
@@ -666,7 +784,7 @@ async def get_stt_fallback():
         "enabled": _fallback_enabled(),         # o toggle (env ou override do painel)
         "available": _fallback_available(),     # toggle E chave presente
         "openrouter_key": bool(OPENROUTER_API_KEY),
-        "model": OPENROUTER_STT_MODEL,
+        "model": pipeline_config().stt_model,
         "env_default": STT_FALLBACK,
         "runtime_override": _fallback_runtime,
         "partials": STT_FALLBACK_PARTIALS,
@@ -687,8 +805,8 @@ async def set_stt_fallback(req: FallbackReq):
 class LexiconReq(BaseModel):
     """`lexicon`: {variante: substituicao}. `keep`: palavras intocaveis.
     Campo ausente (None) mantem o valor atual; {} / [] limpam."""
-    lexicon: dict | None = None
-    keep: list | None = None
+    lexicon: Optional[dict] = None
+    keep: Optional[list] = None
 
 
 @app.get("/stt/lexicon")
@@ -726,7 +844,8 @@ async def _engine_health_body(name: str, url: str) -> dict:
     if e is not None and e.status == DOWN:
         return {"error": e.last_error or "sem resposta", "status": "down"}
     try:  # UNKNOWN: fallback p/ o probe ao vivo de antes
-        r = await _http.get(f"{url}/health", headers=_engine_headers(), timeout=5)
+        r = await _http.get(e.health_url if e else f"{url}/health",
+                            headers=_engine_headers(), timeout=5)
         return r.json()
     except Exception as ex:
         return {"error": str(ex)}
@@ -737,7 +856,8 @@ async def engines_status():
     """Tabela de alcancabilidade dos engines (status em RAM do monitor). Reflete o
     que o roteamento de STT/TTS ve: up/down/unknown, latencia, ha quanto tempo, erro."""
     return {"enabled": MONITOR_ENABLED, "interval_s": MONITOR_INTERVAL,
-            "probe_timeout_s": MONITOR_PROBE_TIMEOUT, "engines": monitor.snapshot()}
+            "probe_timeout_s": MONITOR_PROBE_TIMEOUT, "engines": monitor.snapshot(),
+            "stt_route": stt_route()}
 
 
 @app.get("/health")
@@ -747,6 +867,7 @@ async def health():
     if monitor.is_up("stt"):
         _engine_down_until = 0.0  # engine respondeu: cura o circuit breaker
     stt_cpu = await _engine_health_body("stt_cpu", CPU_ENGINE_URL) if CPU_ENGINE_URL else None
+    stt_phone = await _engine_health_body("stt_phone", PHONE_STT_URL) if PHONE_STT_URL else None
     tts = await _engine_health_body("qwen", TTS_ENGINE_URL)
     coqui = await _engine_health_body("coqui", COQUI_ENGINE_URL)
     dia = await _engine_health_body("dia", DIA_ENGINE_URL)
@@ -755,6 +876,8 @@ async def health():
     chatterbox = await _engine_health_body("chatterbox", CHATTERBOX_ENGINE_URL)
     return {"status": "ok", "engine_url": ENGINE_URL, "engine": engine,
             "stt_cpu_engine_url": CPU_ENGINE_URL or None, "stt_cpu": stt_cpu,
+            "stt_phone_engine_url": PHONE_STT_URL or None, "stt_phone": stt_phone,
+            "stt_route": stt_route(),
             "tts_engine_url": TTS_ENGINE_URL, "tts": tts,
             "coqui_engine_url": COQUI_ENGINE_URL, "coqui": coqui,
             "dia_engine_url": DIA_ENGINE_URL, "dia": dia,
@@ -766,7 +889,7 @@ async def health():
             "stt_fallback": {
                 "enabled": _fallback_enabled(),
                 "available": _fallback_available(),
-                "model": OPENROUTER_STT_MODEL,
+                "model": pipeline_config().stt_model,
                 "openrouter_key": bool(OPENROUTER_API_KEY),
                 "runtime_override": _fallback_runtime,
                 "env_default": STT_FALLBACK,
@@ -1535,82 +1658,139 @@ async def ws_tts(ws: WebSocket):
 class Utterance:
     """Acumula audio de fala e decide quando fechar por silencio (VAD por frame)."""
 
-    def __init__(self):
+    def __init__(self, profile: VoicePipelineConfig | None = None):
+        self.profile = profile
+        self.samples_received = 0
         self.buf = bytearray()               # PCM int16 da fala atual (+ pre-roll/cauda)
         self.tail = np.zeros(0, np.float32)  # resto < janela do VAD
         self.preroll = np.zeros(0, np.float32)  # audio rolante anterior ao onset
         self.speaking = False
-        self.last_speech_t = 0.0
+        self.silence_samples = 0
         self.speech_samples = 0
+        self.speech_start_sample = 0
+        self.last_speech_sample = 0
+        self.vad = copy.deepcopy(_vad)
+        self.config = profile or pipeline_config()
+        self.smart_turn = _smart_turn
+        self.next_prediction = 0
+        self.prediction_ms = 0.0
+        self.smart_turn_failed = False
+        self.close_reason = "flush"
 
     def reset(self):
         self.buf = bytearray()
         self.preroll = np.zeros(0, np.float32)
         self.speaking = False
+        self.tail = np.zeros(0, np.float32)
         self.speech_samples = 0
-        try:
-            _vad.reset_states()
-        except Exception:
-            pass
+        self.silence_samples = 0
+        self.speech_start_sample = 0
+        self.last_speech_sample = 0
+        self.next_prediction = 0
+        self.prediction_ms = 0.0
+        self.smart_turn_failed = False
+        self.close_reason = "flush"
+        self.vad.reset_states()
+        if self.profile is None:
+            self.config = pipeline_config()
+            self.smart_turn = _smart_turn
 
     @staticmethod
     def _to_pcm(frame: np.ndarray) -> bytes:
         return (np.clip(frame, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
-    def add(self, pcm_bytes: bytes) -> bool:
+    async def add(self, pcm_bytes: bytes) -> bool:
         """Processa um chunk. Retorna True se a fala deve ser fechada agora."""
         f = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        self.samples_received += len(f)
         self.tail = np.concatenate([self.tail, f])
         n = len(self.tail)
         i = 0
-        any_voice = False
         preroll_n = int(PREROLL_SEC * SAMPLE_RATE)
         while i + _vad_window <= n:
             frame = self.tail[i:i + _vad_window]
-            prob = _vad_prob(frame)
+            prob = _vad_prob(self.vad, frame)
             i += _vad_window
             if prob >= 0.5:
-                if not self.speaking and preroll_n > 0 and len(self.preroll):
-                    # onset: inclui o ataque da fala que o VAD perdeu
-                    self.buf.extend(self._to_pcm(self.preroll[-preroll_n:]))
+                self.last_speech_sample = self.samples_received - n + i
+                if not self.speaking:
+                    self.speech_start_sample = self.last_speech_sample - _vad_window
+                    if self.profile is None:
+                        self.config = pipeline_config()
+                        self.smart_turn = _smart_turn
+                    if len(self.preroll):
+                        # onset: inclui o ataque da fala que o VAD perdeu
+                        self.buf.extend(self._to_pcm(self.preroll))
                 self.preroll = np.zeros(0, np.float32)
-                any_voice = True
                 self.speaking = True
-                self.last_speech_t = time.time()
+                self.silence_samples = 0
+                self.next_prediction = 0
                 self.buf.extend(self._to_pcm(frame))
                 self.speech_samples += _vad_window
             elif self.speaking:
                 # guarda silencio curto dentro da fala (continuidade)
+                self.silence_samples += _vad_window
                 self.buf.extend(self._to_pcm(frame))
             elif preroll_n > 0:
                 # acumula audio anterior ao onset (rolante)
                 self.preroll = np.concatenate([self.preroll, frame])[-preroll_n:]
         self.tail = self.tail[i:]
 
-        if self.speaking:
-            dur = len(self.buf) / 2 / SAMPLE_RATE
-            silent_for = time.time() - self.last_speech_t
-            if dur >= MAX_UTTER_SEC:
-                return True
-            if not any_voice and silent_for >= SILENCE_SEC:
-                return True
+        if not self.speaking:
+            return False
+        if len(self.buf) / 2 / SAMPLE_RATE >= MAX_UTTER_SEC:
+            self.close_reason = "max_duration"
+            return True
+        if self.silence_samples < self.config.silence_seconds * SAMPLE_RATE:
+            return False
+        if self.config.turn_detection != "smart_turn":
+            self.close_reason = "silence"
+            return True
+        if self.smart_turn is None or self.smart_turn_failed:
+            return self._smart_turn_fallback()
+        if self.silence_samples >= self.config.max_pause_seconds * SAMPLE_RATE:
+            self.close_reason = "max_pause"
+            return True
+        if self.silence_samples < self.next_prediction:
+            return False
+        self.next_prediction = self.silence_samples + SAMPLE_RATE // 4
+        started = time.perf_counter()
+        try:
+            score = await asyncio.to_thread(self.smart_turn.probability, self.final_pcm())
+            if not 0.0 <= score <= 1.0:
+                raise ValueError("Smart Turn probability outside [0, 1]")
+        except Exception as exc:
+            log.warning("Smart Turn indisponível durante fala: %s", type(exc).__name__)
+            self.smart_turn_failed = True
+            return self._smart_turn_fallback()
+        finally:
+            self.prediction_ms += (time.perf_counter() - started) * 1000
+        if score >= self.config.turn_threshold:
+            self.close_reason = "smart_turn"
+            return True
         return False
+
+    def _smart_turn_fallback(self) -> bool:
+        if self.profile is not None and self.silence_samples < max(0.8, self.config.silence_seconds) * SAMPLE_RATE:
+            return False
+        self.close_reason = "silence_fallback" if self.profile is not None or self.smart_turn else "silence"
+        return True
 
     def final_pcm(self) -> bytes:
         """PCM completo da fala (com pre-roll do onset + a cauda de silencio acumulada).
         A cauda (~SILENCE_SEC) NAO e aparada de proposito: o transducer Parakeet usa
         esse silencio final para fechar o ultimo token (apara-la degrada a ultima palavra)."""
-        return bytes(self.buf)
+        return bytes(self.buf) + self._to_pcm(self.tail)
 
     def speech_seconds(self) -> float:
         return self.speech_samples / SAMPLE_RATE
 
 
-def _vad_prob(frame: np.ndarray) -> float:
+def _vad_prob(vad, frame: np.ndarray) -> float:
     """Probabilidade de fala do Silero-onnx para um frame de 512 amostras."""
     import torch
     with torch.no_grad():
-        return float(_vad(torch.from_numpy(frame), SAMPLE_RATE))
+        return float(vad(torch.from_numpy(frame), SAMPLE_RATE))
 
 
 @app.websocket("/ws/audio")
@@ -1618,6 +1798,7 @@ async def ws_audio(ws: WebSocket):
     await ws.accept()
     log.info("cliente conectado /ws/audio")
     utt = Utterance()
+    history = deque(maxlen=4)
     try:
         while True:
             msg = await ws.receive()
@@ -1627,11 +1808,11 @@ async def ws_audio(ws: WebSocket):
             if data is None:
                 # controle textual opcional
                 if msg.get("text", "").strip().lower() == "flush":
-                    await _finalize(ws, utt)
+                    await _finalize(ws, utt, history)
                 continue
-            should_close = utt.add(data)
+            should_close = await utt.add(data)
             if should_close:
-                await _finalize(ws, utt)
+                await _finalize(ws, utt, history)
     except WebSocketDisconnect:
         pass
     except Exception as e:
@@ -1640,129 +1821,361 @@ async def ws_audio(ws: WebSocket):
         log.info("cliente desconectado")
 
 
-async def _finalize(ws: WebSocket, utt: Utterance):
-    if utt.speech_seconds() < MIN_SPEECH_SEC or len(utt.buf) == 0:
+async def _correct_final(
+    text: str, config: VoicePipelineConfig, *, preview: bool = False, recent: tuple[tuple[str, str], ...] = (),
+) -> dict:
+    exchange = recent[-1:]
+    if len(recent) >= 2 and recent[-2][0] == "user" and recent[-1][0] == "assistant":
+        exchange = recent[-2:]
+    normalized = normalize_stt_text(text, recent=tuple(turn for _, turn in exchange))
+    result = {
+        "text": normalized.text.strip(), "raw_text": normalized.raw, "fixes": normalized.fixes,
+        "dropped": normalized.dropped,
+    }
+    if not result["text"] or not (config.correction_enabled or preview):
+        return result
+    started = time.perf_counter()
+    context = await contextual_correction(
+        _http, OPENROUTER_API_KEY, config, result["text"],
+        keep_words=stt_text.get_runtime_config()["keep"], recent=recent,
+    )
+    context["fixes"] = normalized.fixes + context["fixes"]
+    context["correction_ms"] = round((time.perf_counter() - started) * 1000)
+    return {**result, **context}
+
+
+async def _collect_final(
+    utt: Utterance, recent: tuple[tuple[str, str], ...], *, utterance_id: str | None = None,
+) -> dict | None:
+    speech_seconds = utt.speech_seconds()
+    if not utt.buf or speech_seconds < MIN_SPEECH_SEC:
         utt.reset()
-        return
+        if speech_seconds:
+            log.info("STT descartou fala curta (%.2fs)", speech_seconds)
+            return {"type": "final", "text": "", "dropped": "too_short", "speech_seconds": speech_seconds}
+        return None
     pcm = utt.final_pcm()
+    config, reason = utt.config, utt.close_reason
     utt.reset()
+    utterance_id = utterance_id or uuid4().hex
+    started = time.perf_counter()
     try:
-        res = await engine_transcribe_pcm(pcm)
-        text = (res.get("text") or "").strip()
-    except Exception as e:
-        log.warning("engine falhou: %s", e)
+        res = await engine_transcribe_pcm(pcm, config=config)
+    except Exception as exc:
+        log.warning("STT final falhou (fala %s): %s", utterance_id, type(exc).__name__)
+        return {"type": "stt_error", "utterance_id": utterance_id,
+                "message": "Não foi possível transcrever a fala. Tente novamente."}
+
+    stt_ms = round((time.perf_counter() - started) * 1000)
+    raw = res.get("text") or ""
+    final = await _correct_final(raw, config, recent=recent)
+    dropped = final["dropped"] or (None if final["text"] else "empty")
+    log.info("STT final id=%s fechamento=%s fala=%.2fs motor=%s modelo=%s atraso=%dms estado=%s corretor=%s",
+             utterance_id, reason, speech_seconds, res.get("source"), res.get("model"),
+             stt_ms, dropped or "transcribed", final.get("correction_status", "disabled"))
+    usage = res.get("usage")
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    bench_cost = {"stt_cost_usd": cost} if utt.profile is not None and type(cost) in {int, float} else {}
+    return {
+        "type": "final", "utterance_id": utterance_id, "end_reason": reason,
+        **final, "dropped": dropped,
+        "asr_engine": res.get("source"), "asr_model": res.get("model"),
+        "asr_provider": res.get("provider"), "stt_ms": stt_ms,
+        "infer_ms": res.get("infer_ms"), "audio_seconds": len(pcm) / (2 * SAMPLE_RATE),
+        "on_gpu": res.get("on_gpu"), **bench_cost,
+    }
+
+
+def _remember_turn(history: deque, role: str, text: str):
+    if isinstance(text, str) and text.strip():
+        history.append((role, text.strip()[:320]))
+
+
+async def _finalize(ws: WebSocket, utt: Utterance, history: deque):
+    final = await _collect_final(utt, tuple(history))
+    if not final or not final.get("text", "").strip():
         return
-    if not text:
-        return
-    fix = normalize_stt_text(text)
-    if fix.dropped:
-        log.info("FINAL_TEXT descartado (%s): %r", fix.dropped, text)
-        return
-    text = fix.text
-    log.info("FINAL_TEXT [%s]: %s%s (%.0fms, gpu=%s)",
-             res.get("source", "?"), text,
-             f"  [cru: {fix.raw}]" if fix.fixes else "",
-             res.get("infer_ms", 0), res.get("on_gpu"))
-    await ws.send_text(f"FINAL_TEXT:{text}")
-    resp = await call_neo_core(text)
+    await ws.send_text(f"FINAL_TEXT:{final['text']}")
+    _remember_turn(history, "user", final["text"])
+    resp = await call_neo_core(final["text"])
     if resp:
+        _remember_turn(history, "assistant", resp)
         await ws.send_text(f"FINAL_RESPONSE:{resp}")
 
 
-# ---------------------------------------------------------------------------
-# Painel web: pagina + WS com transcricao em tempo real (parciais + final)
-# ---------------------------------------------------------------------------
 @app.get("/")
 def index():
     return FileResponse(os.path.join(WEB_DIR, "index.html"))
 
 
-async def _panel_final(ws: WebSocket, utt: "Utterance"):
-    if utt.speech_seconds() < MIN_SPEECH_SEC or len(utt.buf) == 0:
-        utt.reset()
-        return
-    pcm = utt.final_pcm()
-    utt.reset()
+@app.get("/config")
+def config_page():
+    return FileResponse(os.path.join(WEB_DIR, "config.html"))
+
+
+def _voice_operator_allowed(connection: HTTPConnection) -> bool:
+    if API_KEY:
+        supplied = connection.headers.get("X-API-Key", "")
+        return secrets.compare_digest(supplied.encode(), API_KEY.encode())
+    return bool(
+        connection.client and connection.client.host in {"127.0.0.1", "::1"}
+        and not any(name in connection.headers for name in ("forwarded", "x-forwarded-for"))
+    )
+
+
+def require_voice_config_access(request: Request):
+    if not _voice_operator_allowed(request):
+        if API_KEY:
+            raise HTTPException(401, "Informe a chave NEO_STT_APIKEY.")
+        raise HTTPException(403, "Acesse por loopback ou configure NEO_STT_APIKEY no serviço.")
+
+
+_CONFIG_ACCESS = [Depends(require_voice_config_access)]
+
+
+@app.get("/api/voice/config", dependencies=_CONFIG_ACCESS)
+async def read_voice_config():
+    return {
+        "config": pipeline_config(),
+        "openrouter_key": bool(OPENROUTER_API_KEY),
+        "smart_turn_model": _SMART_TURN_PATH.is_file(),
+        "smart_turn_active": _smart_turn is not None and pipeline_config().turn_detection == "smart_turn",
+        "route": stt_route()["next"],
+    }
+
+
+@app.put("/api/voice/config", dependencies=_CONFIG_ACCESS)
+async def write_voice_config(config: VoicePipelineConfig):
+    global _pipeline, _smart_turn
+    if (config.stt_route == "openrouter" or config.correction_enabled) and not OPENROUTER_API_KEY:
+        raise HTTPException(422, "Configure OPENROUTER_API_KEY no serviço para ativar essa opção.")
+    smart_turn = _smart_turn
+    if config.turn_detection == "smart_turn" and smart_turn is None:
+        try:
+            smart_turn = await asyncio.to_thread(SmartTurn, _SMART_TURN_PATH)
+        except Exception as exc:
+            log.warning("Não foi possível carregar Smart Turn: %s", type(exc).__name__)
+            raise HTTPException(422, "Instale o modelo ONNX e as dependências do Smart Turn.") from exc
     try:
-        res = await engine_transcribe_pcm(pcm)
-        text = (res.get("text") or "").strip()
-    except Exception as e:
-        log.warning("panel engine falhou: %s", e)
-        return
-    if not text:
-        return
-    # Corretor do ASR (stt_text): este ponto + o _finalize acima sao por onde
-    # passam as 3 superficies de voz — chat do desktop, notch e painel web.
-    # `text` vazio + `dropped` = eco do wake word: os clientes ja ignoram final
-    # vazio, entao o descarte nao exige mudanca em nenhum deles.
-    fix = normalize_stt_text(text)
-    if fix.dropped:
-        log.info("PANEL FINAL descartado (%s): %r", fix.dropped, text)
-        await ws.send_text(json.dumps({
-            "type": "final", "text": "", "raw_text": fix.raw, "dropped": fix.dropped,
-        }))
-        return
-    text = fix.text
-    log.info("PANEL FINAL [%s]: %s%s (%.0fms)", res.get("source", "?"), text,
-             f"  [cru: {fix.raw}]" if fix.fixes else "", res.get("infer_ms", 0))
-    await ws.send_text(json.dumps({
-        "type": "final", "text": text, "raw_text": fix.raw, "fixes": fix.fixes,
-        "asr_engine": res.get("source"),
-        "infer_ms": res.get("infer_ms"), "audio_seconds": res.get("audio_seconds"),
-        "on_gpu": res.get("on_gpu"),
-    }))
-    resp = await call_neo_core(text)
-    if resp:
-        await ws.send_text(json.dumps({"type": "response", "text": resp}))
+        save_config(_PIPELINE_STATE_FILE, config)
+    except OSError as exc:
+        log.warning("Falha ao gravar configuração: %s", type(exc).__name__)
+        raise HTTPException(500, "O serviço não conseguiu gravar a configuração.") from exc
+    _smart_turn = smart_turn
+    _pipeline = config
+    return await read_voice_config()
+
+
+class CorrectionPreview(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    mode: CorrectionMode | None = None
+
+
+@app.post("/api/voice/config/test-correction", dependencies=_CONFIG_ACCESS)
+async def test_voice_correction(request: CorrectionPreview):
+    config = pipeline_config()
+    if request.mode is not None:
+        config = config.model_copy(update={"correction_mode": request.mode})
+    return await _correct_final(request.text, config, preview=True)
+
+
+@app.post("/api/voice/config/test-transcription", dependencies=_CONFIG_ACCESS)
+async def test_voice_transcription(request: Request, raw: bool = False):
+    if not OPENROUTER_API_KEY:
+        raise HTTPException(422, "Configure OPENROUTER_API_KEY no serviço.")
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Use Content-Type: application/octet-stream.")
+    pcm = bytearray()
+    async for chunk in request.stream():
+        if len(pcm) + len(chunk) > 20 * SAMPLE_RATE * 2:
+            raise HTTPException(413, "Use áudio com até 20 segundos.")
+        pcm.extend(chunk)
+    if not pcm or len(pcm) % 2:
+        raise HTTPException(422, "Envie áudio PCM int16 mono a 16 kHz.")
+    config = pipeline_config()
+    started = time.perf_counter()
+    try:
+        result = await _engine_transcribe_openrouter(bytes(pcm), SAMPLE_RATE, config)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"O transcritor retornou HTTP {exc.response.status_code}.") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "A chamada de transcrição falhou.") from exc
+    stt_ms = round((time.perf_counter() - started) * 1000)
+    if raw:
+        final = {"text": result["text"], "raw_text": result["text"], "fixes": []}
+    else:
+        final = await _correct_final(result["text"], config)
+    return {**final, "stt_ms": stt_ms, "asr_model": result["model"],
+            "asr_provider": result.get("provider"), "usage": result.get("usage")}
+
+
+async def _panel_final(
+    ws: WebSocket, utt: Utterance, history: deque, partials: _Partials, *, acknowledge: bool = False,
+):
+    preview = utt.final_pcm() if ws.query_params.get("audio_preview") == "1" else None
+    utterance_id = None
+    if utt.profile is not None and utt.speaking:
+        utterance_id = uuid4().hex
+        await ws.send_json({
+            "type": "endpoint", "utterance_id": utterance_id,
+            "sample": utt.samples_received, "reason": utt.close_reason,
+            "speech_start_sample": utt.speech_start_sample, "last_speech_sample": utt.last_speech_sample,
+            "smart_turn_ms": round(utt.prediction_ms, 1),
+        })
+    await partials.stop()
+    final = await _collect_final(utt, tuple(history), utterance_id=utterance_id)
+    if final:
+        if utterance_id:
+            final["utterance_id"] = utterance_id
+        include_audio = bool(preview and "raw_text" in final)
+        if include_audio:
+            final["audio_preview"] = True
+        await ws.send_json(final)
+        if include_audio:
+            await ws.send_bytes(preview)
+    if final and final.get("text"):
+        _remember_turn(history, "user", final["text"])
+        if ws.query_params.get("transcribe_only") != "1":
+            resp = await call_neo_core(final["text"])
+            if resp:
+                _remember_turn(history, "assistant", resp)
+                await ws.send_json({"type": "response", "text": resp})
+    if acknowledge:
+        outcome = (final.get("dropped") or final["type"]) if final else "no_speech"
+        await ws.send_json({"type": "flush_done", "outcome": outcome})
+
+
+def _bench_profile(ws: WebSocket) -> VoicePipelineConfig:
+    mode = ws.query_params["bench_turn"]
+    config = pipeline_config().model_dump()
+    if mode != "current":
+        config.update(
+            turn_detection=mode,
+            silence_seconds=float(ws.query_params["silence_ms"]) / 1000,
+        )
+        if "max_pause_ms" in ws.query_params:
+            config["max_pause_seconds"] = float(ws.query_params["max_pause_ms"]) / 1000
+    return VoicePipelineConfig.model_validate(config)
 
 
 @app.websocket("/ws/panel")
 async def ws_panel(ws: WebSocket):
     await ws.accept()
-    if API_KEY and ws.query_params.get("api_key") != API_KEY:
+    profile = None
+    allow_partials = True
+    if "bench_turn" in ws.query_params:
+        if not _VOICE_BENCH or not _voice_operator_allowed(ws):
+            await ws.close(code=4401)
+            return
+        if ws.query_params.get("transcribe_only") != "1":
+            await ws.close(code=4400, reason="bench requires transcribe_only=1")
+            return
+        partials_param = ws.query_params.get("bench_partials", "1")
+        if partials_param not in {"0", "1"}:
+            await ws.close(code=4400, reason="invalid bench_partials")
+            return
+        allow_partials = partials_param == "1"
+        try:
+            profile = _bench_profile(ws)
+        except (KeyError, ValueError):
+            await ws.close(code=4400, reason="invalid turn profile")
+            return
+    elif API_KEY and ws.query_params.get("api_key") != API_KEY:
         await ws.close(code=4401)
         return
     log.info("painel conectado /ws/panel")
-    utt = Utterance()
-    last_partial = 0.0
+    utt = Utterance(profile)
+    history = deque(maxlen=4)
+    partials = _Partials(ws)
     try:
+        if profile is not None:
+            await ws.send_json({
+                "type": "bench_ready", "turn_detection": profile.turn_detection,
+                "silence_ms": round(profile.silence_seconds * 1000),
+                "max_pause_ms": round(profile.max_pause_seconds * 1000),
+                "turn_threshold": profile.turn_threshold,
+                "smart_turn_sha256": utt.smart_turn.sha256 if utt.smart_turn else None,
+                "stt_route": profile.stt_route, "stt_model": profile.stt_model,
+                "partials_enabled": allow_partials,
+                "correction": profile.correction_enabled,
+                "correction_model": profile.correction_model if profile.correction_enabled else None,
+            })
         while True:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
                 break
             data = msg.get("bytes")
             if data is None:
-                cmd = (msg.get("text") or "").strip().lower()
-                if cmd == "flush":
-                    await _panel_final(ws, utt)
-                    last_partial = 0.0
+                command = (msg.get("text") or "").strip()
+                if command.lower() in ("flush", "flush_with_ack"):
+                    await _panel_final(ws, utt, history, partials, acknowledge=command.lower() == "flush_with_ack")
+                elif len(command) <= 2048 and command.startswith("{"):
+                    try:
+                        event = json.loads(command)
+                    except ValueError:
+                        continue
+                    if (isinstance(event, dict) and event.get("type") == "context_reply"
+                            and isinstance(event.get("text"), str)):
+                        _remember_turn(history, "assistant", event["text"])
                 continue
-            should_close = utt.add(data)
-            if should_close:
-                await _panel_final(ws, utt)
-                last_partial = 0.0
+            if await utt.add(data):
+                await _panel_final(ws, utt, history, partials)
                 continue
-            # transcricao parcial enquanto fala (re-transcreve o buffer atual)
-            now = time.time()
-            if utt.speaking and utt.speech_seconds() >= 0.35 and (now - last_partial) >= PARTIAL_SEC:
-                last_partial = now
-                try:
-                    res = await engine_transcribe_pcm(bytes(utt.buf), partial=True)
-                    txt = (res.get("text") or "").strip()
-                    if txt:
-                        # parcial e legenda: corrige o nome (ver "Neil" piscando na
-                        # tela e o mesmo bug), mas NUNCA descarta — a fala ainda
-                        # esta em curso e o final decide.
-                        txt = normalize_stt_text(txt, allow_drop=False).text
-                        await ws.send_text(json.dumps({"type": "partial", "text": txt}))
-                except Exception as e:
-                    log.warning("partial falhou: %s", e)
+            if allow_partials:
+                partials.maybe_start(utt)
     except WebSocketDisconnect:
         pass
     except Exception as e:
         log.warning("erro ws painel: %s", e)
     finally:
+        await partials.stop()
         log.info("painel desconectado")
+
+
+class _Partials:
+    """Transcricao parcial (legenda ao vivo) FORA do laco que le o audio.
+
+    No maximo uma em voo: com engine lento (CPU, celular), esperar cada parcial no
+    laco enfileirava o audio e atrasava o texto final em varios segundos. Depois de
+    cada uma, descansa pelo tempo que ela levou, para o engine ter folga quando o
+    final chegar."""
+
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.task: Optional[asyncio.Task] = None
+        self.not_before = 0.0
+
+    def maybe_start(self, utt: "Utterance") -> None:
+        now = time.time()
+        busy = self.task is not None and not self.task.done()
+        if (busy or now < self.not_before or not utt.speaking
+                or utt.speech_seconds() < 0.35 or utt.config.stt_route == "openrouter"):
+            return
+        self.task = asyncio.create_task(self._run(bytes(utt.buf), utt.config))
+
+    async def _run(self, pcm: bytes, config: VoicePipelineConfig) -> None:
+        t0 = time.time()
+        try:
+            res = await engine_transcribe_pcm(pcm, partial=True, config=config)
+            txt = (res.get("text") or "").strip()
+            if txt:
+                # parcial e legenda: corrige o nome (ver "Neil" piscando na tela e o
+                # mesmo bug), mas NUNCA descarta — a fala ainda esta em curso e o
+                # final decide.
+                txt = normalize_stt_text(txt, allow_drop=False).text
+                await self.ws.send_text(json.dumps({"type": "partial", "text": txt}))
+        except Exception as e:
+            log.warning("partial falhou: %s", e)
+        took = time.time() - t0
+        self.not_before = t0 + max(PARTIAL_SEC, 2 * took)
+
+    async def stop(self) -> None:
+        """Descarta a parcial em voo (o final a substitui) antes de ele ser enviado."""
+        task, self.task = self.task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.not_before = 0.0
 
 
 if __name__ == "__main__":

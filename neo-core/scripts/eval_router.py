@@ -43,7 +43,7 @@ load_dotenv(ROOT.parent / ".env")
 
 import yaml  # noqa: E402
 
-from core.llm.router import LLMRouter  # noqa: E402
+from modules.llm_catalog.store import roteador_como_o_servidor  # noqa: E402
 from core.router import intent_router as router_mod  # noqa: E402
 from core.tools.registry import ToolRegistry  # noqa: E402
 
@@ -215,7 +215,7 @@ async def run_variant(
     router_mod.ROUTER_SYSTEM_PROMPT = prompt
     result = VariantResult(name=name, chars=len(prompt))
     try:
-        router = router_mod.IntentRouter(llm_router=LLMRouter(), tool_registry=build_registry())
+        router = router_mod.IntentRouter(llm_router=(await roteador_como_o_servidor())[0], tool_registry=build_registry())
         if provider and model:
             async def _pinned() -> tuple[str, str]:
                 return provider, model

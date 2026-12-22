@@ -10,17 +10,19 @@ para o sha (refcount).
 Deleção é soft (``status=deleted``) — a linha sobrevive para auditoria no panel.
 """
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import BigInteger, Column, Integer, String, Uuid as SAUuid
+from sqlalchemy import BigInteger, Column, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, Uuid as SAUuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 # Origem da ingestão — de onde o arquivo entrou no store.
 FILE_ORIGINS = (
-    "upload-desktop", "upload-panel", "whatsapp", "url", "workbench", "research", "job",
+    "upload-desktop", "upload-mobile", "upload-panel", "whatsapp", "url", "workbench", "research", "job",
     # Anexo de um email da caixa do Neo (`email_anexo`).
     "email",
 )
@@ -75,3 +77,59 @@ class StoredFile(SQLModel, table=True):
     access_count: int = Field(
         default=0, sa_column=Column("access_count", Integer, nullable=False, server_default="0")
     )
+
+
+class ImageComposition(SQLModel, table=True):
+    __tablename__ = "image_composition"
+    __table_args__ = (
+        UniqueConstraint("session_id", "version", name="uq_image_composition_version"),
+        Index("ix_image_composition_session_owner", "session_id", "user_id"),
+    )
+
+    id: uuid.UUID = Field(primary_key=True)
+    session_id: uuid.UUID = Field(
+        sa_column=Column(SAUuid(), ForeignKey("conversation_session.id", ondelete="CASCADE"), nullable=False)
+    )
+    user_id: uuid.UUID
+    version: int
+    name: str = Field(max_length=255)
+    state: str = Field(default="pending", max_length=16)
+    contract: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
+    attachment_ids: list[str] = Field(sa_column=Column(JSON, nullable=False))
+    approved_by: uuid.UUID | None = None
+    lease_id: uuid.UUID | None = None
+    lease_until: datetime | None = None
+    result: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
+    file_id: uuid.UUID | None = Field(default=None, unique=True)
+
+
+class CompositionCache(SQLModel, table=True):
+    """Cache do resolvedor da composição (core/composition/cache.py).
+
+    ``kind`` é ``busca`` (idioma|nome → candidatos), ``entidade`` (QID → fatos) ou
+    ``pagina`` (wiki|título → imagem principal). Em memória não serviria: o
+    ``--reload`` reinicia o processo a cada arquivo salvo.
+    """
+
+    __tablename__ = "composition_cache"
+
+    kind: str = Field(primary_key=True, max_length=16)
+    key: str = Field(primary_key=True)
+    value: Any = Field(sa_column=Column(JSON, nullable=False))
+    fetched_at: datetime
+
+
+class CompositionVersionMeta(SQLModel, table=True):
+    """O que as tools do cérebro sabem de uma versão e que não é o que se monta.
+
+    Turno de origem, aprovação pedida, resolução de cada nome (com os candidatos
+    dos ambíguos) e conferência da lista-fonte (migração kd5e6f7a8b9c). Tabela à
+    parte: coluna nova em ``image_composition`` chegaria ao ar antes da migração.
+    """
+
+    __tablename__ = "image_composition_meta"
+
+    id: uuid.UUID = Field(
+        sa_column=Column(SAUuid(), ForeignKey("image_composition.id", ondelete="CASCADE"), primary_key=True)
+    )
+    meta: Any = Field(sa_column=Column(JSON, nullable=False))

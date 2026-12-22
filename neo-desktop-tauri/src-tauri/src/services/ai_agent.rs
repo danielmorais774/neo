@@ -107,6 +107,13 @@ pub struct GrpcClient {
     user_id: String,
     neo_core_url: String,
     session_id: String,
+    /// Turno de CANAL (neo-core/docs/canais-plan.md §7, C4): o core roteia a
+    /// mensagem para o bloco do assunto. O turno vai sem `session_id`, o cliente
+    /// segue o bloco que volta sem adotá-lo como conversa aberta (nada de
+    /// `session_changed`), e cada `agent-event` sai marcado com o canal.
+    channel: Option<String>,
+    /// Bloco escolhido para o turno de canal (R1), ex.: a saudação do notch.
+    channel_pick: Option<String>,
 }
 
 impl GrpcClient {
@@ -117,11 +124,34 @@ impl GrpcClient {
             user_id: user_id.to_string(),
             neo_core_url: neo_core_url.to_string(),
             session_id: Uuid::new_v4().to_string(),
+            channel: None,
+            channel_pick: None,
         }
     }
 
     pub fn set_session_id(&mut self, session_id: &str) {
         self.session_id = session_id.to_string();
+    }
+
+    /// Faz deste um turno de canal: sem sessão (quem escolhe o bloco é o roteador
+    /// do core) e com `metadata.channel` (+ `channel_pick`).
+    pub fn set_channel(&mut self, channel: &str, pick: Option<String>) {
+        self.channel = Some(channel.to_string());
+        self.channel_pick = pick.filter(|p| !p.trim().is_empty());
+        self.session_id = String::new();
+    }
+
+    /// Emite um `agent-event`. No turno de canal, o evento leva `data.channel`: o
+    /// chat da conversa aberta ignora, o Live fala e a vista do canal relê.
+    fn emit_agent(&self, app_handle: &AppHandle, evt: &AgentEvent) -> Result<(), tauri::Error> {
+        if let Some(channel) = &self.channel {
+            let mut tagged = evt.clone();
+            if let Some(obj) = tagged.data.as_object_mut() {
+                obj.insert("channel".to_string(), serde_json::json!(channel));
+            }
+            return app_handle.emit("agent-event", &tagged);
+        }
+        app_handle.emit("agent-event", evt)
     }
 
 
@@ -277,7 +307,22 @@ impl GrpcClient {
                 serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()),
             );
         }
+        // Turno de canal (canais-plan §7): o core roteia para o bloco do assunto.
+        if let Some(channel) = &self.channel {
+            metadata.insert("channel".to_string(), channel.clone());
+            if let Some(pick) = &self.channel_pick {
+                metadata.insert("channel_pick".to_string(), pick.clone());
+            }
+        }
         metadata.insert("device_id".to_string(), self.device_id.clone());
+        let hardware_model = crate::services::system_info::hardware_model();
+        if hardware_model != "unknown" {
+            metadata.insert("hardware_model".to_string(), hardware_model);
+        }
+        metadata.insert(
+            "device_client_version".to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+        );
         if !self.hardware_id.is_empty() {
             metadata.insert("hardware_id".to_string(), self.hardware_id.clone());
         }
@@ -298,11 +343,28 @@ impl GrpcClient {
         // Tools de arquivo que ESTE binário executa (services/file_ops.rs). O core só
         // oferece ao Neo o que estiver aqui — um app antigo não recebe tool sem braço
         // (a lição das tools fantasmas que travavam o turno 300s).
+        let mut client_tools = crate::services::file_ops::client_tools();
+        // Player de notícias no notch (services/noticias_player.rs): só anuncia
+        // com o notch rodando — sem ele, a tool não teria braço deste lado.
+        if crate::services::noticias_player::disponivel() {
+            client_tools.push("player_noticias");
+        }
+        // Playlist que a extensão de música toca sozinha (ext_bridge.rs,
+        // neo-core/docs/musica-playlist-ext-plan.md): só com a extensão conectada —
+        // sem ela, a tool não teria braço deste lado.
+        if ext_bridge.connected() {
+            client_tools.push("playlist_youtube");
+        }
         metadata.insert(
             "client_tools".to_string(),
-            serde_json::to_string(&crate::services::file_ops::client_tools())
-                .unwrap_or_else(|_| "[]".to_string()),
+            serde_json::to_string(&client_tools).unwrap_or_else(|_| "[]".to_string()),
         );
+        // Lista carregada no notch: o core põe `player_noticias` na mesa mesmo sem a
+        // skill, para "pausa"/"pula" do turno seguinte (docs/noticias-plan.md §15.8).
+        if let Some(estado) = crate::services::noticias_player::estado_para_metadata() {
+            metadata.insert("noticias_player_ativo".to_string(), "1".to_string());
+            metadata.insert("noticias_player_estado".to_string(), estado);
+        }
 
         // Snapshot of open music tabs from the browser extension (Etapa 3). Lets the
         // music skill reuse an existing YouTube/Spotify tab via media_context.browser_tabs
@@ -377,6 +439,7 @@ impl GrpcClient {
         // Tarefas que a resposta abriu (claude_task): o botão do processo no balão.
         let mut last_jobs_json: Option<serde_json::Value> = None;
         let mut active_session_id = self.session_id.clone();
+        let (stop_file_search, file_search_cancel) = tokio::sync::watch::channel(false);
 
         loop {
             let deadline = stream_deadline(last_activity, awaiting_client, task_ceiling);
@@ -385,6 +448,7 @@ impl GrpcClient {
                 // User pressed Stop: drop the stream (cancels the server RPC) and
                 // tell the UI the run was interrupted.
                 _ = cancel.notified() => {
+                    let _ = stop_file_search.send(true);
                     info!("[GrpcClient] execution cancelled by user");
                     let stopped_evt = AgentEvent {
                         event_type: "complete".to_string(),
@@ -395,7 +459,7 @@ impl GrpcClient {
                         }),
                         timestamp: chrono::Utc::now().to_rfc3339(),
                     };
-                    let _ = app_handle.emit("agent-event", &stopped_evt);
+                    let _ = self.emit_agent(&app_handle, &stopped_evt);
                     return Ok(()); // dropping `stream`/`tx` here cancels the RPC
                 }
                 res = tokio::time::timeout_at(deadline, stream.message()) => res,
@@ -414,16 +478,26 @@ impl GrpcClient {
                     if !core_msg.session_id.is_empty() && core_msg.session_id != active_session_id {
                         let previous_session_id = active_session_id.clone();
                         active_session_id = core_msg.session_id.clone();
-                        let evt = AgentEvent {
-                            event_type: "session_changed".to_string(),
-                            data: serde_json::json!({
-                                "sessionId": active_session_id.clone(),
-                                "previousSessionId": previous_session_id,
-                                "reason": "core_assigned_session",
-                            }),
-                            timestamp: chrono::Utc::now().to_rfc3339(),
-                        };
-                        let _ = app_handle.emit("agent-event", &evt);
+                        if self.channel.is_some() {
+                            // Turno de canal: o bloco que o roteador escolheu NÃO vira
+                            // a conversa aberta. Segue-se o id (resultados de tool e
+                            // aprovações vão para ele), sem avisar o chat.
+                            info!(
+                                "[GrpcClient] turno de canal no bloco {} (antes: {:?})",
+                                active_session_id, previous_session_id
+                            );
+                        } else {
+                            let evt = AgentEvent {
+                                event_type: "session_changed".to_string(),
+                                data: serde_json::json!({
+                                    "sessionId": active_session_id.clone(),
+                                    "previousSessionId": previous_session_id,
+                                    "reason": "core_assigned_session",
+                                }),
+                                timestamp: chrono::Utc::now().to_rfc3339(),
+                            };
+                            let _ = self.emit_agent(&app_handle, &evt);
+                        }
                     }
 
                     // Comando simples roda sem card (services/command_policy.rs).
@@ -437,13 +511,10 @@ impl GrpcClient {
                     // symlink, destino já existente) só existe neste disco.
                     let auto_aprovado = match &core_msg.content {
                         Some(core_message::Content::CommandRequest(c)) => {
-                            let verdict = command_policy::evaluate(&c.command, None);
-                            info!(
-                                "[policy] {} — {} :: {}",
-                                if verdict.is_auto() { "auto" } else { "pede permissão" },
-                                verdict.reason(),
-                                c.command.chars().take(120).collect::<String>(),
-                            );
+                            // O `execute_command` que vier depois só roda se casar com
+                            // este texto, aprovado aqui ou no clique do card.
+                            command_policy::offer_command(&c.command_id, &c.command);
+                            let verdict = command_policy::evaluate_observed(&c.command, None);
                             verdict.is_auto().then(|| (c.command_id.clone(), verdict))
                         }
                         _ => None,
@@ -457,12 +528,13 @@ impl GrpcClient {
                             evt.data["status"] = serde_json::json!("auto");
                             evt.data["autoReason"] = serde_json::json!(verdict.reason());
                         }
-                        if let Err(e) = app_handle.emit("agent-event", &evt) {
+                        if let Err(e) = self.emit_agent(&app_handle, &evt) {
                             warn!("[GrpcClient] failed to emit agent-event: {}", e);
                         }
                     }
 
                     if let Some((command_id, _)) = auto_aprovado {
+                        command_policy::approve_command(&command_id, command_policy::Origem::Auto);
                         // Mesmo caminho do clique em "Aprovar": o core responde com o
                         // `execute_command` e o turno segue. Nada no neo-core muda.
                         let aprovacao = DesktopMessage {
@@ -568,8 +640,9 @@ impl GrpcClient {
                                 // resultado em vez de executar sem permissão (ou de
                                 // travar esperando um "aprovar" que ninguém pode dar).
                                 //
-                                // `execute_command` já passou pela aprovação (o card,
-                                // ou a auto-aprovação da política) e roda direto. O
+                                // `execute_command` só roda se ESTE aparelho aprovou o
+                                // mesmo texto (o card, ou a auto-aprovação da política);
+                                // a palavra do core não basta. O
                                 // `run_command` de um passo de plano NÃO passou por
                                 // nada: quem marca `requires_approval` ali é o LLM que
                                 // montou o plano, então um `rm -rf` com a marca errada
@@ -593,17 +666,15 @@ impl GrpcClient {
                                         .unwrap_or("");
                                     let wd =
                                         args.get("working_dir").and_then(|v| v.as_str());
-                                    let verdict = command_policy::evaluate(cmd, wd);
-                                    if verdict.is_auto() {
-                                        info!("[policy] auto — {}", verdict.reason());
-                                        None
-                                    } else if command_policy::ask_user(
-                                        &app,
-                                        &sid,
-                                        cmd,
-                                        verdict.reason(),
-                                    )
-                                    .await
+                                    let verdict = command_policy::evaluate_observed(cmd, wd);
+                                    if verdict.is_auto()
+                                        || command_policy::ask_user(
+                                            &app,
+                                            &sid,
+                                            cmd,
+                                            verdict.reason(),
+                                        )
+                                        .await
                                     {
                                         None
                                     } else {
@@ -614,7 +685,16 @@ impl GrpcClient {
                                         ))
                                     }
                                 } else {
-                                    None
+                                    match command_policy::take_approval(&arguments) {
+                                        Ok(origem) => {
+                                            info!("[policy] executa o aprovado ({:?})", origem);
+                                            None
+                                        }
+                                        Err(motivo) => {
+                                            warn!("[policy] {}", motivo);
+                                            Some(motivo)
+                                        }
+                                    }
                                 };
                                 let (success, result_text, error_text) = if let Some(erro) = veto
                                 {
@@ -680,11 +760,19 @@ impl GrpcClient {
                                     .get("overwrite")
                                     .and_then(|v| v.as_bool())
                                     .unwrap_or(false);
+                                // O core manda o sha256 e o tamanho do catálogo: com eles o
+                                // desktop distingue "mesmo conteúdo" (identical) de conflito real.
+                                let expected_sha256 = args
+                                    .get("sha256")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|v| !v.is_empty());
+                                let expected_size = args.get("size_bytes").and_then(|v| v.as_u64());
                                 let (success, result_text, error_text) = if file_id.is_empty() {
                                     (false, String::new(), "file_id ausente".to_string())
                                 } else {
                                     match crate::commands::save_generated_file_to_path(
                                         file_id, file_name, destination, overwrite,
+                                        expected_sha256, expected_size,
                                     )
                                     .await
                                     {
@@ -717,6 +805,7 @@ impl GrpcClient {
                         } else if matches!(
                             t.tool_name.as_str(),
                             "write_file" | "read_user_file" | "edit_user_file" | "delegate_file_edit"
+                                | "buscar_arquivos"
                         ) {
                             // Arquivos de texto do usuário (services/file_ops.rs): regras de
                             // acesso, hash, backup, card com diff e Desfazer. Off the read
@@ -729,11 +818,28 @@ impl GrpcClient {
                             let sid = active_session_id.clone();
                             let uid = self.user_id.clone();
                             let app = app_handle.clone();
+                            let search_cancel = file_search_cancel.clone();
+                            let channel = self.channel.clone();
                             tokio::spawn(async move {
                                 use crate::services::file_ops;
                                 let args: serde_json::Value =
                                     serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null);
                                 let outcome = match tool_name.as_str() {
+                                    "buscar_arquivos" => {
+                                        crate::services::busca_arquivos::run_desktop(
+                                            args, &app, search_cancel, |active| {
+                                                let _ = app.emit("agent-event", AgentEvent {
+                                                    event_type: "argus_activity".into(),
+                                                    data: serde_json::json!({
+                                                        "active": active,
+                                                        "sessionId": sid,
+                                                        "channel": channel,
+                                                    }),
+                                                    timestamp: chrono::Utc::now().to_rfc3339(),
+                                                });
+                                            },
+                                        ).await
+                                    }
                                     "read_user_file" => file_ops::run_read(&app, &args).await,
                                     "edit_user_file" => file_ops::run_edit(&app, &args).await,
                                     "delegate_file_edit" => file_ops::run_delegate(&app, &args).await,
@@ -760,6 +866,77 @@ impl GrpcClient {
                                 };
                                 if let Err(e) = tx2.send(tr).await {
                                     warn!("[GrpcClient] failed to send {} result: {}", tool_name, e);
+                                }
+                            });
+                        } else if t.tool_name == "playlist_youtube" {
+                            // Playlist autônoma: o neo-core já montou o pedido no
+                            // protocolo da extensão (`extensao`); aqui só repassa e
+                            // devolve o `result` inteiro dela (o estado da playlist).
+                            let bridge = ext_bridge.clone();
+                            let tx2 = tx.clone();
+                            let arguments = t.arguments.clone();
+                            let tool_call_id = t.tool_call_id.clone();
+                            let tool_name = t.tool_name.clone();
+                            let sid = active_session_id.clone();
+                            let uid = self.user_id.clone();
+                            tokio::spawn(async move {
+                                let args: serde_json::Value =
+                                    serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null);
+                                let pedido = args.get("extensao").cloned().unwrap_or(serde_json::Value::Null);
+                                let (success, result, error) = match bridge.send_playlist(pedido).await {
+                                    Ok(raw) => (true, raw.to_string(), String::new()),
+                                    Err(e) => {
+                                        warn!("[Playlist] a extensão não fez o pedido: {}", e);
+                                        (false, String::new(), e)
+                                    }
+                                };
+                                let tr = DesktopMessage {
+                                    session_id: sid,
+                                    user_id: uid,
+                                    content: Some(desktop_message::Content::ToolResult(
+                                        ToolResult {
+                                            tool_call_id,
+                                            tool_name,
+                                            success,
+                                            result,
+                                            error,
+                                        },
+                                    )),
+                                };
+                                if let Err(e) = tx2.send(tr).await {
+                                    warn!("[GrpcClient] failed to send playlist_youtube result: {}", e);
+                                }
+                            });
+                        } else if t.tool_name == "player_noticias" {
+                            // Player de notícias no notch: baixa as faixas que o core
+                            // escolheu e devolve o estado do player. Off the read loop
+                            // (o download das faixas leva alguns segundos).
+                            let tx2 = tx.clone();
+                            let arguments = t.arguments.clone();
+                            let tool_call_id = t.tool_call_id.clone();
+                            let tool_name = t.tool_name.clone();
+                            let sid = active_session_id.clone();
+                            let uid = self.user_id.clone();
+                            tokio::spawn(async move {
+                                let args: serde_json::Value =
+                                    serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null);
+                                let estado =
+                                    crate::services::noticias_player::run(&args, &uid).await;
+                                let tr = DesktopMessage {
+                                    session_id: sid,
+                                    user_id: uid,
+                                    content: Some(desktop_message::Content::ToolResult(
+                                        ToolResult {
+                                            tool_call_id,
+                                            tool_name,
+                                            success: true,
+                                            result: estado.to_string(),
+                                            error: String::new(),
+                                        },
+                                    )),
+                                };
+                                if let Err(e) = tx2.send(tr).await {
+                                    warn!("[GrpcClient] failed to send player_noticias result: {}", e);
                                 }
                             });
                         } else if t.tool_name == "request_user_file" {
@@ -918,7 +1095,7 @@ impl GrpcClient {
                         data: serde_json::json!({ "message": message }),
                         timestamp: chrono::Utc::now().to_rfc3339(),
                     };
-                    let _ = app_handle.emit("agent-event", &evt);
+                    let _ = self.emit_agent(&app_handle, &evt);
                     // Drop tx to close client side before bailing.
                     drop(tx);
                     return Err("timeout".to_string());
@@ -948,7 +1125,7 @@ impl GrpcClient {
                 }),
                 timestamp: chrono::Utc::now().to_rfc3339(),
             };
-            let _ = app_handle.emit("agent-event", &complete_evt);
+            let _ = self.emit_agent(&app_handle, &complete_evt);
         }
 
         Ok(())

@@ -19,7 +19,7 @@ import pytest
 
 from core.browser_local.driver import BrowserLocalDriver
 
-PASTA = "/Users/daniel/Downloads"
+PASTA = "/Users/usuario/Downloads"
 
 
 class _FakeResponse:

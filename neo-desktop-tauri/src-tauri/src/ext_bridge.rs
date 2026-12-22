@@ -16,6 +16,7 @@
 // se defende. Como só uma conexão vive por vez, uma conexão hostil DESLOCAVA a
 // extensão real. Ver neo-core/docs/api-auth-plan.md §11.
 
+use crate::core_url::neo_core_http_url;
 use futures_util::{SinkExt, StreamExt};
 use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -60,12 +61,117 @@ pub struct MusicTab {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// O "tocando agora" da ilha da notch (modelo A dos temas Zen e Minimal),
+/// escolhido do snapshot de abas. `None` = nada a mostrar.
+///
+/// A escolha mora aqui, em código, e não no Swift: a ilha só desenha o que
+/// recebe. Ordem: tocando e é música > tocando > pausada e é música > pausada.
+/// Pausada só conta se a faixa já andou (`currentTime > 1`) — aba de vídeo
+/// aberta e nunca tocada não é "o que está tocando".
+pub fn now_playing(tabs: &[MusicTab]) -> Option<serde_json::Value> {
+    let texto = |t: &MusicTab, k: &str| {
+        t.extra
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let flag = |t: &MusicTab, k: &str| t.extra.get(k).and_then(|v| v.as_bool());
+    let num = |t: &MusicTab, k: &str| t.extra.get(k).and_then(|v| v.as_f64());
+
+    let tocando = |t: &MusicTab| t.playing && flag(t, "paused") != Some(true);
+    let musica = |t: &MusicTab| texto(t, "contentType") == "music";
+    let pausada = |t: &MusicTab| {
+        t.site == "youtube"
+            && flag(t, "hasMedia") == Some(true)
+            && flag(t, "paused") == Some(true)
+            && num(t, "currentTime").unwrap_or(0.0) > 1.0
+    };
+
+    let t = tabs
+        .iter()
+        .find(|t| tocando(t) && musica(t))
+        .or_else(|| tabs.iter().find(|t| tocando(t)))
+        .or_else(|| tabs.iter().find(|t| pausada(t) && musica(t)))
+        .or_else(|| tabs.iter().find(|t| pausada(t)))?;
+
+    // Faixa/artista: o `mediaSession` do player é a fonte boa; o título da aba
+    // ("Música - YouTube", "Faixa • Artista" no Spotify) é a reserva.
+    let mut titulo = texto(t, "track");
+    let mut artista = texto(t, "artist");
+    if titulo.is_empty() {
+        let limpo = limpar_titulo_da_aba(&t.title);
+        match limpo.split_once(" • ") {
+            Some((faixa, quem)) if t.site == "spotify" => {
+                titulo = faixa.trim().to_string();
+                if artista.is_empty() {
+                    artista = quem.trim().to_string();
+                }
+            }
+            _ => titulo = limpo,
+        }
+    }
+    if artista.is_empty() {
+        artista = texto(t, "channel");
+    }
+    if titulo.is_empty() {
+        titulo = "Tocando agora".to_string();
+    }
+    let fonte = match t.site.as_str() {
+        "youtube" if t.url.contains("music.youtube.com") => "YouTube Music",
+        "youtube" => "YouTube",
+        "spotify" => "Spotify",
+        outro => outro,
+    };
+
+    Some(serde_json::json!({
+        "site": t.site,
+        "tab_id": t.tab_id,
+        "fonte": fonte,
+        "titulo": titulo,
+        "artista": artista,
+        "album": texto(t, "album"),
+        "tocando": tocando(t),
+        "posicao": num(t, "currentTime").unwrap_or(0.0),
+        "duracao": num(t, "duration").unwrap_or(0.0),
+        "ao_vivo": flag(t, "live").unwrap_or(false),
+        "anuncio": flag(t, "adShowing").unwrap_or(false),
+        "video_id": texto(t, "videoId"),
+        // Só o YouTube aceita comando da extensão (`handleCommand` recusa o resto).
+        "controlavel": t.site == "youtube",
+    }))
+}
+
+/// "(3) Faixa - YouTube" -> "Faixa": tira o contador de notificações do
+/// começo e o nome do site do fim.
+fn limpar_titulo_da_aba(title: &str) -> String {
+    let mut s = title.trim();
+    if s.starts_with('(') {
+        if let Some(fim) = s.find(") ") {
+            if s[1..fim].chars().all(|c| c.is_ascii_digit()) {
+                s = s[fim + 2..].trim_start();
+            }
+        }
+    }
+    for sufixo in [" - YouTube Music", " - YouTube", " | Spotify", " - Spotify"] {
+        if let Some(sem) = s.strip_suffix(sufixo) {
+            s = sem.trim_end();
+            break;
+        }
+    }
+    s.to_string()
+}
+
 struct CmdResult {
     success: bool,
     error: String,
     /// Aba em que a extensão REALMENTE executou (ela pode ter aberto uma nova).
     /// É a única fonte desse id: aqui ninguém mais sabe onde a música caiu.
     tab_id: Option<i64>,
+    /// O `result` inteiro, como veio. A playlist autônoma devolve nele o estado
+    /// dela (`playlist`, `adicionados`…), e é isso que volta ao neo-core.
+    raw: serde_json::Value,
 }
 
 /// Uma vigia armada: "esta aba está tocando ESTA faixa por conta de uma fila".
@@ -228,6 +334,71 @@ impl ExtBridge {
             }
             Ok(Ok(r)) => Err(if r.error.is_empty() {
                 "a extensão não conseguiu tocar".to_string()
+            } else {
+                r.error
+            }),
+            Ok(Err(_)) => Err("a conexão com a extensão caiu".to_string()),
+            Err(_) => {
+                if let Ok(mut g) = self.inner.lock() {
+                    g.pending.remove(&id);
+                }
+                Err("a extensão não respondeu a tempo".to_string())
+            }
+        }
+    }
+
+    /// Há extensão conectada agora? É o critério para anunciar a tool
+    /// `playlist_youtube` ao neo-core: sem extensão, ela não teria braço.
+    pub fn connected(&self) -> bool {
+        self.inner.lock().map(|g| g.conn.is_some()).unwrap_or(false)
+    }
+
+    /// Repassa um pedido da PLAYLIST AUTÔNOMA à extensão e devolve o `result`
+    /// inteiro dela (neo-core/docs/musica-playlist-ext-plan.md §2.4).
+    ///
+    /// Sem lógica nenhuma aqui: o `payload` já vem montado pelo neo-core no
+    /// protocolo da extensão (`{"op":"load","itens":[…]}`); a ponte só põe o
+    /// `type`/`id` e correlaciona a resposta. Quem decide a próxima faixa é a
+    /// extensão — o desktop não guarda estado de playlist.
+    pub async fn send_playlist(
+        &self,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let mut msg = match payload {
+            serde_json::Value::Object(m) => m,
+            _ => return Err("pedido de playlist sem corpo".to_string()),
+        };
+        if msg.get("op").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            return Err("pedido de playlist sem `op`".to_string());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let (resp_tx, resp_rx) = oneshot::channel::<CmdResult>();
+        let sender = {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| "ext_bridge lock".to_string())?;
+            let Some(sender) = g.conn.clone() else {
+                return Err("extensão de navegador não conectada".to_string());
+            };
+            g.pending.insert(id.clone(), resp_tx);
+            sender
+        };
+        msg.insert("type".to_string(), serde_json::Value::String("playlist".to_string()));
+        msg.insert("id".to_string(), serde_json::Value::String(id.clone()));
+        let texto = serde_json::Value::Object(msg).to_string();
+        if sender.send(Message::Text(texto.into())).await.is_err() {
+            if let Ok(mut g) = self.inner.lock() {
+                g.pending.remove(&id);
+            }
+            return Err("falha ao enviar o pedido para a extensão".to_string());
+        }
+        // `load` pode abrir guia nova e esperar a navegação: prazo maior que o
+        // do play avulso.
+        match tokio::time::timeout(Duration::from_secs(15), resp_rx).await {
+            Ok(Ok(r)) if r.success => Ok(r.raw),
+            Ok(Ok(r)) => Err(if r.error.is_empty() {
+                "a extensão recusou o pedido da playlist".to_string()
             } else {
                 r.error
             }),
@@ -467,6 +638,7 @@ impl ExtBridge {
 
     /// Tear down `conn`/`tabs` only if `my_id` is still the current connection.
     fn clear_connection(&self, my_id: u64) {
+        let mut caiu = false;
         if let Ok(mut g) = self.inner.lock() {
             if g.conn_id == my_id {
                 g.conn = None;
@@ -475,7 +647,12 @@ impl ExtBridge {
                 // no servidor (e expira pelo TTL) — aqui só paramos de vigiar.
                 g.watch = None;
                 g.reporting = false;
+                caiu = true;
             }
+        }
+        // Sem extensão a ilha não tem o que mostrar como "tocando agora".
+        if caiu {
+            crate::notch_host::send_music_state(None);
         }
     }
 
@@ -568,9 +745,12 @@ impl ExtBridge {
                     .get("tabs")
                     .and_then(|t| serde_json::from_value(t.clone()).ok())
                     .unwrap_or_default();
+                // A ilha da notch mostra o "tocando agora" deste snapshot.
+                let agora = now_playing(&tabs);
                 if let Ok(mut g) = self.inner.lock() {
                     g.tabs = tabs;
                 }
+                crate::notch_host::send_music_state(agora);
                 self.learn_watch_tab_from_snapshot();
                 // Só faz alguma coisa se houver watch armado — o filtro na BORDA
                 // (§7.4): sem fila rodando, nenhum evento de mídia vira requisição.
@@ -674,28 +854,13 @@ impl ExtBridge {
                 let tab_id = parsed.get("tabId").and_then(|v| v.as_i64());
                 if let Ok(mut g) = self.inner.lock() {
                     if let Some(tx) = g.pending.remove(&id) {
-                        let _ = tx.send(CmdResult { success, error, tab_id });
+                        let _ = tx.send(CmdResult { success, error, tab_id, raw: parsed.clone() });
                     }
                 }
             }
             _ => {}
         }
     }
-}
-
-/// URL HTTP do neo-core (mesma resolução usada pelos comandos do app).
-fn neo_core_http_url() -> String {
-    std::env::var("NEO_CORE_HTTP_URL")
-        .or_else(|_| std::env::var("NEO_CORE_API_URL"))
-        .ok()
-        .or_else(|| {
-            std::env::var("NEO_CORE_URL")
-                .ok()
-                .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:8000".to_string())
-        .trim_end_matches('/')
-        .to_string()
 }
 
 /// Conta ao neo-core que a faixa observada está acabando — e **executa a resposta**.
@@ -865,7 +1030,7 @@ pub async fn run(bridge: ExtBridge) {
 /// Comparação em tempo constante. Sem isto, o tempo de resposta vaza o prefixo
 /// certo do token — e adivinhar 64 hex byte a byte é viável, enquanto adivinhar
 /// o token inteiro de uma vez não é.
-fn tokens_iguais(a: &str, b: &str) -> bool {
+pub(crate) fn tokens_iguais(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -994,6 +1159,77 @@ async fn handle_conn(
 }
 
 #[cfg(test)]
+mod tocando_agora_tests {
+    use super::*;
+
+    fn abas(json: &str) -> Vec<MusicTab> {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn tocando_ganha_de_pausada_e_musica_ganha_de_video() {
+        let tabs = abas(
+            r#"[
+            {"site":"youtube","tabId":1,"url":"u","title":"Velha - YouTube","playing":false,
+             "hasMedia":true,"paused":true,"currentTime":80,"duration":200,"contentType":"music"},
+            {"site":"youtube","tabId":2,"url":"u","title":"Aula - YouTube","playing":true,
+             "hasMedia":true,"paused":false,"currentTime":5,"duration":900,"contentType":"video"},
+            {"site":"youtube","tabId":3,"url":"https://music.youtube.com/watch","title":"x","playing":true,
+             "hasMedia":true,"paused":false,"currentTime":12.5,"duration":243,"contentType":"music",
+             "track":"Midnight City","artist":"M83","album":"Hurry Up","videoId":"AAAAAAAAAAA"}
+        ]"#,
+        );
+        let m = now_playing(&tabs).unwrap();
+        assert_eq!(m["tab_id"], 3);
+        assert_eq!(m["titulo"], "Midnight City");
+        assert_eq!(m["artista"], "M83");
+        assert_eq!(m["fonte"], "YouTube Music");
+        assert_eq!(m["tocando"], true);
+        assert_eq!(m["posicao"], 12.5);
+        assert_eq!(m["video_id"], "AAAAAAAAAAA");
+        assert_eq!(m["controlavel"], true);
+    }
+
+    #[test]
+    fn pausada_so_conta_se_ja_andou() {
+        let nunca_tocou = abas(
+            r#"[{"site":"youtube","tabId":1,"url":"u","title":"Vídeo - YouTube","playing":false,
+                 "hasMedia":true,"paused":true,"currentTime":0,"duration":200}]"#,
+        );
+        assert!(now_playing(&nunca_tocou).is_none());
+
+        let pausou = abas(
+            r#"[{"site":"youtube","tabId":1,"url":"u","title":"(3) Clipe - YouTube","playing":false,
+                 "hasMedia":true,"paused":true,"currentTime":42,"duration":200,"channel":"Canal"}]"#,
+        );
+        let m = now_playing(&pausou).unwrap();
+        assert_eq!(m["tocando"], false);
+        // Sem mediaSession: o título da aba, limpo, e o canal no lugar do artista.
+        assert_eq!(m["titulo"], "Clipe");
+        assert_eq!(m["artista"], "Canal");
+    }
+
+    #[test]
+    fn spotify_separa_faixa_e_artista_do_titulo_e_nao_e_controlavel() {
+        let tabs = abas(
+            r#"[{"site":"spotify","tabId":7,"url":"u","title":"Nude • Radiohead","playing":true}]"#,
+        );
+        let m = now_playing(&tabs).unwrap();
+        assert_eq!(m["titulo"], "Nude");
+        assert_eq!(m["artista"], "Radiohead");
+        assert_eq!(m["fonte"], "Spotify");
+        assert_eq!(m["controlavel"], false);
+    }
+
+    #[test]
+    fn sem_nada_tocando_nao_ha_o_que_mostrar() {
+        let tabs = abas(r#"[{"site":"spotify","tabId":7,"url":"u","title":"Spotify","playing":false}]"#);
+        assert!(now_playing(&tabs).is_none());
+        assert!(now_playing(&[]).is_none());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1078,6 +1314,72 @@ mod tests {
         let r = rx.blocking_recv().expect("resultado");
         assert!(r.success);
         assert_eq!(r.tab_id, Some(123), "a aba em que o play caiu volta no result");
+    }
+
+    // Playlist autônoma: o `result` volta INTEIRO (o estado da playlist vem nele).
+    #[test]
+    fn result_da_playlist_volta_inteiro() {
+        let bridge = ExtBridge::new();
+        let (tx, rx) = oneshot::channel::<CmdResult>();
+        bridge.inner.lock().unwrap().pending.insert("pl-1".to_string(), tx);
+        bridge.on_message(
+            r#"{"type":"result","id":"pl-1","success":true,"tabId":9,"playlist":{"total":3,"posicao":1},"adicionados":3}"#,
+        );
+        let r = rx.blocking_recv().expect("resultado");
+        assert!(r.success);
+        assert_eq!(r.raw["playlist"]["total"], 3);
+        assert_eq!(r.raw["adicionados"], 3);
+    }
+
+    #[tokio::test]
+    async fn playlist_sem_extensao_recusa_na_hora() {
+        let bridge = ExtBridge::new();
+        assert!(!bridge.connected());
+        let r = bridge.send_playlist(serde_json::json!({"op": "next"})).await;
+        assert_eq!(r.unwrap_err(), "extensão de navegador não conectada");
+    }
+
+    #[tokio::test]
+    async fn playlist_vai_com_type_e_id_e_volta_o_result() {
+        let bridge = ExtBridge::new();
+        let (tx, mut rx) = mpsc::channel::<Message>(4);
+        bridge.set_connection(tx);
+        assert!(bridge.connected());
+        let b2 = bridge.clone();
+        let envio = tokio::spawn(async move {
+            b2.send_playlist(serde_json::json!({"op": "load", "itens": [{"videoId": "AAAAAAAAAAA"}]}))
+                .await
+        });
+        let Some(Message::Text(txt)) = rx.recv().await else { panic!("nada enviado") };
+        let enviado: serde_json::Value = serde_json::from_str(&txt).unwrap();
+        assert_eq!(enviado["type"], "playlist");
+        assert_eq!(enviado["op"], "load");
+        assert_eq!(enviado["itens"][0]["videoId"], "AAAAAAAAAAA");
+        let id = enviado["id"].as_str().unwrap().to_string();
+        bridge.on_message(&format!(
+            r#"{{"type":"result","id":"{id}","success":true,"tabId":5,"playlist":{{"total":1}}}}"#
+        ));
+        let r = envio.await.unwrap().expect("ok");
+        assert_eq!(r["playlist"]["total"], 1);
+
+        // recusa da extensão vira Err com a mensagem dela
+        let b3 = bridge.clone();
+        let envio = tokio::spawn(async move { b3.send_playlist(serde_json::json!({"op": "next"})).await });
+        let Some(Message::Text(txt)) = rx.recv().await else { panic!("nada enviado") };
+        let id = serde_json::from_str::<serde_json::Value>(&txt).unwrap()["id"].as_str().unwrap().to_string();
+        bridge.on_message(&format!(
+            r#"{{"type":"result","id":"{id}","success":false,"error":"não há playlist"}}"#
+        ));
+        assert_eq!(envio.await.unwrap().unwrap_err(), "não há playlist");
+    }
+
+    #[tokio::test]
+    async fn playlist_sem_op_nem_sai() {
+        let bridge = ExtBridge::new();
+        let (tx, _rx) = mpsc::channel::<Message>(4);
+        bridge.set_connection(tx);
+        assert!(bridge.send_playlist(serde_json::json!({"itens": []})).await.is_err());
+        assert!(bridge.send_playlist(serde_json::json!("load")).await.is_err());
     }
 
     // Vídeo trocado na aba (o usuário assumiu o player) NÃO é aba nova: o

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 || ! ${1:-} =~ ^open-(dev|prod|both)$ ]]; then
+  echo "Usage: neo-desktop open-dev|open-prod|open-both" >&2
+  exit 2
+fi
+action="$1"
+
+script="$(realpath "$0")"
+desktop_dir="$(cd "$(dirname "$script")/.." && pwd)"
+stable="${NEO_DESKTOP_STABLE_APP:-/Applications/Neo Desktop.app}"
+state_dir="$HOME/.local/state/neo-desktop-dev"
+dev_binary="${CARGO_TARGET_DIR:-$desktop_dir/src-tauri/target}/debug/neo-desktop"
+label="com.neo.desktop.dev.launch"
+domain="gui/$(id -u)"
+
+if [[ "$action" != open-dev ]]; then
+  if [[ -d "$stable" ]]; then
+    if pgrep -fx "$stable/Contents/MacOS/neo-desktop" >/dev/null; then
+      open -a "$stable"
+    else
+      open -n -a "$stable"
+    fi
+  else
+    echo "Neo Desktop estável ainda não está instalado em $stable" >&2
+    [[ "$action" == open-both ]] || exit 1
+  fi
+fi
+[[ "$action" != open-prod ]] || exit 0
+
+mkdir -p "$state_dir"
+if service="$(launchctl print "$domain/$label" 2>/dev/null)"; then
+  if [[ "$service" != *"state = running"* ]]; then
+    launchctl kickstart "$domain/$label"
+  else
+    swift -e '
+      import AppKit
+      let executable = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+      if let app = NSWorkspace.shared.runningApplications.first(where: { $0.executableURL?.standardizedFileURL == executable }) {
+        app.activate()
+      }
+    ' "$dev_binary"
+  fi
+  exit 0
+fi
+
+plist="$state_dir/$label.plist"
+python3 - "$plist" "$desktop_dir" "$state_dir" "$(command -v npm)" "$label" <<'PY'
+import os
+import plistlib
+import sys
+from pathlib import Path
+
+plist, desktop, state, npm, label = sys.argv[1:]
+log = str(Path(state) / "dev.log")
+environment = {
+    "PATH": os.environ["PATH"],
+    "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "4"),
+    "CARGO_TERM_COLOR": "never",
+}
+if "CARGO_TARGET_DIR" in os.environ:
+    environment["CARGO_TARGET_DIR"] = os.environ["CARGO_TARGET_DIR"]
+
+with open(plist, "wb") as stream:
+    plistlib.dump({
+        "Label": label,
+        "WorkingDirectory": desktop,
+        "ProgramArguments": [npm, "run", "app:dev"],
+        "EnvironmentVariables": environment,
+        "RunAtLoad": True,
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }, stream)
+PY
+launchctl bootstrap "$domain" "$plist"

@@ -328,6 +328,7 @@ O [FileLedger](../core/files/ledger.py) registra onde está cada cópia, em dois
 | Cliente | `run_command`, `write_file`, `save_generated_file`, `read_user_file`, `edit_user_file` | Mac, via `tool_request` |
 | Jobs | `neo_bash_background`, `job_*`, `job_falar`, `browser_local_task`, `claude_task`, `claude_reply` | JobManager |
 | Domínio | `fin_*`, `data_*`, `ha_*`, música, agenda | neo-core |
+| E-mail | `email_inbox` (o que chegou), `email_buscar` (a caixa inteira), `email_message`, `email_anexo`, `email_send` (só da caixa do Neo) ([email-caixas-e-busca.md](email-caixas-e-busca.md)) | neo-core, IMAP/SMTP com a senha do cofre |
 
 O caminho CLIENT_TOOL: o core manda o `tool_request`, o desktop executa e devolve, e `process_tool_result` reentra no cérebro (`_reenter_cognitive`). Um comando que passa de 90 s vira tarefa local (`comando_local`). Todo resultado é cortado em 1 MB.
 
@@ -338,6 +339,11 @@ O [JobManager](../core/jobs/manager.py) roda um tick no mesmo processo do neo-co
 - **Runners:** `browser` (Chromium headless do servidor), `browser_local`, `claude`, `claude_sessao`, `comando_local`, `deep_read`, `download_watch`, `research` e `scheduled_*`.
 - **Restart-safe:** no boot, job preso em `running` vira `failed`, exceto os de `REATTACHABLE_JOB_KINDS`, que voltam para a fila.
 - **`neo_bash` acima de 120 s** vira job sozinho. O parâmetro `then` diz o que fazer quando ele terminar.
+- **Continuação:** com `then`, o fim do job enfileira um `scheduled_prompt` na mesma sessão, e quem fala é ele (o aviso do job sai calado). Isso vale para o sucesso e também para a falha (`failed`/`timeout`, desde 01/12):
+  - na falha, a continuação manda tentar UMA rota diferente ou fechar dizendo o que faltou e fazer o resto;
+  - são no máximo `[jobs] continuacoes_falha_max` (2) por conversa a cada `continuacao_falha_janela_s`; passada a conta, a falha só avisa;
+  - a continuação roda como turno do Daniel no portão (`principal=admin`, decisão de 02/12), mas sem as tools do Mac;
+  - cancelamento e continuação que falha não continuam.
 - **Entrega:** o [ProactiveDispatcher](../core/jobs/dispatcher.py) redige com a persona, salva na sessão de origem e publica `chat_message` no broker, com fan-out por aparelho e replay offline. Um texto literal pula o redator.
 
 ---

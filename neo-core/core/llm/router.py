@@ -107,6 +107,10 @@ class LLMRouter:
             # `get_default_model`).
             if spec.default_model and hasattr(instance, "model"):
                 instance.model = spec.default_model
+            # Nome do catálogo na instância: regras por provedor (ex.: o 9router,
+            # que só repassa a 1ª mensagem de sistema) se decidem por ele.
+            if hasattr(instance, "nome_no_catalogo"):
+                instance.nome_no_catalogo = spec.name
             built[spec.name] = instance
             prints[spec.name] = fingerprint
         self._providers = built

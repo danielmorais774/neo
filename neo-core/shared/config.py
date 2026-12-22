@@ -18,11 +18,21 @@ class Settings(BaseSettings):
     )
 
     # API Settings
+    neo_environment: Literal["production", "development"] = "production"
+    neo_crew_owner_username: str | None = None
     api_host: str = Field(default="0.0.0.0", description="API host")
     api_port: int = Field(default=8000, description="API port")
     grpc_port: int = Field(default=50051, description="gRPC port")
     api_workers: int = Field(default=4, description="Number of workers")
     api_reload: bool = Field(default=True, description="Auto-reload on code changes")
+
+    @property
+    def database_schema(self) -> str:
+        return "neo_dev" if self.neo_environment == "development" else "public"
+
+    @property
+    def datasets_schema(self) -> str:
+        return "neo_data_dev" if self.neo_environment == "development" else "neo_data"
 
     # LLM Providers
     openai_api_key: str | None = Field(default=None, description="OpenAI API key")
@@ -220,6 +230,14 @@ class Settings(BaseSettings):
         description="Timeout padrão (s) de um job de sandbox em background.",
     )
 
+    neo_wikimedia_contact: str = Field(
+        default="",
+        description="Contato (e-mail ou URL) no User-Agent das consultas à Wikimedia "
+        "(composição de imagens). A política da Wikimedia pede contato; vazio manda um "
+        "User-Agent sem contato, que leva 429 com mais facilidade. Dado pessoal: só o "
+        "dono preenche (docs/composicao-como-tool-do-cerebro-f0.md §9).",
+    )
+
     # Web search + deep research (docs/web-search-deep-research-plan.md)
     web_search_enabled: bool = Field(
         default=True,
@@ -244,25 +262,34 @@ class Settings(BaseSettings):
         default=8000, ge=500, le=100_000,
         description="Truncamento default do texto extraído por web_fetch.",
     )
-    research_enabled: bool = Field(
-        default=True,
-        description="Liga a tool deep_research (pesquisa profunda em background "
-        "via agent_job kind=research). Requer jobs_enabled e web_search_enabled.",
-    )
-    research_model: str = Field(
-        default="deepseek-flash",
-        description="Modelo do VOLUME do ResearchAgent (intake/plan/triage/"
-        "evidência/reflect/organize). Barato por design — são muitas chamadas "
-        "sobre texto de web.",
-    )
-    research_model_writer: str = Field(
-        default="deepseek-v4-pro",
-        description="Modelo FORTE do ResearchAgent (escrita por seção, resumo "
-        "executivo/conclusão, crítica e revisão). São poucas chamadas e é onde a "
-        "qualidade do relatório é decidida — ver docs/deep-research-v2-plan.md.",
+    neo_research_token: str = Field(
+        default="",
+        description="Segredo das rotas internas da pesquisa web (retriever e proxy de "
+        "LLM do contêiner neo-research). O cliente manda `Bearer <segredo>.<job_id>`. "
+        "Vazio = as rotas recusam tudo. Ver docs/pesquisa-web-implementacao-plan.md §2.",
     )
 
     # Leitura delegada de documentos (docs/deep-read-plan.md)
+    noticias_enabled: bool = Field(
+        default=True,
+        description="Liga o job do resumo de notícias (docs/noticias-plan.md): lê as fontes "
+        "do cadastro fontes_noticias, resume por categoria e grava em resumos_noticias.",
+    )
+    neo_presence_enabled: bool = Field(
+        default=False,
+        description="Grava os sinais de presença do Mac (unlock, lock, ociosidade, mic em "
+        "uso) em presence_signal via POST /api/v1/presence/signal "
+        "(docs/presence-attention-plan.md, F0: só mede, nada fala). Off → a rota "
+        "responde enabled=false e o desktop descarta os sinais.",
+    )
+    neo_attention_mode: str = Field(
+        default="off",
+        description="Portão das notificações do desktop pela presença "
+        "(docs/presence-attention-plan.md, F2): off = push como sempre; shadow = push "
+        "como sempre, mas decide, loga e grava o que TERIA segurado (status shadow); "
+        "on = segura com ele ausente/ocupado/no modo silencioso/numa janela de "
+        "exclusão e entrega tudo num contato só na volta. Requer NEO_PRESENCE_ENABLED.",
+    )
     deep_read_enabled: bool = Field(
         default=True,
         description="Liga a tool deep_read: subagentes leem documentos grandes/vários "
@@ -439,6 +466,11 @@ class Settings(BaseSettings):
         "(um diretório por job: trace.md + os JPEGs de cada passo). Vazio desliga. "
         "Guarda as 20 tarefas mais recentes.",
     )
+    browser_trace_dir: str = Field(
+        default="logs/browser_servidor",
+        description="Diário de cada tarefa do navegador do SERVIDOR (trace.md por job), "
+        "lido pelo painel de tarefas. Vazio desliga.",
+    )
     browser_local_max_screenshots: int = Field(
         default=3,
         description="Quantos prints uma tarefa do navegador local pode anexar.",
@@ -567,6 +599,8 @@ class Settings(BaseSettings):
         default="postgresql://neo:neo@localhost:5432/neodb",
         description="Sync SQLAlchemy/Alembic database URL",
     )
+    database_pool_size: int = Field(default=10, ge=1)
+    database_max_overflow: int = Field(default=20, ge=0)
 
     # Embeddings
     embedding_provider: Literal["local", "openai"] = Field(

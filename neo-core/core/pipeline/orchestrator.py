@@ -28,6 +28,7 @@ import logging
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 
+from core.pipeline.policy import adiar_final
 from core.pipeline.types import PipelineStep, StepOutcome, order_is_near_repeat
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,8 @@ class PipelineOrchestrator:
         self._self_max_steps = max(self_max_steps or self._max_steps, self._max_steps)
         self._self_max_depth = max(self_max_depth or self._max_depth, self._max_depth)
         self._on_notice = on_notice
+        #: Passos da fila que sobraram quando um passo estacionou no cliente.
+        self.descartados: list[PipelineStep] = []
 
     def _notice(self, kind: str, message: str) -> None:
         logger.info("[PIPELINE] %s: %s", kind, message)
@@ -226,9 +229,12 @@ class PipelineOrchestrator:
             )
 
             outcome = StepOutcome(ok=True, final_text=None)
+            # Sobrou passo na fila (cascata declarada): a fala deste passo não pode
+            # fechar o stream. Ver `adiar_final`.
+            ainda_ha_passos = bool(queue)
             async for resp, oc in self._run_step(step):
                 if resp is not None:
-                    yield resp
+                    yield adiar_final(resp) if ainda_ha_passos else resp
                 if oc is not None:
                     outcome = oc
 
@@ -264,6 +270,9 @@ class PipelineOrchestrator:
             # problema (a retomada vive em `_pending_actuations`, do cérebro, e
             # não tem equivalente para cascata).
             if outcome.parked:
+                # Quem recebe o resultado do desktop entrega estes ao cérebro
+                # (fai_20261208_ajh4): sem isso o resto do pedido sumia.
+                self.descartados = list(queue)
                 restantes = [s.input_text[:80] for s in queue]
                 self._notice(
                     "parked_client",

@@ -147,7 +147,7 @@ async def test_conflito_manda_rechamar_a_tool_certa() -> None:
     svc = _service()
     notas: list[str] = []
 
-    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace):
+    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace, steps=None):
         notas.append(extra_note)
         return
         yield  # pragma: no cover — mantém a assinatura de gerador
@@ -155,7 +155,7 @@ async def test_conflito_manda_rechamar_a_tool_certa() -> None:
     svc._reenter_cognitive = _reenter
     payload = json.dumps({
         "status": "conflict",
-        "path": "/Users/daniel/Desktop/notas.md",
+        "path": "/Users/usuario/Desktop/notas.md",
         "existing": {"name": "notas.md", "size_bytes": 2048, "modified_at": "2026-08-30 18:00"},
     })
 
@@ -176,7 +176,7 @@ async def test_sucesso_confirma_com_os_bytes() -> None:
     svc = _service()
     payload = json.dumps({
         "status": "saved",
-        "path": "/Users/daniel/Desktop/notas.md",
+        "path": "/Users/usuario/Desktop/notas.md",
         "bytes_written": 128,
     })
 
@@ -190,7 +190,7 @@ async def test_sucesso_confirma_com_os_bytes() -> None:
         notas.append(extra_note)
         yield AIServiceResponse(
             intent=IntentType.DIRECT_RESPONSE, session_id=session_id,
-            message="Pronto, escrevi o arquivo em /Users/daniel/Desktop/notas.md (128 bytes).",
+            message="Pronto, escrevi o arquivo em /Users/usuario/Desktop/notas.md (128 bytes).",
             is_final=True, iterations=1,
         )
 
@@ -208,7 +208,7 @@ async def test_sucesso_confirma_com_os_bytes() -> None:
     assert saidas[-1].is_final is True
     assert notas, "o sucesso tem que reentrar no cognitivo"
     # A nota diz o que foi entregue E cobra a decisão de seguir ou fechar.
-    assert "/Users/daniel/Desktop/notas.md" in notas[0]
+    assert "/Users/usuario/Desktop/notas.md" in notas[0]
     assert "PRÓXIMO" in notas[0]
 
 
@@ -216,7 +216,7 @@ async def test_sucesso_confirma_com_os_bytes() -> None:
 async def test_save_generated_file_mantem_a_frase_dele() -> None:
     """Regressão: a tool irmã não pode herdar o texto do write_file."""
     svc = _service()
-    payload = json.dumps({"status": "saved", "path": "/Users/daniel/Desktop/x.pdf"})
+    payload = json.dumps({"status": "saved", "path": "/Users/usuario/Desktop/x.pdf"})
 
     notas: list[str] = []
 
@@ -239,4 +239,4 @@ async def test_save_generated_file_mantem_a_frase_dele() -> None:
     ]
 
     assert saidas[-1].is_final is True
-    assert "/Users/daniel/Desktop/x.pdf" in notas[0]
+    assert "/Users/usuario/Desktop/x.pdf" in notas[0]

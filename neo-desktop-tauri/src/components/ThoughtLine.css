@@ -1,0 +1,77 @@
+/* Linha de pensamento (andamento de um job). Sem balão, fonte monoespaçada (D5),
+   cor apagada e um filete à esquerda. Tokens de tema para acompanhar os 4 temas. */
+
+.thought-line {
+  --thought-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 2px 0 10px 46px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--surface-border, rgba(148, 163, 184, 0.25));
+  max-width: min(720px, calc(100% - 46px));
+  font-family: var(--thought-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary, #7d8590);
+}
+
+.thought-line--running {
+  border-left-color: var(--accent-border-strong, rgba(59, 130, 246, 0.45));
+}
+
+.thought-line-body {
+  all: unset;
+  display: inline;
+  cursor: default;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.thought-line-body[aria-expanded] {
+  cursor: pointer;
+}
+
+.thought-line-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.thought-line-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent, #3b82f6);
+  animation: thought-line-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes thought-line-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thought-line-dot { animation: none; }
+}
+
+.thought-line-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thought-line-status {
+  margin-left: 8px;
+  color: var(--danger, #f87171);
+}
+
+.thought-line-time {
+  font-size: 10.5px;
+  opacity: 0.6;
+}

@@ -1,0 +1,60 @@
+.rich-markdown-table { overflow-x: auto; max-width: 100%; }
+.rich-markdown-table table { border-collapse: collapse; width: 100%; }
+.rich-markdown-table th, .rich-markdown-table td { padding: 8px 12px; vertical-align: top; }
+.rich-markdown-table [align="right"], .rich-markdown-table [style*="text-align: right"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rich-markdown-table a { overflow-wrap: anywhere; }
+
+:is(.crew-md-preview, .crew-bubble, .crew-delivery-answer) .rich-markdown-table {
+  --crew-md-table-border: color-mix(in srgb, var(--text-primary) 42%, transparent);
+}
+:is(.crew-md-preview, .crew-bubble, .crew-delivery-answer) .rich-markdown-table :is(th, td) {
+  min-width: 7ch;
+  border: 1px solid var(--crew-md-table-border);
+  overflow-wrap: anywhere;
+}
+:is(.crew-md-preview, .crew-bubble, .crew-delivery-answer) .rich-markdown-table th {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-bottom-width: 2px;
+  text-align: start;
+}
+:is(.crew-md-preview, .crew-bubble, .crew-delivery-answer) .rich-markdown-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.crew-md-diagram {
+  margin-block: 1em;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--surface-border);
+  border-radius: 8px;
+  background: #1e2229;
+}
+.crew-md-diagram img { display: block; max-width: none; margin-inline: auto; }
+.crew-md-diagram-status, .crew-md-diagram-fallback > p { color: var(--text-secondary); }
+
+.delivery-thumbnail { width: 64px; }
+.delivery-thumbnail .inline-image-card { width: 64px; margin: 0; padding: 0; }
+.delivery-thumbnail .inline-image-thumb { width: 64px; height: 64px; object-fit: contain; }
+.delivery-thumbnail .inline-image-meta { display: none; }
+
+.crew-room-chat .crew-message--agent .rich-markdown-table {
+  margin-inline: 0;
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
+  border-radius: 8px;
+}
+.crew-room-chat .crew-message--agent .rich-markdown-table :is(th, td) {
+  min-width: auto;
+  border: 0;
+  border-bottom: 1px solid var(--surface-border);
+  overflow-wrap: break-word;
+}
+.crew-room-chat .crew-message--agent .rich-markdown-table th {
+  color: var(--accent-text);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--surface-1), var(--accent) 11%);
+}
+.crew-room-chat .crew-message--agent .rich-markdown-table tr:last-child td { border-bottom: 0; }

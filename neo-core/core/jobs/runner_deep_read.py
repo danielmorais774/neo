@@ -1,6 +1,6 @@
 """Runner de jobs ``kind="deep_read"`` — monta os adapters do DeepReader.
 
-Mesmo desenho do ``runner_research``: ``core/documents`` é puro e este arquivo é
+``core/documents`` é puro e este arquivo é
 quem conhece banco, LLMRouter, File Store e caderno. O JobManager recebe
 :func:`build_deep_read_runner` fechado sobre as dependências (docs/deep-read-plan.md §3).
 """
@@ -201,6 +201,35 @@ def build_deep_read_runner(
         except Exception as exc:  # noqa: BLE001
             logger.exception("[DeepRead] job %s quebrou", job.id)
             return {"status": "failed", "result_summary": f"A leitura falhou antes de começar: {exc}"}
+
+        if status_final is None and report.status == "completed":
+            from core.memory.leituras_indice import Leitura, habilitada, registrar
+
+            if habilitada(job.user_id):
+                leituras = []
+                for doc in report.docs:
+                    arquivo = spec.files[doc.index].get("file_id")
+                    if doc.status != "feito" or not arquivo:
+                        continue
+                    leituras.append(Leitura(
+                        "deep_read", doc.summary, "resumo", arquivo_id=arquivo, job_id=job.id,
+                    ))
+                    for finding in doc.findings:
+                        pagina = f"página {finding.page}: " if finding.page is not None else ""
+                        leituras.append(Leitura(
+                            "deep_read", f"{pagina}{finding.quote}\n{finding.note}",
+                            f"achado:{len(leituras)}", arquivo_id=arquivo, job_id=job.id,
+                        ))
+                    for resposta in doc.answers:
+                        analise = str(resposta.get("analise") or "").strip()
+                        numero = resposta.get("pergunta")
+                        pergunta = spec.questions[numero - 1] if type(numero) is int and 1 <= numero <= len(spec.questions) else ""
+                        if analise:
+                            leituras.append(Leitura(
+                                "deep_read", "\n".join(filter(None, (pergunta, analise))),
+                                f"resposta:{numero}", arquivo_id=arquivo, job_id=job.id,
+                            ))
+                await registrar(db, job.user_id, job.session_id, *leituras)
 
         resumo = render_result_summary(spec, report.docs, synthesis_bytes=report.synthesis_bytes)
         if status_final == "timeout":

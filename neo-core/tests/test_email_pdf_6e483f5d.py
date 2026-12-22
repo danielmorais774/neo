@@ -80,7 +80,7 @@ def test_server_tool_sem_sandbox_continua_server_tool(onde):
 def test_soltas_sao_so_imagens_que_sobraram_sem_repetir():
     texto = (
         "a [[IMAGE:/workspace/pdf-foto/op_1.png|faixa]] b [[IMAGE:/workspace/pdf-foto/op_1.png]] "
-        "c [[IMAGE:/workspace/relatorio.pdf]] d [[IMAGE:file:abc]] e [[IMAGE:/Users/daniel/x.png]]"
+        "c [[IMAGE:/workspace/relatorio.pdf]] d [[IMAGE:file:abc]] e [[IMAGE:/Users/usuario/x.png]]"
     )
     assert _imagens_do_sandbox_soltas(texto) == ["/workspace/pdf-foto/op_1.png"]
 
@@ -222,7 +222,9 @@ def test_autoload_de_skill_usa_a_intencao_da_continuacao():
     src = inspect.getsource(AIService)
     assert "intencao_da_continuacao(user_message)" in src
     assert "keyword_match(_texto_da_skill)" in src
-    assert "autoload_for(_texto_da_skill, sticky=sticky)" in src
+    # Sem espaço/quebra de linha: a chamada ganhou o `material=` (28/11) e quebrou a
+    # linha; o que importa é que o texto da skill é o da intenção da continuação.
+    assert "autoload_for(_texto_da_skill,sticky=sticky" in "".join(src.split())
 
 
 # ── 4. a nota técnica diz qual job está rodando ─────────────────────────────
