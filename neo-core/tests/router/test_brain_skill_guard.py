@@ -192,13 +192,13 @@ def test_tool_gated_e_user_scoped_fica_de_fora():
 
 
 def test_job_tools_continuam_visiveis_apesar_do_prefixo():
-    """`neo_bash_background`, `deep_research` e `job_*` casam o prefixo gated, mas
+    """`neo_bash_background`, `web_pesquisa` e `job_*` casam o prefixo gated, mas
     este trilho tem executor por request para elas (`_with_job_tools`). Filtrar
     por prefixo puro mataria o conserto anterior."""
     visiveis = _toolset(
-        ["neo_bash_background", "deep_research", "browser_task", "job_status", "data_list"]
+        ["neo_bash_background", "web_pesquisa", "browser_task", "job_status", "data_list"]
     )
-    assert {"neo_bash_background", "deep_research", "browser_task", "job_status"} <= visiveis
+    assert {"neo_bash_background", "web_pesquisa", "browser_task", "job_status"} <= visiveis
     assert "data_list" not in visiveis
 
 
@@ -336,3 +336,36 @@ def test_predicado_recusa_nome_vazio():
     from core.router.intent_router import server_tool_can_run
 
     assert server_tool_can_run("") is False
+
+
+# ---------------------------------------------------------------------------
+# A mesma porta, de novo: as tools da skill `contato` (session-db01231f, 25/11)
+# ---------------------------------------------------------------------------
+
+
+def test_tools_de_contato_e_rotina_nao_rodam_no_server_tool():
+    from core.router.intent_router import server_tool_can_run
+    from modules.attention import ALL_ATTENTION_TOOLS
+
+    for tool in ALL_ATTENTION_TOOLS:
+        assert tool.name.startswith(SKILL_OWNED_TOOL_PREFIXES), tool.name
+        assert not server_tool_can_run(tool.name, execution=tool.execution), tool.name
+
+
+def test_a_rotina_do_almoco_volta_para_o_cognitivo():
+    from modules.attention import ATTENTION_TOOL_NAMES
+
+    frase = "Tenho uma rotina: de seg a sex das 12h às 13h eu saio pra almoçar."
+    lib = _LibraryFalsa(["de seg a sex"], nome="contato", tools=sorted(ATTENTION_TOOL_NAMES))
+    decisao = _classificar(
+        {
+            "intent": "SERVER_TOOL",
+            "tool_name": "routine_set",
+            "tool_arguments": {"activity": "almoço", "when": "seg a sex 12:00-13:00", "kind": "almoço"},
+            "confidence": 0.9,
+            "_msg": frase,
+        },
+        library=lib,
+    )
+    assert decisao.intent == IntentType.DIRECT_RESPONSE
+    assert decisao.tool_name is None

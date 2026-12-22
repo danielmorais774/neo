@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { DeviceInfo } from '../types/electron';
+import { useEffect, useRef, useState } from 'react';
+import type { DeviceInfo } from '../lib/tauriApi';
+import './DevicesTab.css';
 
-interface Props {
-  currentDeviceId?: string;
+function errorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'string') return error;
+  return error instanceof Error ? error.message : fallback;
 }
 
 /**
@@ -26,10 +28,10 @@ function PairingCard({ onPaired }: { onPaired: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await window.electronAPI?.pairDevice(code.trim(), name.trim() || undefined);
+      await window.electronAPI.pairDevice(code.trim(), name.trim() || undefined);
       onPaired();
-    } catch (err: any) {
-      setError(typeof err === 'string' ? err : err?.message || 'Falha ao parear');
+    } catch (err) {
+      setError(errorMessage(err, 'Falha ao parear'));
     } finally {
       setBusy(false);
     }
@@ -51,6 +53,7 @@ function PairingCard({ onPaired }: { onPaired: () => void }) {
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
             placeholder="000000"
+            aria-label="Código de pareamento"
             inputMode="numeric"
             maxLength={6}
             disabled={busy}
@@ -60,13 +63,14 @@ function PairingCard({ onPaired }: { onPaired: () => void }) {
             value={name}
             onChange={(e) => setName(e.target.value.slice(0, 64))}
             placeholder="Nome (ex: PC da sala)"
+            aria-label="Nome do dispositivo"
             disabled={busy}
           />
           <button onClick={submit} disabled={busy}>
             {busy ? 'Pareando…' : 'Parear'}
           </button>
         </div>
-        {error && <div className="pairing-error">❌ {error}</div>}
+        {error && <div className="device-error" role="alert">{error}</div>}
       </div>
     </div>
   );
@@ -82,15 +86,18 @@ function PairingCard({ onPaired }: { onPaired: () => void }) {
 function RemoveButton({ device, onRemoved }: { device: DeviceInfo; onRemoved: (self: boolean) => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const remove = async () => {
     setBusy(true);
+    setError(null);
     try {
-      const wasSelf = await window.electronAPI?.removeDevice(device.device_id);
-      onRemoved(Boolean(wasSelf));
-    } catch {
+      const wasSelf = await window.electronAPI.removeDevice(device.device_id);
+      onRemoved(wasSelf);
+    } catch (err) {
+      setError(errorMessage(err, 'Falha ao remover o dispositivo'));
+    } finally {
       setBusy(false);
-      setConfirming(false);
     }
   };
 
@@ -98,7 +105,7 @@ function RemoveButton({ device, onRemoved }: { device: DeviceInfo; onRemoved: (s
     return (
       <button
         className="device-remove"
-        title="Remover este dispositivo da conta"
+        aria-label={`Remover ${deviceName(device)}`}
         onClick={() => setConfirming(true)}
       >
         Remover
@@ -110,15 +117,19 @@ function RemoveButton({ device, onRemoved }: { device: DeviceInfo; onRemoved: (s
     <div className="device-remove-confirm">
       <span>
         {device.is_current_device
-          ? 'Remover ESTE aparelho? Ele será despareado.'
-          : `Remover "${device.name || device.model}"?`}
+          ? 'Remover este aparelho e desfazer o pareamento?'
+          : `Remover “${deviceName(device)}”?`}
       </span>
       <button className="device-remove danger" onClick={remove} disabled={busy}>
         {busy ? '…' : 'Confirmar'}
       </button>
-      <button className="device-remove" onClick={() => setConfirming(false)} disabled={busy}>
+      <button className="device-remove" onClick={() => {
+        setConfirming(false);
+        setError(null);
+      }} disabled={busy}>
         Cancelar
       </button>
+      {error && <div className="device-error" role="alert">{error}</div>}
     </div>
   );
 }
@@ -126,17 +137,23 @@ function RemoveButton({ device, onRemoved }: { device: DeviceInfo; onRemoved: (s
 /** Nome editável no lugar — é o nome que o usuário vai FALAR com o Neo. */
 function DeviceName({ device, onRenamed }: { device: DeviceInfo; onRenamed: () => void }) {
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(device.display_name || '');
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const saving = useRef(false);
 
   const save = async () => {
+    if (saving.current) return;
     setEditing(false);
     const next = value.trim();
     if (next === (device.display_name || '')) return;
+    saving.current = true;
     try {
-      await window.electronAPI?.renameDevice(device.device_id, next || null);
+      await window.electronAPI.renameDevice(device.device_id, next || null);
       onRenamed();
-    } catch {
-      /* a lista recarrega sozinha; um erro aqui não vale um alerta */
+    } catch (err) {
+      setError(errorMessage(err, 'Falha ao renomear o dispositivo'));
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -146,6 +163,8 @@ function DeviceName({ device, onRenamed }: { device: DeviceInfo; onRenamed: () =
         className="device-name-input"
         value={value}
         autoFocus
+        aria-label="Nome do dispositivo"
+        placeholder={deviceName(device)}
         maxLength={64}
         onChange={(e) => setValue(e.target.value)}
         onBlur={save}
@@ -158,13 +177,21 @@ function DeviceName({ device, onRenamed }: { device: DeviceInfo; onRenamed: () =
   }
 
   return (
-    <span
-      className="device-name"
-      title="Clique para renomear — é por este nome que você pede as coisas ao Neo"
-      onClick={() => setEditing(true)}
-    >
-      {device.name || device.model}
-    </span>
+    <>
+      <button
+        type="button"
+        className="device-name"
+        title="Renomear dispositivo"
+        onClick={() => {
+          setError(null);
+          setValue(device.display_name || '');
+          setEditing(true);
+        }}
+      >
+        {deviceName(device)}
+      </button>
+      {error && <span className="device-error" role="alert">{error}</span>}
+    </>
   );
 }
 
@@ -215,9 +242,7 @@ function ExtBridgeTokenCard() {
           <span className="device-type">Extensão de música</span>
         </div>
         <div className="device-meta">
-          Cole este token no popup da extensão (Neo Music Bridge) uma vez. Sem ele
-          a ponte recusa a conexão — e é isso que impede uma página web qualquer de
-          se passar pela extensão.
+          Cole este token no popup da extensão Neo Music Bridge para conectá-la ao Neo.
         </div>
         {erro ? (
           <div className="device-meta ext-token-error">Não consegui ler o token: {erro}</div>
@@ -226,10 +251,10 @@ function ExtBridgeTokenCard() {
             <code className="ext-token-value">
               {token ? (revelado ? token : `${token.slice(0, 6)}${'•'.repeat(18)}`) : 'carregando…'}
             </code>
-            <button className="device-remove" onClick={() => setRevelado((v) => !v)} disabled={!token}>
+            <button className="device-action" onClick={() => setRevelado((v) => !v)} disabled={!token}>
               {revelado ? 'Ocultar' : 'Mostrar'}
             </button>
-            <button className="device-remove" onClick={copiar} disabled={!token}>
+            <button className="device-action" onClick={copiar} disabled={!token}>
               {copiado ? 'Copiado ✓' : 'Copiar'}
             </button>
           </div>
@@ -262,8 +287,26 @@ function tipoLegivel(tipo: string | undefined): string {
   }
 }
 
-function formatTimestamp(unix: number): string {
-  if (!unix) return '—';
+function known(value?: string | null): string | undefined {
+  const text = value?.trim();
+  return text && text.toLowerCase() !== 'unknown' ? text : undefined;
+}
+
+function deviceModel(device: DeviceInfo): string | undefined {
+  // Registros antigos do desktop sem versão podem trazer o modelo do chat.
+  if (tipoLegivel(device.device_type) === 'Neo Desktop' && !known(device.client_version)) {
+    return undefined;
+  }
+  return known(device.model);
+}
+
+function deviceName(device: DeviceInfo): string {
+  const reportedName = device.display_name === undefined ? known(device.name) : undefined;
+  return known(device.display_name) ?? reportedName ?? deviceModel(device) ?? tipoLegivel(device.device_type);
+}
+
+function formatTimestamp(unix: number): string | undefined {
+  if (!Number.isFinite(unix) || unix <= 0) return undefined;
   const d = new Date(unix * 1000);
   const now = Date.now();
   const diff = now - d.getTime();
@@ -276,14 +319,22 @@ function formatTimestamp(unix: number): string {
 function DeviceIcon({ type }: { type: string }) {
   if (type === 'neo-mobile') {
     return (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
         <line x1="12" y1="18" x2="12.01" y2="18"/>
       </svg>
     );
   }
+  if (type === 'neo-browser-ext') {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <path d="M2 9h20m-16-2.5h.01m3 0h.01" />
+      </svg>
+    );
+  }
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
       <line x1="8" y1="21" x2="16" y2="21"/>
       <line x1="12" y1="17" x2="12" y2="21"/>
@@ -291,179 +342,156 @@ function DeviceIcon({ type }: { type: string }) {
   );
 }
 
-export const DevicesTab = ({ currentDeviceId }: Props) => {
+const platformLabels: Record<string, string> = {
+  macos: 'macOS',
+  ios: 'iOS',
+  windows: 'Windows',
+  linux: 'Linux',
+  android: 'Android',
+};
+
+function DeviceMetadata({ device }: { device: DeviceInfo }) {
+  const name = deviceName(device);
+  const type = tipoLegivel(device.device_type);
+  const model = deviceModel(device);
+  const platform = known(device.os_platform);
+  const os = [platform && (platformLabels[platform.toLowerCase()] ?? platform), known(device.os_version)]
+    .filter(Boolean)
+    .join(' ');
+  const version = known(device.client_version);
+  const items = [
+    type !== name && type,
+    model !== name && model,
+    os,
+    version && `v${version.replace(/^v(?=\d)/i, '')}`,
+  ].filter(Boolean);
+
+  return items.length > 0 && <div className="device-meta">{items.join(' · ')}</div>;
+}
+
+export function DevicesTab() {
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [paired, setPaired] = useState<boolean | null>(null);
+  const [paired, setPaired] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    let pending = false;
 
     const fetchDevices = async () => {
+      if (pending) return;
+      pending = true;
       try {
+        const status = await window.electronAPI.devicePairingStatus();
+        if (cancelled) return;
+        const result = status.paired ? await window.electronAPI.listConnectedDevices() : [];
+        if (cancelled) return;
+        setPaired(status.paired);
+        setDevices(result);
         setError(null);
-        const status = await window.electronAPI?.devicePairingStatus();
-        if (cancelled) return;
-        setPaired(status?.paired ?? false);
-
-        const result = await window.electronAPI?.listConnectedDevices();
-        if (cancelled) return;
-        setDevices(result || []);
-      } catch (err: any) {
-        // O Tauri rejeita `invoke` com uma STRING, não com Error — então
-        // `err.message` era sempre undefined e TODA falha virava o genérico
-        // "Falha ao carregar dispositivos". O Rust já produz a causa exata
-        // ("… respondeu 401", "não alcancei o neo-core: …") e a UI a jogava fora,
-        // transformando "o túnel caiu" e "o token não vale mais" na mesma tela.
-        if (!cancelled) {
-          const motivo =
-            typeof err === 'string' ? err : err?.message || 'Falha ao carregar dispositivos';
-          setError(motivo);
-        }
+      } catch (err) {
+        if (!cancelled) setError(errorMessage(err, 'Falha ao carregar dispositivos'));
       } finally {
+        pending = false;
         if (!cancelled) setLoading(false);
       }
     };
 
-    fetchDevices();
-    const interval = setInterval(fetchDevices, 10000); // refresh every 10s
+    void fetchDevices();
+    const interval = window.setInterval(fetchDevices, 10000);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      window.clearInterval(interval);
     };
   }, [reloadKey]);
 
-  const reload = () => setReloadKey((k) => k + 1);
+  const reload = () => setReloadKey((key) => key + 1);
+  const onRemoved = (device: DeviceInfo, wasSelf: boolean) => {
+    setDevices((list) => list.filter((entry) => entry.device_id !== device.device_id));
+    if (wasSelf) setPaired(false);
+    reload();
+  };
 
-  if (loading) {
-    return (
-      <div className="devices-loading">
-        <div className="spinner" />
-        <span>Carregando dispositivos...</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="devices-error">
-        <span>❌ {error}</span>
-        <button onClick={() => setDevices([])}>Tentar novamente</button>
-      </div>
-    );
-  }
-
-  if (paired === false) {
-    return (
-      <div className="devices-list">
-        <PairingCard onPaired={reload} />
-      </div>
-    );
-  }
-
-  if (devices.length === 0) {
-    return (
-      <div className="devices-empty">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-          <line x1="8" y1="21" x2="16" y2="21"/>
-          <line x1="12" y1="17" x2="12" y2="21"/>
-        </svg>
-        <p>Nenhum dispositivo conectado</p>
-        <span>Dispositivos que usam o neo-core aparecerão aqui</span>
-      </div>
-    );
-  }
-
-  // Navegador pareado aparece ANINHADO na máquina dele, não como aparelho solto.
-  // Não é enfeite: esta é a tela onde se revoga credencial, e um navegador solto
-  // ao lado do computador convida a revogar a linha errada — o que tira o Neo do
-  // ar na máquina em vez de tirar a extensão.
-  // Ver neo-core/docs/browser-surface-plan.md §12.2 (item 6).
-  const superficiesPorHost = new Map<string, DeviceInfo[]>();
-  for (const d of devices) {
-    if (d.host_device_id) {
-      const lista = superficiesPorHost.get(d.host_device_id) ?? [];
-      lista.push(d);
-      superficiesPorHost.set(d.host_device_id, lista);
+  // A extensão tem um registro próprio. Se o host não está cadastrado,
+  // mantenha a extensão disponível na lista para renomear ou remover.
+  const hosts = new Set(devices.filter((device) => device.device_type !== 'neo-browser-ext').map((device) => device.device_id));
+  const surfacesByHost = new Map<string, DeviceInfo[]>();
+  const roots: DeviceInfo[] = [];
+  for (const device of devices) {
+    if (device.device_type === 'neo-browser-ext' && device.host_device_id && hosts.has(device.host_device_id)) {
+      const surfaces = surfacesByHost.get(device.host_device_id) ?? [];
+      surfaces.push(device);
+      surfacesByHost.set(device.host_device_id, surfaces);
+    } else {
+      roots.push(device);
     }
   }
-  // Superfície órfã (hospedeiro removido, ou pareada antes do vínculo existir)
-  // continua na lista de cima: esconder um aparelho que EXISTE é pior que
-  // mostrá-lo fora de lugar.
-  const hostsPresentes = new Set(devices.map((d) => d.device_id));
-  const raiz = devices.filter(
-    (d) => !d.host_device_id || !hostsPresentes.has(d.host_device_id),
-  );
+  roots.sort((a, b) => Number(b.is_current_device) - Number(a.is_current_device));
 
   return (
-    <div className="devices-list">
-      <ExtBridgeTokenCard />
-      {raiz.map((device) => (
-        <div
-          key={device.device_id}
-          className={`device-card ${device.is_current_device ? 'current' : ''}`}
-        >
-          <div className="device-icon">
-            <DeviceIcon type={device.device_type} />
+    <section className="devices-page" aria-labelledby="devices-title">
+      <div className="devices-list">
+        <h1 id="devices-title">Dispositivos</h1>
+        {loading ? (
+          <p className="devices-state" role="status">Carregando dispositivos…</p>
+        ) : error ? (
+          <div className="devices-state">
+            <p className="device-error" role="alert">{error}</p>
+            <button className="device-action" onClick={reload}>Tentar novamente</button>
           </div>
-          <div className="device-info">
-            <div className="device-header">
-              <span className="device-type">{tipoLegivel(device.device_type)}</span>
-              {device.is_current_device && (
-                <span className="device-badge">este dispositivo</span>
-              )}
-              {/* Controlável = canal de controle aberto. Mais estrito que
-                  "online": é o que decide se o Neo consegue mexer no volume. */}
-              {device.controllable && (
-                <span className="device-badge device-badge-control">controlável</span>
-              )}
-            </div>
-            <div className="device-model">
-              <DeviceName device={device} onRenamed={reload} />
-            </div>
-            <div className="device-meta">
-              <span>{device.model}</span>
-              <span>{device.os_platform} {device.os_version}</span>
-              {device.client_version && <span>v{device.client_version}</span>}
-            </div>
-            <div className="device-time">
-              Conectado {formatTimestamp(device.connected_at_unix)}
-            </div>
-            <RemoveButton
-              device={device}
-              onRemoved={(wasSelf) => {
-                // Removeu a si mesmo = despareou: o cartão de pareamento volta.
-                if (wasSelf) setPaired(false);
-                reload();
-              }}
-            />
-
-            {/* Os navegadores desta máquina. Revogar um deles não toca no
-                computador — são linhas separadas no registro. */}
-            {(superficiesPorHost.get(device.device_id) ?? []).map((surface) => (
-              <div key={surface.device_id} className="device-surface">
-                <div className="device-surface-head">
-                  <span className="device-surface-tipo">
-                    {tipoLegivel(surface.device_type)}
-                  </span>
-                  <DeviceName device={surface} onRenamed={reload} />
-                  {surface.controllable && (
-                    <span className="device-badge device-badge-control">conectado</span>
-                  )}
-                </div>
-                <div className="device-meta">
-                  <span>{surface.model}</span>
-                  {surface.client_version && <span>v{surface.client_version}</span>}
-                </div>
-                <RemoveButton device={surface} onRemoved={() => reload()} />
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+        ) : !paired ? (
+          <PairingCard onPaired={reload} />
+        ) : (
+          <>
+            {roots.length === 0 && (
+              <p className="devices-state">Nenhum dispositivo cadastrado.</p>
+            )}
+            {roots.map((device) => {
+              const added = formatTimestamp(device.connected_at_unix);
+              return (
+                <article
+                  key={device.device_id}
+                  className={`device-card${device.is_current_device ? ' current' : ''}`}
+                  aria-label={deviceName(device)}
+                >
+                  <div className="device-icon">
+                    <DeviceIcon type={device.device_type} />
+                  </div>
+                  <div className="device-info">
+                    <div className="device-row">
+                      <div className="device-details">
+                        <div className="device-header">
+                          <DeviceName device={device} onRenamed={reload} />
+                          {device.is_current_device && <span className="device-badge">Este dispositivo</span>}
+                          {device.controllable && <span className="device-badge device-badge-control">Controlável</span>}
+                        </div>
+                        <DeviceMetadata device={device} />
+                        {added && <div className="device-time">Adicionado {added}</div>}
+                      </div>
+                      <RemoveButton device={device} onRemoved={(wasSelf) => onRemoved(device, wasSelf)} />
+                    </div>
+                    {surfacesByHost.get(device.device_id)?.map((surface) => (
+                      <div key={surface.device_id} className="device-surface device-row">
+                        <div className="device-details">
+                          <div className="device-header">
+                            <DeviceName device={surface} onRenamed={reload} />
+                            {surface.controllable && <span className="device-badge device-badge-control">Conectado</span>}
+                          </div>
+                          <DeviceMetadata device={surface} />
+                        </div>
+                        <RemoveButton device={surface} onRemoved={(wasSelf) => onRemoved(surface, wasSelf)} />
+                      </div>
+                    ))}
+                  </div>
+                </article>
+              );
+            })}
+            <ExtBridgeTokenCard />
+          </>
+        )}
+      </div>
+    </section>
   );
-};
+}

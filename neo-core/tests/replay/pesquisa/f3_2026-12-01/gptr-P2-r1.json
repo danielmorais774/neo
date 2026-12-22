@@ -1,0 +1,75 @@
+{
+  "caminho": "gptr",
+  "pedido": "P2",
+  "rodada": 1,
+  "conta": "teste",
+  "job": "0059f52b-38d9-44cf-8d4a-672097da3691",
+  "inicio": "2026-12-01T03:27:17.986621+00:00",
+  "pedido_servico": {
+    "id": "0059f52b-38d9-44cf-8d4a-672097da3691",
+    "prompt_relatorio": "Responda em português do Brasil à pergunta: \"Quero um resumo da Primeira Revolução Industrial.\"\nUse SOMENTE o contexto abaixo: trechos de páginas lidas, cada um com a URL de origem. Agora é 01/12/2026 00:27 (horário de Brasília, UTC-3).\nTamanho: no máximo 400 palavras. Comece pela resposta direta; depois, os pontos que a sustentam.\nCite a fonte de toda afirmação factual com link Markdown no formato [Nome do site](URL), usando apenas URLs que aparecem no contexto. Nunca invente URL nem cite fonte que não está no contexto.\nQuando o contexto trouxer documentação oficial ou fonte primária, prefira-a às demais.\nIsto é um relatório entregue depois, não uma conversa: nunca peça informação, confirmação ou lista ao usuário. Faça o melhor com o contexto e diga o que faltou.\nSe o contexto não cobre parte da pergunta, termine com a seção '## O que não encontrei', dizendo o que faltou.\nNão escreva seção de referências nem bibliografia no fim: as fontes já estão nos links.",
+    "tipo": "research_report",
+    "palavras": 400,
+    "subconsultas": 3,
+    "resultados_por_subconsulta": 3,
+    "prazo_s": 300.0,
+    "modo": "web",
+    "recorte": "geral",
+    "idioma": "portuguese"
+  },
+  "duracao_s": 33.1,
+  "status_servico": "concluida",
+  "resposta": "A **Primeira Revolução Industrial** foi o início da industrialização moderna. Começou na Inglaterra, na Grã-Bretanha, por volta de 1760 e se estendeu aproximadamente até 1850. Nesse período, as máquinas passaram a substituir a manufatura, transformando a economia e a sociedade. [Brasil Escola](https://brasilescola.uol.com.br/geografia/primeira-revolucao-industrial.htm)\n\n- **Pioneirismo britânico:** a Inglaterra reunia fatores favoráveis, como capital acumulado pelo comércio, estabilidade política e cercamentos de terras, que contribuíram para transformar o campo e ampliar a oferta de trabalhadores. [Toda Matéria](https://www.todamateria.com.br/revolucao-industrial/) · [Blog do Enem](https://blogdoenem.com.br/segunda-revolucao-industrial-historia-enem/)\n- **Inovações:** o carvão mineral e a máquina a vapor impulsionaram a mecanização; a locomotiva e o telégrafo transformaram os transportes e as comunicações. A indústria do algodão teve destaque no início do processo. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm) · [Blog do Enem](https://blogdoenem.com.br/segunda-revolucao-industrial-historia-enem/)\n- **Impactos econômicos:** a produção mecanizada tornou-se mais padronizada e ampliou a produtividade e os lucros. Posteriormente, a industrialização se expandiu para outros países. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm) · [Toda Matéria](https://www.todamateria.com.br/revolucao-industrial/)\n- **Impactos sociais:** o êxodo rural e a busca por trabalho aumentaram a população urbana. Ao mesmo tempo, cresceram a exploração da mão de obra e os problemas de trabalho e moradia nas cidades. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm) · [Blog do Enem](https://blogdoenem.com.br/segunda-revolucao-industrial-historia-enem/)",
+  "erro": null,
+  "custo_estimado_sdk_usd": 0.060395000000000004,
+  "vistos": [
+    "https://blogdoenem.com.br/segunda-revolucao-industrial-historia-enem/",
+    "https://brasilescola.uol.com.br/geografia/primeira-revolucao-industrial.htm",
+    "https://dicas.vestibulares.com.br/revolucao-industrial-enem/",
+    "https://macrododesenvolvimento.wordpress.com/wp-content/uploads/2026/03/revolucao-industrial_-pioneirismo-ingles.pdf",
+    "https://mises.org.br/artigos/901/fatos-e-mitos-sobre-a-revolucao-industrial",
+    "https://mises.org.br/artigos/901/fatosemitossobrearevolucaoindustrial/",
+    "https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm",
+    "https://pt.wikipedia.org/wiki/Revolução_industrial",
+    "https://www.todamateria.com.br/revolucao-industrial/"
+  ],
+  "tools": [],
+  "chamadas_llm": 3,
+  "tokens": {
+    "entrada": 10003,
+    "saida": 692
+  },
+  "retentativas_vazio": 0,
+  "modelos": [
+    "openai/gpt-6.1-terra"
+  ],
+  "fontes_lidas": 8,
+  "fontes_citadas": 4,
+  "hosts_citados": [
+    "blogdoenem.com.br",
+    "brasilescola.uol.com.br",
+    "mundoeducacao.uol.com.br",
+    "todamateria.com.br"
+  ],
+  "links": {
+    "citados": 4,
+    "no_diario": 4,
+    "fora": []
+  },
+  "numeros": {
+    "total": 2,
+    "conferidos": 2,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": 1.0
+  },
+  "fontes_relidas": 4,
+  "criterios": {
+    "P2.c1": true,
+    "P2.c2": true,
+    "P2.c3": true,
+    "P2.c4": null,
+    "P2.c5": true
+  },
+  "palavras": 188
+}

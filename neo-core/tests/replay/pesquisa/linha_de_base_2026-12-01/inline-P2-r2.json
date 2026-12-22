@@ -1,0 +1,41 @@
+{
+  "caminho": "inline",
+  "pedido": "P2",
+  "rodada": 2,
+  "sessao": "77dd0bbc-e3bd-49a7-94d3-18e9c786251a",
+  "conta": "teste",
+  "inicio": "2026-12-01T01:56:15.432118+00:00",
+  "duracao_s": 6.7,
+  "resposta": "A **Primeira Revolução Industrial** começou na **Inglaterra, na segunda metade do século XVIII**, e transformou a produção artesanal em produção mecanizada nas fábricas.\n\n**Principais mudanças**\n- Máquinas passaram a fazer tarefas antes realizadas manualmente.\n- A máquina a vapor, aperfeiçoada por James Watt, impulsionou fábricas, minas e transportes.\n- A indústria têxtil cresceu rapidamente; carvão e ferro ganharam importância.\n- Ferrovias e navios a vapor facilitaram o transporte de pessoas e mercadorias.\n\n**Consequências**\n- A produção aumentou e os produtos ficaram mais baratos.\n- Muitas pessoas migraram do campo para as cidades, que cresceram depressa.\n- Surgiram novas classes sociais: a burguesia industrial e o proletariado.\n- O trabalho nas fábricas era frequentemente longo, mal pago e perigoso, inclusive para mulheres e crianças.\n\nEm resumo, foi a passagem de uma economia principalmente agrícola e artesanal para outra baseada em fábricas, máquinas e produção em larga escala.",
+  "erro": null,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P2.c1": true,
+    "P2.c2": true,
+    "P2.c3": true,
+    "P2.c4": null,
+    "P2.c5": false
+  },
+  "palavras": 146
+}

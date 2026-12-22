@@ -1,3 +1,7 @@
+pub mod channels;
+pub mod crew;
+pub mod crew_files;
+
 use crate::grpc_gen::neo_desktop::{desktop_message, CommandApproval, DesktopMessage};
 use crate::services::ai_agent::{GrpcClient, VoiceInput};
 use crate::AppState;
@@ -54,18 +58,35 @@ pub async fn execute_with_loop(
     // terceiro que o portão não enxergava. Ver
     // neo-core/docs/release-request-plan.md §21.
     pasted_chars: Option<u32>,
+    // Turno de CANAL (neo-core/docs/canais-plan.md §7, §8): o compositor do canal e
+    // o Live da wake word mandam no canal, e o roteador do core escolhe o bloco.
+    // Sem canal = a conversa aberta. `channel_pick` = o bloco escolhido (R1).
+    channel: Option<String>,
+    channel_pick: Option<String>,
 ) -> Result<(), String> {
     info!(
-        "[Neo] execute_with_loop: {} (model={:?}, mode={:?}, anexos={}, origem={:?})",
+        "[Neo] execute_with_loop: {} (model={:?}, mode={:?}, anexos={}, origem={:?}, canal={:?})",
         message,
         model,
         mode,
         attachments.as_ref().map_or(0, |a| a.len()),
-        input_source
+        input_source,
+        channel
     );
     let voice = VoiceInput::from_parts(input_source, asr_raw, asr_engine);
-    run_agent_message(app, message, model, mode, provider, attachments, voice, pasted_chars);
+    let channel = channel
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| ChannelTurn { channel: c, pick: channel_pick });
+    run_agent_message(app, message, model, mode, provider, attachments, voice, pasted_chars, channel);
     Ok(())
+}
+
+/// Turno mandado num canal, não na conversa aberta (canais-plan §7).
+#[derive(Debug, Clone)]
+pub struct ChannelTurn {
+    pub channel: String,
+    /// Bloco escolhido (R1), ex.: o da saudação que o notch acabou de falar.
+    pub pick: Option<String>,
 }
 
 /// Runs an agent turn against neo-core and streams `agent-event`s back to the
@@ -74,6 +95,7 @@ pub async fn execute_with_loop(
 ///
 /// Safe to call from any thread: it pulls everything it needs out of `AppState`
 /// synchronously and then spawns the work on Tauri's async runtime.
+#[allow(clippy::too_many_arguments)]
 pub fn run_agent_message(
     app: AppHandle,
     message: String,
@@ -83,14 +105,14 @@ pub fn run_agent_message(
     attachments: Option<Vec<String>>,
     voice: Option<VoiceInput>,
     pasted_chars: Option<u32>,
+    channel: Option<ChannelTurn>,
 ) {
     let state = app.state::<AppState>();
     let device_id = state.device_id.clone();
     let hardware_id = state.hardware_id.clone();
     let user_id = state.user_id.clone();
     let session_id = state.session_id.lock().unwrap().clone();
-    let neo_core_url =
-        std::env::var("NEO_CORE_URL").unwrap_or_else(|_| "127.0.0.1:50051".to_string());
+    let neo_core_url = crate::core_url::neo_core_grpc_url();
 
     let app_handle = app.clone();
     let cancel_notify = state.cancel_notify.clone();
@@ -99,8 +121,28 @@ pub fn run_agent_message(
     drop(state);
 
     tauri::async_runtime::spawn(async move {
+        let endpoint = match neo_core_url {
+            Ok(url) => crate::core_url::verify_environment().await.map(|()| url),
+            Err(error) => Err(error),
+        };
+        let neo_core_url = match endpoint {
+            Ok(url) => url,
+            Err(e) => {
+                error!("[Neo] {}", e);
+                let error_event = AgentEvent {
+                    event_type: "error".to_string(),
+                    data: serde_json::json!({ "message": e }),
+                    timestamp: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = app_handle.emit("agent-event", &error_event);
+                return;
+            }
+        };
         let mut client = GrpcClient::new(&device_id, &hardware_id, &user_id, &neo_core_url);
         client.set_session_id(&session_id);
+        if let Some(turn) = channel {
+            client.set_channel(&turn.channel, turn.pick);
+        }
 
         let result = client
             .execute_task(
@@ -186,6 +228,16 @@ pub async fn respond_to_command(
         return Err("nenhuma execução ativa para aprovar".to_string());
     };
 
+    // Registra ANTES de responder: o `execute_command` do core pode chegar em seguida.
+    if approved {
+        use crate::services::command_policy::{approve_command, Origem};
+        if !approve_command(&command_id, Origem::Clique) {
+            log::warn!("[policy] aprovação de um card que este aparelho não tem: {}", command_id);
+        }
+    } else {
+        crate::services::command_policy::reject_command(&command_id);
+    }
+
     let session_id = state.session_id.lock().unwrap().clone();
     let user_id = state.user_id.clone();
 
@@ -237,61 +289,16 @@ pub fn reset_agent(state: State<'_, AppState>, new_session_id: String) -> Result
     Ok(new_session_id)
 }
 
-// ============ COMMAND EXECUTION ============
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CommandResult {
-    pub success: bool,
-    pub output: Option<String>,
-    pub error: Option<String>,
-}
-
-#[tauri::command]
-pub async fn execute_command(command: String) -> Result<CommandResult, String> {
-    info!("[Neo] execute_command: {}", command);
-
-    // Mesmo shell por plataforma do executor pós-aprovação (services::shell).
-    let output = crate::services::shell::run(&command)
-        .map_err(|e| format!("Failed to execute: {}", e))?;
-    let (success, text, error) = crate::services::shell::split_output(output);
-
-    if success {
-        Ok(CommandResult {
-            success: true,
-            output: Some(text),
-            error: None,
-        })
-    } else {
-        Ok(CommandResult {
-            success: false,
-            output: None,
-            error: Some(error),
-        })
-    }
-}
-
 // ============ HISTORY ============
 
 fn get_history_path() -> std::path::PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("neo-desktop")
+        .join(crate::profile::STORAGE_DIR)
         .join("conversation-history.json")
 }
 
-fn neo_core_http_url() -> String {
-    std::env::var("NEO_CORE_HTTP_URL")
-        .or_else(|_| std::env::var("NEO_CORE_API_URL"))
-        .ok()
-        .or_else(|| {
-            std::env::var("NEO_CORE_URL")
-                .ok()
-                .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:8000".to_string())
-        .trim_end_matches('/')
-        .to_string()
-}
+pub(crate) use crate::core_url::neo_core_http_url;
 
 // ============ ANEXOS (File Store) ============
 //
@@ -428,35 +435,120 @@ pub async fn upload_path_to_store(
         .map_err(|e| format!("Resposta inválida do neo-core: {}", e))
 }
 
-/// Busca os bytes de um arquivo já catalogado (file_save) no neo-core.
-/// Compartilhado por `download_generated_file` (clique manual, com diálogo)
-/// e `save_generated_file_to_desktop` (disparado pelo próprio agente, sem
-/// diálogo) — a URL certa (neo_core_http_url) só o Rust sabe resolver; é por
-/// isso que nenhum comando de shell escrito pelo modelo alcança esse arquivo
-/// (sessão ef4f723c: o modelo chutou 3 hosts/portas errados tentando `curl`).
-async fn fetch_generated_file_bytes(file_id: &str) -> Result<Vec<u8>, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("Failed to create client: {}", e))?;
+/// Downloads do catálogo ao mesmo tempo. Uma resposta com 20 imagens pedia as 20
+/// juntas, uma conexão nova para cada, e a fila de entrada do túnel local (socat,
+/// backlog 5) derrubava o excedente com "connection reset": 6 de 20 chegavam
+/// (sessão 3cd719f8).
+const CATALOG_PARALLEL_DOWNLOADS: usize = 4;
 
-    let resp = crate::with_device_token(client.get(format!(
-        "{}/api/v1/files/{}/download",
-        neo_core_http_url(),
-        file_id
-    )))
+/// Espera antes de cada nova tentativa. Cobre a conexão derrubada e o reinício
+/// curto do neo-core.
+const CATALOG_RETRY_DELAYS_MS: [u64; 3] = [400, 1_500, 4_000];
+
+lazy_static::lazy_static! {
+    static ref CATALOG_SLOTS: tokio::sync::Semaphore =
+        tokio::sync::Semaphore::new(CATALOG_PARALLEL_DOWNLOADS);
+    /// Um cliente só, para as conexões serem reaproveitadas entre downloads. A
+    /// ociosa é descartada antes dos 5 s em que o uvicorn a fecha do lado dele.
+    static ref CATALOG_CLIENT: reqwest::Client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .pool_idle_timeout(std::time::Duration::from_secs(4))
+        .build()
+        .unwrap_or_default();
+}
+
+/// Busca os bytes de um arquivo já catalogado (file_save) no neo-core.
+/// Compartilhado por `download_generated_file` (clique manual, com diálogo),
+/// `save_generated_file_to_desktop` (disparado pelo próprio agente, sem
+/// diálogo), `load_chat_image` (imagens da resposta) e o player de notícias — a
+/// URL certa (neo_core_http_url) só o Rust sabe resolver; é por isso que nenhum
+/// comando de shell escrito pelo modelo alcança esse arquivo (sessão ef4f723c: o
+/// modelo chutou 3 hosts/portas errados tentando `curl`).
+pub(crate) async fn fetch_generated_file_bytes(file_id: &str) -> Result<Vec<u8>, String> {
+    let url = format!("{}/api/v1/files/{}/download", neo_core_http_url(), file_id);
+    let result = get_bytes_with_retry(
+        &CATALOG_CLIENT,
+        &CATALOG_SLOTS,
+        &url,
+        &CATALOG_RETRY_DELAYS_MS,
+    )
+    .await;
+    if let Err(e) = &result {
+        warn!("[Neo] download do catálogo falhou ({}): {}", file_id, e);
+    }
+    result
+}
+
+/// GET com vaga limitada e nova tentativa. Só repete o que pode passar sozinho
+/// (conexão derrubada, 502/503/504); 404 e prazo estourado voltam na hora. A vaga
+/// é devolvida durante a espera, para um arquivo com problema não segurar os outros.
+async fn get_bytes_with_retry(
+    client: &reqwest::Client,
+    slots: &tokio::sync::Semaphore,
+    url: &str,
+    delays_ms: &[u64],
+) -> Result<Vec<u8>, String> {
+    let mut delays = delays_ms.iter();
+    loop {
+        let attempt = {
+            let _slot = slots
+                .acquire()
+                .await
+                .map_err(|e| format!("Download falhou: {}", e))?;
+            get_bytes_once(client, url).await
+        };
+        let failure = match attempt {
+            Ok(bytes) => return Ok(bytes),
+            Err(failure) => failure,
+        };
+        match delays.next() {
+            Some(ms) if failure.transient => {
+                tokio::time::sleep(std::time::Duration::from_millis(*ms)).await;
+            }
+            _ => return Err(failure.message),
+        }
+    }
+}
+
+struct DownloadFailure {
+    message: String,
+    /// Vale tentar de novo?
+    transient: bool,
+}
+
+impl DownloadFailure {
+    /// O texto do reqwest ("error sending request for url …") esconde o motivo,
+    /// que está no fim da cadeia de erros.
+    fn transport(err: reqwest::Error) -> Self {
+        let transient = !err.is_timeout();
+        let mut cause: &dyn std::error::Error = &err;
+        while let Some(inner) = cause.source() {
+            cause = inner;
+        }
+        Self {
+            message: format!("Download falhou: sem conexão com o servidor do Neo ({})", cause),
+            transient,
+        }
+    }
+}
+
+async fn get_bytes_once(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, DownloadFailure> {
+    let resp = crate::with_device_token(client.get(url))
         .send()
         .await
-        .map_err(|e| format!("Download falhou: {}", e))?;
+        .map_err(DownloadFailure::transport)?;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        return Err(format!("Download falhou: {}", status));
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(DownloadFailure {
+            message: format!("Download falhou: {}", status),
+            transient: matches!(status.as_u16(), 502..=504),
+        });
     }
     resp.bytes()
         .await
         .map(|b| b.to_vec())
-        .map_err(|e| format!("Falha ao ler o arquivo: {}", e))
+        .map_err(DownloadFailure::transport)
 }
 
 /// Só o nome-base do caminho — nunca escreve fora de onde mandamos, mesmo que
@@ -580,18 +672,42 @@ async fn split_file_destination(
     (target, file_name.to_string())
 }
 
+/// Teto para ler um arquivo inteiro só para conferir o conteúdo (hash). Acima disso a
+/// conferência é pulada e vale o `conflict` de sempre.
+const MAX_CONFERE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// O conteúdo de `bytes` tem o sha256 esperado? (hex, sem diferenciar caixa)
+fn mesmo_conteudo(bytes: &[u8], sha256_esperado: &str) -> bool {
+    crate::services::file_ops::sha256_hex(bytes).eq_ignore_ascii_case(sha256_esperado.trim())
+}
+
+/// Lê o arquivo existente para conferir o conteúdo, se couber no teto.
+async fn ler_para_conferir(path: &std::path::Path, tamanho: u64) -> Option<Vec<u8>> {
+    if tamanho > MAX_CONFERE_BYTES {
+        return None;
+    }
+    tokio::fs::read(path).await.ok()
+}
+
 /// Baixa um arquivo do catálogo e escreve no destino pedido, sem diálogo.
 /// **Nunca sobrescreve às cegas:** se já existir um arquivo no destino e
 /// `overwrite=false`, NÃO baixa nem grava — devolve `status="conflict"` com os
-/// dados do arquivo existente (nome, tamanho, datas) pro cérebro decidir ou
-/// perguntar. Com `overwrite=true` (ou destino livre) grava e devolve
-/// `status="saved"`. Chamado pelo agente (tool_name="save_generated_file",
-/// despachado em ai_agent.rs).
+/// dados do arquivo existente (nome, tamanho, datas e, quando couber, o sha256)
+/// pro cérebro decidir ou perguntar. Com `overwrite=true` (ou destino livre)
+/// grava e devolve `status="saved"` com o sha256 dos bytes gravados.
+///
+/// **Conteúdo igual não é conflito.** Se o core mandou o sha256 e o tamanho
+/// esperados e o arquivo que já está no destino tem exatamente esse conteúdo,
+/// devolve `status="identical"` e não grava nada (nem com `overwrite=true`): na
+/// sessão 6d398b86 o mesmo PDF foi regravado 8 vezes e 6 voltaram `conflict`.
+/// Chamado pelo agente (tool_name="save_generated_file", despachado em ai_agent.rs).
 pub async fn save_generated_file_to_path(
     file_id: &str,
     file_name: &str,
     destination: &str,
     overwrite: bool,
+    expected_sha256: Option<&str>,
+    expected_size: Option<u64>,
 ) -> Result<serde_json::Value, String> {
     let target = resolve_destination_dir(destination)?;
     let (dir, final_name) = split_file_destination(target, file_name).await;
@@ -601,10 +717,31 @@ pub async fn save_generated_file_to_path(
 
     let path = dir.join(sanitize_file_name(&final_name));
 
-    // Colisão: checa ANTES de baixar/gravar (não paga o download à toa).
-    if !overwrite {
-        if let Ok(meta) = tokio::fs::metadata(&path).await {
-            if meta.is_file() {
+    if let Ok(meta) = tokio::fs::metadata(&path).await {
+        if meta.is_file() {
+            // Só lê o arquivo quando o tamanho bate com o esperado (ou quando vai
+            // reportar o conflito): o caso comum, destino livre, não paga nada.
+            let tamanho_bate = expected_size.map_or(false, |n| n == meta.len());
+            let conteudo = if tamanho_bate || !overwrite {
+                ler_para_conferir(&path, meta.len()).await
+            } else {
+                None
+            };
+            let sha_existente = conteudo
+                .as_deref()
+                .map(crate::services::file_ops::sha256_hex);
+            if let (Some(bytes), Some(esperado)) = (conteudo.as_deref(), expected_sha256) {
+                if tamanho_bate && mesmo_conteudo(bytes, esperado) {
+                    return Ok(serde_json::json!({
+                        "status": "identical",
+                        "path": path.to_string_lossy().to_string(),
+                        "sha256": sha_existente,
+                        "bytes_written": 0,
+                    }));
+                }
+            }
+            // Colisão: checa ANTES de baixar/gravar (não paga o download à toa).
+            if !overwrite {
                 let existing = serde_json::json!({
                     "name": path
                         .file_name()
@@ -612,6 +749,7 @@ pub async fn save_generated_file_to_path(
                     "size_bytes": meta.len(),
                     "created_at": system_time_iso(meta.created().ok()),
                     "modified_at": system_time_iso(meta.modified().ok()),
+                    "sha256": sha_existente,
                 });
                 return Ok(serde_json::json!({
                     "status": "conflict",
@@ -630,6 +768,8 @@ pub async fn save_generated_file_to_path(
     Ok(serde_json::json!({
         "status": "saved",
         "path": path.to_string_lossy().to_string(),
+        "sha256": crate::services::file_ops::sha256_hex(&bytes),
+        "bytes_written": bytes.len(),
     }))
 }
 
@@ -1152,6 +1292,27 @@ pub async fn reveal_in_folder(path: String) -> Result<(), String> {
         .map_err(|e| format!("Não consegui mostrar o arquivo na pasta: {}", e))
 }
 
+/// Abre um link do chat no navegador do sistema (nunca no webview do app).
+///
+/// Só `http`/`https`: a URL pode vir de texto do modelo (ou de uma página
+/// hostil), e `open` com `file:`/`x-apple…` executaria outra coisa.
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) || url.chars().any(|c| c.is_control()) {
+        return Err("Só abro links http/https.".to_string());
+    }
+    let result = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(target_os = "windows") {
+        std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    result.map(|_| ()).map_err(|e| format!("Não consegui abrir o link: {}", e))
+}
+
 /// O token da ponte da extensão de música, para colar no popup dela.
 ///
 /// Mostrar a credencial na tela é aceitável aqui e não é no `device-token`: esta
@@ -1440,27 +1601,13 @@ pub struct NeoCoreStatus {
 
 #[tauri::command]
 pub async fn get_neo_core_status() -> Result<NeoCoreStatus, String> {
-    let url = neo_core_http_url();
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-        .map_err(|e| format!("Failed to create client: {}", e))?;
-
-    match client.get(format!("{}/health", url)).send().await {
-        Ok(resp) if resp.status().is_success() => Ok(NeoCoreStatus {
-            connected: true,
-            status: "connected".to_string(),
-            service: "neo-core".to_string(),
-            checked_at: chrono::Utc::now().to_rfc3339(),
-        }),
-        _ => Ok(NeoCoreStatus {
-            connected: false,
-            status: "disconnected".to_string(),
-            service: "neo-core".to_string(),
-            checked_at: chrono::Utc::now().to_rfc3339(),
-        }),
-    }
+    let connected = crate::core_url::verify_environment().await.is_ok();
+    Ok(NeoCoreStatus {
+        connected,
+        status: if connected { "connected" } else { "disconnected" }.to_string(),
+        service: "neo-core".to_string(),
+        checked_at: chrono::Utc::now().to_rfc3339(),
+    })
 }
 
 // ============ WINDOW MODE ============
@@ -1518,15 +1665,18 @@ fn idle_timeout_env(key: &str, default: f64) -> f64 {
 /// LAN em 192.0.2.210:5002, alcancavel direto pelo desktop (sem Core Tunnel).
 /// Sobrescreva com NEO_VOICE_WS_URL (ex.: ws://127.0.0.1:5002 p/ um tunnel local).
 #[tauri::command]
-pub fn get_voice_config() -> VoiceConfig {
-    let ws_base_url = std::env::var("NEO_VOICE_WS_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(|v| v.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| "ws://192.0.2.210:5002".to_string());
-    let api_key = std::env::var("NEO_VOICE_APIKEY")
-        .ok()
-        .filter(|v| !v.is_empty());
+pub fn get_voice_config() -> Result<VoiceConfig, String> {
+    let (url_var, key_var) = if crate::profile::DEV {
+        ("NEO_DEV_VOICE_WS_URL", "NEO_DEV_VOICE_APIKEY")
+    } else {
+        ("NEO_VOICE_WS_URL", "NEO_VOICE_APIKEY")
+    };
+    let ws_base_url = match std::env::var(url_var).ok().filter(|v| !v.is_empty()) {
+        Some(url) => url.trim_end_matches('/').to_string(),
+        None if crate::profile::DEV => return Err("O Neo Desktop Dev precisa de um servidor de voz Dev.".into()),
+        None => "ws://192.0.2.210:5002".to_string(),
+    };
+    let api_key = std::env::var(key_var).ok().filter(|v| !v.is_empty());
     let voice = std::env::var("NEO_VOICE_TTS_VOICE")
         .ok()
         .filter(|v| !v.is_empty());
@@ -1539,7 +1689,7 @@ pub fn get_voice_config() -> VoiceConfig {
     let language = std::env::var("NEO_VOICE_TTS_LANGUAGE")
         .ok()
         .filter(|v| !v.is_empty());
-    VoiceConfig {
+    Ok(VoiceConfig {
         ws_base_url,
         api_key,
         voice,
@@ -1548,7 +1698,7 @@ pub fn get_voice_config() -> VoiceConfig {
         live_idle_timeout_s: idle_timeout_env("NEO_LIVE_IDLE_TIMEOUT_S", 60.0),
         notch_idle_timeout_s: idle_timeout_env("NEO_NOTCH_IDLE_TIMEOUT_S", 15.0),
         input_device_name: crate::services::audio_route::preferred_input(),
-    }
+    })
 }
 
 // ============ WAKE WORD (local, sempre ligado) ============
@@ -1561,7 +1711,9 @@ use crate::services::wake::{WakePhrase, WakeStatus};
 
 #[tauri::command]
 pub fn wake_start(app: AppHandle, state: State<'_, AppState>) -> WakeStatus {
-    state.wake.start(app);
+    if !crate::profile::DEV {
+        state.wake.start(app);
+    }
     state.wake.status()
 }
 
@@ -1603,6 +1755,20 @@ pub fn set_audio_input(name: Option<String>) -> Result<(), String> {
     crate::services::audio_route::set_preferred_input(name)?;
     crate::notch_host::resend_config();
     Ok(())
+}
+
+/// Tema da ilha da notch: "cyberpunk" | "zen" | "minimal" (services/island_theme.rs).
+#[tauri::command]
+pub fn get_notch_theme() -> String {
+    crate::services::island_theme::current().to_string()
+}
+
+/// Grava o tema da ilha e avisa o notch na hora (ele redesenha sem reiniciar).
+#[tauri::command]
+pub fn set_notch_theme(theme: String) -> Result<String, String> {
+    let theme = crate::services::island_theme::set(&theme)?;
+    crate::notch_host::send_island_theme();
+    Ok(theme.to_string())
 }
 
 /// Lista as frases-gatilho cadastradas (com contagem de amostras e status de ref).
@@ -1672,6 +1838,14 @@ pub fn wake_tts_state(speaking: bool) {
 #[tauri::command]
 pub fn notch_live_ui(active: bool, state: Option<String>, level: Option<f64>) {
     crate::notch_host::live_ui(active, state, level);
+}
+
+/// O cartão do resumo de notícias no chat pergunta se há player no notch: com ele,
+/// diz "enviado para o player"; sem ele (outro sistema, notch fechado), oferece o mp3.
+/// É o mesmo critério que anuncia a tool `player_noticias` ao core.
+#[tauri::command]
+pub fn noticias_player_disponivel() -> bool {
+    crate::services::noticias_player::disponivel()
 }
 
 /// Liga/desliga o modo teste do wake (tela "Teste de Wake"): enquanto ligado, o
@@ -1808,6 +1982,9 @@ pub async fn voice_engine_health(key: String) -> Result<bool, String> {
 /// combinada do script (stdout+stderr).
 #[tauri::command]
 pub async fn voice_engine_action(key: String, action: String) -> Result<String, String> {
+    if crate::profile::DEV {
+        return Err("Os serviços de voz do Mac são gerenciados pelo Neo Desktop estável.".into());
+    }
     let action = match action.as_str() {
         "start" | "stop" | "restart" | "status" => action,
         other => return Err(format!("Ação inválida: {}", other)),
@@ -1972,6 +2149,79 @@ pub async fn handle_notification_action(
     process_notification_action(app, notification_id, action_type, action_payload).await
 }
 
+/// Decide uma Solicitação de Liberação (docs/release-request-plan.md §11).
+///
+/// A decisão vai autenticada pelo TOKEN DESTE APARELHO: é ele que diz ao core QUEM
+/// aprovou. Sem token não há decisão — e isso é o ponto, não um contratempo:
+/// aparelho não pareado não libera dado pessoal. Uma função só para o botão do card
+/// flutuante e para a lateral "Pendências" (F2): as duas têm que decidir igual.
+async fn decidir_liberacao(release_id: &str, aprovar: bool) -> Result<serde_json::Value, String> {
+    let token = crate::device_token()
+        .ok_or("Este aparelho não está pareado — pareie antes de liberar dados.")?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("Failed to create client: {}", e))?;
+
+    let resp = client
+        .post(format!(
+            "{}/api/v1/liberacoes/{}/decidir",
+            neo_core_http_url(),
+            urlencoding::encode(release_id)
+        ))
+        .query(&[("token", token.as_str())])
+        .json(&serde_json::json!({
+            "aprovar": aprovar,
+            "origem": "desktop",
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao registrar a decisão: {}", crate::erro_sem_url(e)))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Decisão recusada pelo core: {} {}", status, body));
+    }
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Resposta inválida do neo-core: {}", e))
+}
+
+/// Pendências de liberação deste aparelho (`GET /liberacoes/minhas`): a lateral lê
+/// aqui ao abrir, ao voltar à janela e ao reconectar. Proxy CRU, como os jobs: a
+/// forma do JSON é contrato com o TypeScript (`ReleaseItem` em tauriApi.ts).
+#[tauri::command]
+pub async fn list_pending_releases() -> Result<serde_json::Value, String> {
+    let token = crate::device_token()
+        .ok_or("Este aparelho não está pareado — pareie antes de liberar dados.")?;
+    let resp = working_memory_client()?
+        .get(format!("{}/api/v1/liberacoes/minhas", neo_core_http_url()))
+        .query(&[("token", token.as_str())])
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao contatar o neo-core: {}", crate::erro_sem_url(e)))?;
+    if !resp.status().is_success() {
+        return Err(format!("neo-core respondeu {}", resp.status()));
+    }
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Resposta inválida do neo-core: {}", e))
+}
+
+/// Aprova (`approve = true`) ou recusa uma liberação pela lateral.
+#[tauri::command]
+pub async fn decide_release(release_id: String, approve: bool) -> Result<serde_json::Value, String> {
+    let resultado = decidir_liberacao(&release_id, approve).await?;
+    info!(
+        "[Neo] liberação {} decidida pela lateral: {}",
+        release_id,
+        if approve { "liberar" } else { "recusar" }
+    );
+    Ok(resultado)
+}
+
 pub async fn process_notification_action(
     app: AppHandle,
     notification_id: String,
@@ -1994,34 +2244,7 @@ pub async fn process_notification_action(
             .or_else(|| payload.get("releaseId"))
             .and_then(|v| v.as_str())
             .ok_or_else(|| "notification action missing release_id".to_string())?;
-        let token = crate::device_token()
-            .ok_or("Este aparelho não está pareado — pareie antes de liberar dados.")?;
-
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-            .map_err(|e| format!("Failed to create client: {}", e))?;
-
-        let resp = client
-            .post(format!(
-                "{}/api/v1/liberacoes/{}/decidir",
-                neo_core_http_url(),
-                release_id
-            ))
-            .query(&[("token", token.as_str())])
-            .json(&serde_json::json!({
-                "aprovar": action_type == "liberar",
-                "origem": "desktop",
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("Falha ao registrar a decisão: {}", crate::erro_sem_url(e)))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(format!("Decisão recusada pelo core: {} {}", status, body));
-        }
+        decidir_liberacao(release_id, action_type == "liberar").await?;
         info!(
             "[Neo] liberação {} decidida: {}",
             release_id, action_type
@@ -2058,8 +2281,36 @@ pub async fn process_notification_action(
         }
     }
 
+    // Botões do contato da fila de atenção (neo-core presence-attention §18, F3c).
+    // Sem LLM: "Ouvir resumo" toca o player do notch AQUI, e o core só registra a
+    // reação; "Depois" devolve os itens do contato à fila por `[attention].later_min`.
+    if matches!(action_type.as_str(), "attention_news" | "attention_later") {
+        let contact_id = action_payload
+            .as_ref()
+            .and_then(|p| p.get("contact_id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if action_type == "attention_news" {
+            play_attention_news(&app, &contact_id).await;
+        } else if !contact_id.is_empty() {
+            if let Err(e) = attention_contact_action(&contact_id, "later").await {
+                warn!("[Neo] contato {}: reação 'later' não registrada: {}", contact_id, e);
+            }
+        }
+    }
+
     if let Err(e) = ack_notification_http(&notification_id).await {
         warn!("[Neo] Failed to ack notification {}: {}", notification_id, e);
+    }
+
+    // "Abrir no canal" (canais-plan §9): a janela vem para a frente; quem abre o
+    // canal e rola até o bloco é o front, pelo evento abaixo.
+    if action_type == "open_channel" {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
     }
 
     let action_event = serde_json::json!({
@@ -2075,6 +2326,50 @@ pub async fn process_notification_action(
     Ok(())
 }
 
+/// "Ouvir resumo" de um contato da fila de atenção (o botão do popup ou o "Ouvir"
+/// da saudação na ilha): toca as notícias e registra a reação `news`. Devolve o
+/// estado do player (`status` = "ok" | "erro" | "sem_player", e `message`).
+pub(crate) async fn play_attention_news(app: &AppHandle, contact_id: &str) -> serde_json::Value {
+    let user_id = app.state::<AppState>().user_id.clone();
+    let t0 = std::time::Instant::now();
+    let estado =
+        crate::services::noticias_player::run(&serde_json::json!({ "acao": "tocar" }), &user_id).await;
+    info!(
+        "[Neo] contato {}: Ouvir resumo → player {} em {} ms",
+        contact_id,
+        estado.get("status").and_then(|v| v.as_str()).unwrap_or("?"),
+        t0.elapsed().as_millis()
+    );
+    if !contact_id.is_empty() {
+        if let Err(e) = attention_contact_action(contact_id, "news").await {
+            warn!("[Neo] contato {}: reação 'news' não registrada: {}", contact_id, e);
+        }
+    }
+    estado
+}
+
+/// Reação a um contato da fila de atenção (`POST /attention/contacts/{id}/action`),
+/// autenticada pelo token deste aparelho — o core tira o dono do token.
+async fn attention_contact_action(contact_id: &str, action: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("Failed to create client: {}", e))?;
+    let resp = crate::with_device_token(client.post(format!(
+        "{}/api/v1/attention/contacts/{}/action",
+        neo_core_http_url(),
+        contact_id
+    )))
+    .json(&serde_json::json!({ "action": action }))
+    .send()
+    .await
+    .map_err(|e| crate::erro_sem_url(e))?;
+    if !resp.status().is_success() {
+        return Err(format!("status {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Lista os dispositivos da conta — a aba "Dispositivos".
 ///
 /// Era um stub que devolvia lista vazia, então a aba nunca mostrou nada. Agora
@@ -2082,7 +2377,8 @@ pub async fn process_notification_action(
 /// `GET /devices` está atrás do JWT do painel, que o desktop não tem).
 /// Sem pareamento não há token — e aí a aba mostra o cartão de pareamento.
 #[tauri::command]
-pub async fn list_connected_devices() -> Result<Vec<serde_json::Value>, String> {
+pub async fn list_connected_devices(
+) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, String> {
     let Some(token) = crate::device_token() else {
         return Ok(vec![]);
     };
@@ -2103,16 +2399,37 @@ pub async fn list_connected_devices() -> Result<Vec<serde_json::Value>, String> 
         return Err(format!("Falha ao listar dispositivos: {}", response.status()));
     }
 
-    let payload: serde_json::Value = response
+    #[derive(Deserialize)]
+    struct DeviceList {
+        devices: Vec<serde_json::Map<String, serde_json::Value>>,
+    }
+
+    let mut payload: DeviceList = response
         .json()
         .await
         .map_err(|e| format!("Resposta inválida: {}", e))?;
 
-    Ok(payload
-        .get("devices")
-        .and_then(|d| d.as_array())
-        .cloned()
-        .unwrap_or_default())
+    // O registro deste aparelho pode ter vindo de uma versão que gravava o
+    // modelo do chat. O desktop já conhece os dados locais antes do próximo turno.
+    if let Some(device) = payload.devices.iter_mut().find(|device| {
+        device
+            .get("is_current_device")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }) {
+        device.insert(
+            "model".into(),
+            crate::services::system_info::hardware_model().into(),
+        );
+        device.insert("os_platform".into(), std::env::consts::OS.into());
+        let os_version = crate::services::system_info::os_release();
+        if !os_version.is_empty() {
+            device.insert("os_version".into(), os_version.into());
+        }
+        device.insert("client_version".into(), env!("CARGO_PKG_VERSION").into());
+    }
+
+    Ok(payload.devices)
 }
 
 /// Renomeia um dispositivo da conta ("PC da sala").
@@ -2561,6 +2878,22 @@ pub async fn list_jobs(
     .await
 }
 
+/// Regras ligadas da agenda, a que dispara primeiro no topo.
+#[tauri::command]
+pub async fn list_agenda() -> Result<serde_json::Value, String> {
+    let url = format!("{}/api/v1/desktop/agenda", neo_core_http_url());
+    let resp = crate::with_device_token(working_memory_client()?.get(url))
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao contatar o neo-core: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("neo-core respondeu {}", resp.status()));
+    }
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Resposta inválida do neo-core: {}", e))
+}
+
 #[tauri::command]
 pub async fn get_job(job_id: String) -> Result<serde_json::Value, String> {
     jobs_request(
@@ -2597,6 +2930,117 @@ pub async fn cancel_job(job_id: String) -> Result<serde_json::Value, String> {
     .await
 }
 
+
+#[cfg(test)]
+mod catalog_download_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Servidor de teste: `reply(n)` é a resposta da n-ésima conexão (a partir de
+    /// 0); `None` derruba a conexão sem responder. Devolve a URL, o total de
+    /// conexões e o pico de conexões simultâneas.
+    async fn server(
+        reply: fn(usize) -> Option<&'static str>,
+    ) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/f", listener.local_addr().unwrap());
+        let (total, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (total_srv, peak_srv) = (total.clone(), peak.clone());
+        let open = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let n = total_srv.fetch_add(1, Ordering::SeqCst);
+                let (open, peak) = (open.clone(), peak_srv.clone());
+                tokio::spawn(async move {
+                    peak.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(body) = reply(n) {
+                        let _ = sock.write_all(body.as_bytes()).await;
+                    }
+                });
+            }
+        });
+        (url, total, peak)
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\nfoto";
+    const NOT_FOUND: &str =
+        "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    const UNAVAILABLE: &str =
+        "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    /// Promete 10 bytes e corta no meio do corpo.
+    const CUT: &str = "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nfo";
+
+    async fn get(url: &str) -> Result<Vec<u8>, String> {
+        let slots = tokio::sync::Semaphore::new(4);
+        get_bytes_with_retry(&reqwest::Client::new(), &slots, url, &[5, 5, 5]).await
+    }
+
+    #[tokio::test]
+    async fn dropped_connection_and_503_and_cut_body_are_retried() {
+        let (url, total, _) = server(|n| match n {
+            0 => None,
+            1 => Some(UNAVAILABLE),
+            2 => Some(CUT),
+            _ => Some(OK),
+        })
+        .await;
+        assert_eq!(get(&url).await.unwrap(), b"foto");
+        assert_eq!(total.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn missing_file_fails_at_once() {
+        let (url, total, _) = server(|_| Some(NOT_FOUND)).await;
+        assert!(get(&url).await.unwrap_err().contains("404"));
+        assert_eq!(total.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_the_last_delay_with_a_readable_reason() {
+        let (url, total, _) = server(|_| None).await;
+        let msg = get(&url).await.unwrap_err();
+        assert!(msg.contains("sem conexão com o servidor do Neo"), "{msg}");
+        assert!(!msg.contains("http://"), "{msg}");
+        assert_eq!(total.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn burst_of_images_never_exceeds_the_slots() {
+        let (url, total, peak) = server(|_| Some(OK)).await;
+        let client = reqwest::Client::new();
+        let slots = tokio::sync::Semaphore::new(CATALOG_PARALLEL_DOWNLOADS);
+        let all = futures_util::future::join_all(
+            (0..40).map(|_| get_bytes_with_retry(&client, &slots, &url, &[5])),
+        )
+        .await;
+        assert!(all.iter().all(|r| r.is_ok()));
+        assert_eq!(total.load(Ordering::SeqCst), 40);
+        assert!(peak.load(Ordering::SeqCst) <= CATALOG_PARALLEL_DOWNLOADS);
+    }
+
+    /// A rajada de verdade, pelo túnel do Mac. Roda só a pedido:
+    /// `NEO_TEST_FILE_IDS=id1,id2 cargo test real_burst -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn real_burst_through_the_tunnel() {
+        let ids = std::env::var("NEO_TEST_FILE_IDS").expect("NEO_TEST_FILE_IDS");
+        let ids: Vec<&str> = ids.split(',').collect();
+        let start = std::time::Instant::now();
+        let all = futures_util::future::join_all(
+            ids.iter().chain(ids.iter()).map(|id| fetch_generated_file_bytes(id)),
+        )
+        .await;
+        let ok = all.iter().filter(|r| r.is_ok()).count();
+        println!("{}/{} em {:?}", ok, all.len(), start.elapsed());
+        assert_eq!(ok, all.len());
+    }
+}
 
 #[cfg(test)]
 mod inline_image_tests {
@@ -2720,7 +3164,7 @@ mod voice_config_tests {
     /// ignorado em silencio — por isso o teste.
     #[test]
     fn serializes_idle_timeouts_as_camel_case() {
-        let json = serde_json::to_value(get_voice_config()).unwrap();
+        let json = serde_json::to_value(get_voice_config().unwrap()).unwrap();
         assert!(json.get("liveIdleTimeoutS").is_some(), "faltou liveIdleTimeoutS: {json}");
         assert!(json.get("notchIdleTimeoutS").is_some(), "faltou notchIdleTimeoutS: {json}");
     }
@@ -2744,7 +3188,7 @@ mod voice_config_tests {
     fn defaults_are_60_window_and_15_notch() {
         std::env::remove_var("NEO_LIVE_IDLE_TIMEOUT_S");
         std::env::remove_var("NEO_NOTCH_IDLE_TIMEOUT_S");
-        let cfg = get_voice_config();
+        let cfg = get_voice_config().unwrap();
         assert_eq!(cfg.live_idle_timeout_s, 60.0);
         assert_eq!(cfg.notch_idle_timeout_s, 15.0);
     }
@@ -2788,6 +3232,7 @@ pub async fn pair_device(
     code: String,
     display_name: Option<String>,
 ) -> Result<String, String> {
+    crate::core_url::verify_environment().await?;
     let device_id = state.device_id.clone();
     let hardware_id = state.hardware_id.clone();
     let capabilities = crate::services::device_control::capabilities();
@@ -3029,4 +3474,87 @@ pub fn headless_set_limits(
 pub async fn headless_shutdown() -> serde_json::Value {
     crate::services::headless::shutdown().await;
     serde_json::json!({ "ok": true })
+}
+
+#[cfg(test)]
+mod entrega_identica_tests {
+    use super::*;
+
+    fn pasta_nova(nome: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("neo-entrega-{}-{}", nome, std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        crate::services::file_ops::sha256_hex(bytes)
+    }
+
+    #[test]
+    fn mesmo_conteudo_compara_o_hash_sem_ligar_para_a_caixa() {
+        let s = sha(b"fatura");
+        assert!(mesmo_conteudo(b"fatura", &s));
+        assert!(mesmo_conteudo(b"fatura", &s.to_uppercase()));
+        assert!(mesmo_conteudo(b"fatura", &format!("  {} ", s)));
+        assert!(!mesmo_conteudo(b"outra", &s));
+    }
+
+    #[tokio::test]
+    async fn mesmo_conteudo_no_destino_volta_identical_sem_gravar() {
+        let dir = pasta_nova("identical");
+        let alvo = dir.join("rel.pdf");
+        std::fs::write(&alvo, b"fatura").unwrap();
+        let antes = std::fs::metadata(&alvo).unwrap().modified().unwrap();
+        for overwrite in [false, true] {
+            let r = save_generated_file_to_path(
+                "sem-uso", "rel.pdf", dir.to_str().unwrap(), overwrite,
+                Some(&sha(b"fatura")), Some(6),
+            )
+            .await
+            .unwrap();
+            assert_eq!(r["status"], "identical", "overwrite={}", overwrite);
+            assert_eq!(r["sha256"], sha(b"fatura"));
+        }
+        // Nada foi regravado.
+        assert_eq!(std::fs::metadata(&alvo).unwrap().modified().unwrap(), antes);
+    }
+
+    #[tokio::test]
+    async fn conteudo_diferente_continua_conflito_e_mostra_o_hash_do_existente() {
+        let dir = pasta_nova("conflito");
+        std::fs::write(dir.join("rel.pdf"), b"versao antiga").unwrap();
+        let r = save_generated_file_to_path(
+            "sem-uso", "rel.pdf", dir.to_str().unwrap(), false,
+            Some(&sha(b"fatura")), Some(6),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r["status"], "conflict");
+        assert_eq!(r["existing"]["sha256"], sha(b"versao antiga"));
+        assert_eq!(r["existing"]["size_bytes"], 13);
+    }
+
+    #[tokio::test]
+    async fn sem_hash_esperado_o_conflito_e_o_de_sempre() {
+        let dir = pasta_nova("semhash");
+        std::fs::write(dir.join("rel.pdf"), b"fatura").unwrap();
+        let r = save_generated_file_to_path("sem-uso", "rel.pdf", dir.to_str().unwrap(), false, None, None)
+            .await
+            .unwrap();
+        assert_eq!(r["status"], "conflict");
+    }
+
+    #[tokio::test]
+    async fn mesmo_tamanho_com_conteudo_diferente_nao_vira_identical() {
+        let dir = pasta_nova("mesmotam");
+        std::fs::write(dir.join("rel.pdf"), b"fatur0").unwrap();
+        let r = save_generated_file_to_path(
+            "sem-uso", "rel.pdf", dir.to_str().unwrap(), false,
+            Some(&sha(b"fatura")), Some(6),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r["status"], "conflict");
+    }
 }

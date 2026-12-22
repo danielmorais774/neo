@@ -3,6 +3,7 @@ export interface Thinking {
   type: 'planning' | 'analyzing' | 'deciding' | 'executing' | 'error_handling' | 'success' | 'retry';
   content: string;
   timestamp: Date;
+  engine?: 'argus';
 }
 
 export interface PlanStep {
@@ -96,6 +97,54 @@ export interface JobRef {
 
 export type MessageType = 'text' | 'thinking' | 'plan' | 'plan_update' | 'step' | 'command' | 'mission' | 'result' | 'error' | 'iteration' | 'file_change';
 
+/** Papel da mensagem na trilha (docs/resposta-final-e-bastidores-plan.md, C5).
+ *  `progress` vira linha de pensamento e se recolhe no ⓘ da entrega do grupo;
+ *  `question` espera o Daniel (balão normal); `final` é a entrega do job. */
+export interface MessageDisplay {
+  role: 'progress' | 'question' | 'final';
+  /** Ids dos jobs a que a mensagem pertence. */
+  group: string[];
+}
+
+export interface DeliveryImage {
+  file_id: string;
+  caption: string;
+}
+
+/** A entrega de um job em camadas (`msg_metadata.delivery` no neo-core). */
+export interface Delivery {
+  v: number;
+  /** 1–2 frases: o balão, a voz e o notch. */
+  conclusion: string;
+  /** Linhas íntegras que vão junto da conclusão (download, cofre, pergunta). */
+  facts: string[];
+  /** Itens coletados, íntegros (cartão de resultado). */
+  result: string[];
+  /** Relatório literal (Claude Code, roteiro das notícias), no mesmo cartão. */
+  report: string;
+  /** O cartão vem aberto? (decidido no core: `[delivery]` do neo.toml) */
+  result_open: boolean;
+  /** Itens à mostra no cartão aberto. */
+  result_preview: number;
+  backstage: {
+    conferencia?: {
+      outcome: 'complete' | 'partial' | 'blocked';
+      result: {
+        items: Array<{ key: string; fields: Record<string, { value: string; url: string; excerpt: string; at: string; tab: string; step: number }> }>;
+        gaps: string[];
+        candidates: Array<{ key: string; missing: string[]; discarded: string; discard_evidence: Record<string, unknown>; prices: Array<{ value: string; url: string; excerpt: string; at: string }> }>;
+      };
+      checks: string[];
+      raw_notes: string[];
+      raw_report?: string;
+    } | null;
+    footers: string[];
+    for_brain: string[];
+    images: DeliveryImage[];
+    job: { id: string; kind: string; title: string; status: string; duration_s: number | null };
+  };
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -112,4 +161,11 @@ export interface Message {
   files?: GeneratedFile[];
   jobs?: JobRef[];
   fileChange?: FileChangeInfo;
+  /** Papel na trilha (vem do core no histórico e na notificação; ao vivo, o
+   *  `complete` com `jobs` é inferido em lib/trail.ts). */
+  display?: MessageDisplay;
+  /** As camadas da entrega de um job. */
+  delivery?: Delivery;
+  /** As mensagens de andamento recolhidas nesta entrega (montado por lib/trail.ts). */
+  trail?: Message[];
 }

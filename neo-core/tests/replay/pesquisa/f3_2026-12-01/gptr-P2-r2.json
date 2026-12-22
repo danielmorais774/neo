@@ -1,0 +1,76 @@
+{
+  "caminho": "gptr",
+  "pedido": "P2",
+  "rodada": 2,
+  "conta": "teste",
+  "job": "199c5dab-c834-46c9-9a23-d9dbeb384aff",
+  "inicio": "2026-12-01T03:28:55.740434+00:00",
+  "pedido_servico": {
+    "id": "199c5dab-c834-46c9-9a23-d9dbeb384aff",
+    "prompt_relatorio": "Responda em português do Brasil à pergunta: \"Quero um resumo da Primeira Revolução Industrial.\"\nUse SOMENTE o contexto abaixo: trechos de páginas lidas, cada um com a URL de origem. Agora é 01/12/2026 00:28 (horário de Brasília, UTC-3).\nTamanho: no máximo 400 palavras. Comece pela resposta direta; depois, os pontos que a sustentam.\nCite a fonte de toda afirmação factual com link Markdown no formato [Nome do site](URL), usando apenas URLs que aparecem no contexto. Nunca invente URL nem cite fonte que não está no contexto.\nQuando o contexto trouxer documentação oficial ou fonte primária, prefira-a às demais.\nIsto é um relatório entregue depois, não uma conversa: nunca peça informação, confirmação ou lista ao usuário. Faça o melhor com o contexto e diga o que faltou.\nSe o contexto não cobre parte da pergunta, termine com a seção '## O que não encontrei', dizendo o que faltou.\nNão escreva seção de referências nem bibliografia no fim: as fontes já estão nos links.",
+    "tipo": "research_report",
+    "palavras": 400,
+    "subconsultas": 3,
+    "resultados_por_subconsulta": 3,
+    "prazo_s": 300.0,
+    "modo": "web",
+    "recorte": "geral",
+    "idioma": "portuguese"
+  },
+  "duracao_s": 42.2,
+  "status_servico": "concluida",
+  "resposta": "A **Primeira Revolução Industrial** foi o início da industrialização, marcado pela substituição da manufatura pela produção com máquinas. Começou na Inglaterra por volta de 1760 e se estendeu até aproximadamente 1850, transformando a economia e a sociedade. [Brasil Escola](https://brasilescola.uol.com.br/geografia/primeira-revolucao-industrial.htm)\n\n- **Origens:** o pioneirismo inglês esteve ligado a fatores como a posição geográfica, o acúmulo de capital e a política de cercamentos. [Brasil Escola](https://brasilescola.uol.com.br/geografia/primeira-revolucao-industrial.htm)\n- **Inovações:** destacaram-se os teares mecânicos, a máquina a vapor, o uso do carvão mineral e a locomotiva. As máquinas ampliaram e padronizaram a produção, enquanto os transportes facilitaram a circulação de pessoas e mercadorias. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm) e [StudyX](https://studyx.ai/questions/4lxu01x/analise-o-mapa-mental-da-revolu-o-industrial-no-caderno-relacione-os-fatos-e-personagens)\n- **Economia e trabalho:** a mecanização fortaleceu a separação entre os donos dos meios de produção e os trabalhadores assalariados, ao mesmo tempo que as antigas formas de organização dos artesãos foram perdendo espaço. [Toda Matéria](https://www.todamateria.com.br/revolucao-industrial/)\n- **Transformações sociais:** cresceram o êxodo rural e a exploração da mão de obra. Muitos trabalhadores enfrentavam longas jornadas, baixos salários e falta de segurança; crianças também trabalhavam em condições perigosas. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm) e [StudyX](https://studyx.ai/questions/4lxu01x/analise-o-mapa-mental-da-revolu-o-industrial-no-caderno-relacione-os-fatos-e-personagens)\n- **Consequências:** a industrialização se espalhou para outros países, alterou as cidades e as relações de trabalho e contribuiu para a poluição do ar e da água. Movimentos trabalhistas surgiram em busca de melhores condições e direitos. [Mundo Educação](https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm), [StudyX](https://studyx.ai/questions/4lxu01x/analise-o-mapa-mental-da-revolu-o-industrial-no-caderno-relacione-os-fatos-e-personagens) e [Planejamentos de Aula](https://planejamentosdeaula.com/entendendo-a-primeira-revolucao-industrial-aula-para-o-9o-ano/)",
+  "erro": null,
+  "custo_estimado_sdk_usd": 0.061994999999999995,
+  "vistos": [
+    "https://beduka.com/blog/materias/historia/resumo-da-revolucao-industrial/",
+    "https://brainly.com.br/tarefa/61014450",
+    "https://brasilescola.uol.com.br/geografia/primeira-revolucao-industrial.htm",
+    "https://mundoeducacao.uol.com.br/geografia/revolucao-industrial-1.htm",
+    "https://planejamentosdeaula.com/entendendo-a-primeira-revolucao-industrial-aula-para-o-9o-ano/",
+    "https://pt.wikipedia.org/wiki/Revolução_industrial",
+    "https://studyx.ai/questions/4lxu01x/analise-o-mapa-mental-da-revolu-o-industrial-no-caderno-relacione-os-fatos-e-personagens",
+    "https://vest.uninassau.edu.br/?utm_source=beduka&utm_medium=redirect",
+    "https://www.todamateria.com.br/revolucao-industrial/"
+  ],
+  "tools": [],
+  "chamadas_llm": 3,
+  "tokens": {
+    "entrada": 9945,
+    "saida": 818
+  },
+  "retentativas_vazio": 0,
+  "modelos": [
+    "openai/gpt-6.1-terra"
+  ],
+  "fontes_lidas": 8,
+  "fontes_citadas": 5,
+  "hosts_citados": [
+    "brasilescola.uol.com.br",
+    "mundoeducacao.uol.com.br",
+    "planejamentosdeaula.com",
+    "studyx.ai",
+    "todamateria.com.br"
+  ],
+  "links": {
+    "citados": 5,
+    "no_diario": 5,
+    "fora": []
+  },
+  "numeros": {
+    "total": 2,
+    "conferidos": 2,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": 1.0
+  },
+  "fontes_relidas": 5,
+  "criterios": {
+    "P2.c1": true,
+    "P2.c2": true,
+    "P2.c3": true,
+    "P2.c4": null,
+    "P2.c5": true
+  },
+  "palavras": 217
+}

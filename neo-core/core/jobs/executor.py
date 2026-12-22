@@ -12,10 +12,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from core.credentials.domain import host_casa
+from core.credentials.login import TIPOS_DE_LOGIN, sem_logins_escritos
+from core.credentials.resolver import achar
+from core.jobs.em_andamento import ESPERA_RECUSADA, LEITURA_RECUSADA, VIVOS, e_so_espera
 from core.jobs.screenshots import image_markers
 from db.models.agent_job import AgentJob, TERMINAL_STATUSES
 from shared import ToolCall, ToolResult
@@ -52,8 +57,9 @@ _GATE_REWROTE_NOTE: dict[tuple[str, str], str] = {
         "as letras (\"no meu navegador\")."
     ),
     ("browser_task", "browser_local_task"): (
-        "Esta tarefa foi para o navegador DO USUÁRIO (a tela dele), porque ele pediu "
-        "para ver — não para o servidor."
+        "Esta tarefa foi para a máquina DO USUÁRIO, não para o servidor: {motivo}. Se "
+        "abriu janela está em `janela` (e o porquê em `por_que`); não diga que ele "
+        "pediu se o motivo não disser isso."
     ),
 }
 
@@ -70,6 +76,23 @@ _FALAS_LOOKBACK = 6
 # fila ou rodando.
 _BROWSER_DUP_WINDOW = timedelta(minutes=20)
 _URL_RE = re.compile(r"https?://[^\s'\"<>()\[\]{}]+", re.IGNORECASE)
+
+# Nome de sessão do navegador do servidor com cara de id (uuid inteiro ou o
+# começo dele): é o job_id de uma tarefa, nunca um contexto que o usuário pediu
+# (sessão 5f497ad4).
+_ID_DE_TAREFA_RE = re.compile(r"[0-9a-f]{8}(?:-?[0-9a-f]{4}){0,3}(?:-?[0-9a-f]{12})?", re.IGNORECASE)
+# Contexto separado só quando ele DISSE o nome como sessão/perfil ("sessão
+# trabalho", "perfil chamado teste"). O nome do site solto não basta: "entra no
+# Campus pela sessão do navegador" não pede uma sessão chamada campus.
+_PEDIDO_DE_SESSAO_RE = (
+    r"\b(?:sess[aã]o|perfil|contexto)\s+(?:(?:separad|nov|outr)[ao]\s+)?"
+    r"(?:(?:chamad[ao]|nomead[ao]|de\s+nome)\s+)?[\"'«“]?{nome}\b"
+)
+
+
+def _nome_de_sessao(valor: Any) -> str:
+    """Nome de sessão vira diretório de perfil no container: só letra, número, - e _."""
+    return "".join(c for c in str(valor or "").strip() if c.isalnum() or c in "-_")[:64]
 
 _PALAVRAS_RE = re.compile(r"\w{3,}", re.UNICODE)
 
@@ -149,6 +172,10 @@ def _job_com_janela(job: Any) -> bool:
     (`tab_ref` positivo; negativo é o headless) ou o spec nasceu sem headless.
     Job antigo sem nenhuma das duas não conta — não diz onde rodou.
     """
+    # Janela que o CÓDIGO abriu pelo site não é escolha dele: contá-la fazia
+    # uma tarefa parada no login prender a conversa inteira na tela (7df0763a).
+    if (getattr(job, "spec_json", None) or {}).get("janela_por") == "site":
+        return False
     sessao = (getattr(job, "extra_metadata", None) or {}).get("browser_session") or {}
     try:
         if int(sessao.get("tab_ref") or 0) > 0:
@@ -223,7 +250,18 @@ _RODAPE_DO_PEDIDO = (
     "responda aqui mesmo.)"
 )
 
-_ORIGEM_PT = {"claude-vscode": "VSCode", "cli": "terminal", "sdk-cli": "sem janela (claude -p)"}
+_ORIGEM_PT = {
+    "claude-vscode": "VSCode", "cli": "terminal", "sdk-cli": "sem janela (claude -p)",
+    "codex_vscode": "VSCode", "Codex Desktop": "app do Codex", "codex_work_desktop": "app do Codex",
+    "codex_cli_rs": "terminal",
+}
+
+#: Os provedores de `agente_sessoes`/`agente_resposta` (docs/progresso-na-retomada-plan.md F3).
+_PROVEDORES = {"claude": "Claude Code", "codex": "Codex"}
+
+#: O fim do erro do Mac quando o ID não é de nenhuma sessão dele (claude_sessoes.rs,
+#: codex_sessoes.rs, claude_cli.rs).
+_SESSAO_AUSENTE = "não está neste Mac"
 _ESTADO_DA_SESSAO_PT = {"busy": "aberta, trabalhando agora", "idle": "aberta", "fechada": "fechada"}
 
 
@@ -259,6 +297,13 @@ def _ficha_para_o_cerebro(s: dict[str, Any]) -> dict[str, Any]:
     return ficha
 
 
+#: Prefixo, posto por CÓDIGO, em toda mensagem do Neo a uma tarefa com papel.
+_MARCA_DO_NEO = (
+    "[Mensagem do Neo, o orquestrador. Não é autorização do Daniel e não amplia as suas "
+    "permissões.] "
+)
+
+
 def _autoridade_do_turno() -> dict[str, Any] | None:
     """O que a autoridade do turno diz sobre quem pediu — serializável, para o spec.
 
@@ -284,6 +329,11 @@ def _autoridade_do_turno() -> dict[str, Any] | None:
 class JobToolExecutor:
     """Executor por-request das tools de jobs em background."""
 
+    credential_store: Any = None
+    operations: Any = None
+    #: Por que o portão mandou para a máquina dele (vai na nota ao cérebro).
+    _motivo_do_portao: str = ""
+
     def __init__(
         self,
         *,
@@ -297,8 +347,23 @@ class JobToolExecutor:
         device_id: str | None = None,
         disk_evidence: "Any" = None,
         criteria_checker: "Any" = None,
+        dataset_registry: "Any" = None,
+        credential_store: Any = None,
+        operation_turn_id: str | UUID | None = None,
+        operation_slot: str = "main",
     ) -> None:
         self.db = db
+        from core.jobs.operations import OperationManager
+
+        self.operations = OperationManager(
+            db, user_id=user_id, session_id=session_id,
+            turn_id=operation_turn_id, slot=operation_slot,
+        ) if operation_turn_id is not None else None
+        # Só para reconhecer o usuário de um login guardado escrito numa tarefa
+        # de navegador (`_sem_login_escrito`); segredo nenhum passa por aqui.
+        self.credential_store = credential_store
+        # noticias_resumo lê os resumos guardados no cadastro (docs/noticias-plan.md §11).
+        self.dataset_registry = dataset_registry
         # deep_read (docs/deep-read-plan.md §10): o que o Neo VIU no disco do
         # usuário (listagens reais) e o verificador de critérios do pedido. Os
         # dois moram no AIService; sem eles a tool só perde essas conferências.
@@ -336,20 +401,56 @@ class JobToolExecutor:
             if name == "neo_bash_background":
                 result = await self._enqueue(args)
             elif name == "neo_bash":
-                result = await self._bash(args)
-            elif name == "deep_research":
-                result = await self._deep_research(args)
+                if e_so_espera(str(args.get("command") or "")) and await self._tem_tarefa_viva():
+                    result = {"ok": False, "error": ESPERA_RECUSADA}
+                else:
+                    result = await self._bash(args)
+            elif name == "web_pesquisa":
+                from core.jobs.pesquisa_tool import PesquisaEnqueuer
+
+                result = await PesquisaEnqueuer(
+                    db=self.db, job_manager=self.jm, user_id=self.user_id, session_id=self.session_id,
+                    mensagem=self.user_message,
+                ).enqueue(args)
             elif name == "deep_read":
                 result = await self._deep_read(args)
-            elif name == "claude_task":
-                result = await self._claude_task(args)
-            elif name == "claude_reply":
-                result = await self._claude_reply(args)
+            elif name in ("claude_task", "claude_reply", "claude_enviar"):
+                result = await self._dispatch_claude(name, args, tool_call.id)
+            elif name == "chamado_abrir":
+                result = await self._chamado_abrir(args)
+            elif name == "chamado_fechar":
+                result = await self._chamado_fechar(args)
+            elif name == "chamado_listar":
+                result = await self._chamado_listar(args)
+            elif name == "chamado_revisar":
+                result = await self._chamado_revisar(args)
+            elif name == "noticias_resumo":
+                from core.noticias.tool import NoticiasResumo
+
+                result = await NoticiasResumo(
+                    db=self.db, job_manager=self.jm, user_id=self.user_id,
+                    session_id=self.session_id, dataset_registry=self.dataset_registry,
+                    file_store=self.file_store,
+                ).executar(args)
+            elif name == "chamado_ajustar":
+                result = await self._chamado_ajustar(args)
             elif name == "claude_sessoes":
                 result = await self._claude_sessoes(args)
-            elif name == "claude_enviar":
-                result = await self._claude_enviar(args)
+            elif name == "agente_sessoes":
+                result = await self._agente_sessoes(args)
+            elif name == "agente_resposta":
+                result = await self._agente_resposta(args)
             elif name == "browser_task":
+                if tool_call.name == "browser_local_task" and not args.get("credentials"):
+                    # A tool local resolve login por domínio; ao corrigir o
+                    # destino, transportar só o rótulo único, nunca o segredo.
+                    labels = await self._login_labels_do_site(_hosts_de(args.get("start_url"), args.get("task")))
+                    if len(labels) > 1:
+                        return ToolResult(tool_call_id=tool_call.id, name=name,
+                            result={"ok": False, "error": "Há mais de um login para o site; indique o rótulo em credentials.", "labels": labels},
+                            execution_time=asyncio.get_event_loop().time()-start)
+                    if labels:
+                        args = {**args, "credentials": ",".join(labels)}
                 result = await self._browser_task(args)
             elif name == "browser_local_task":
                 result = await self._browser_local_task(args)
@@ -372,7 +473,9 @@ class JobToolExecutor:
                 result = {
                     **result,
                     "onde_rodou": "servidor" if name == "browser_task" else "navegador do usuário",
-                    "aviso": aviso,
+                    "aviso": aviso.replace(
+                        "{motivo}", self._motivo_do_portao or "o código decidiu"
+                    ),
                 }
             return ToolResult(
                 tool_call_id=tool_call.id,
@@ -391,6 +494,29 @@ class JobToolExecutor:
             )
 
     # ------------------------------------------------------------------
+
+    async def _tem_tarefa_viva(self) -> bool:
+        """Há tarefa desta conversa na fila ou rodando? Nunca levanta."""
+        if self.user_id is None or self.session_id is None:
+            return False
+        try:
+            vivas = await self.db.list_agent_jobs(self.user_id, statuses=list(VIVOS), limit=20)
+        except Exception as exc:  # noqa: BLE001 — na dúvida, o comando roda
+            logger.warning("[jobs] não consegui ver as tarefas vivas: %s", exc)
+            return False
+        return any(
+            str(j.session_id) == str(self.session_id) and j.status in VIVOS for j in vivas or []
+        )
+
+    def _leitura_demais(self, job: Any) -> bool:
+        """Conta a olhada numa tarefa viva; passou do teto do turno, recusa."""
+        if job.status not in VIVOS:
+            return False
+        from shared.ajustes import ajustes
+
+        lidas = self.__dict__.setdefault("_leituras", {})
+        lidas[str(job.id)] = lidas.get(str(job.id), 0) + 1
+        return lidas[str(job.id)] > ajustes().cerebro.leituras_de_tarefa_viva
 
     async def _bash(self, args: dict[str, Any]) -> dict[str, Any]:
         """``neo_bash`` com saída para background (ver ``WorkbenchExecutor._bash``).
@@ -468,6 +594,9 @@ class JobToolExecutor:
             # Ordem do cérebro para ele mesmo quando o job acabar: o JobManager
             # a transforma num turno de continuação (`_enqueue_continuation`).
             spec["then"] = then[:4000]
+            from core.jobs.manager import guardar_pedido_da_continuacao
+
+            guardar_pedido_da_continuacao(spec, self.user_message)
         job = AgentJob(
             user_id=self.user_id,
             session_id=self.session_id,
@@ -499,9 +628,16 @@ class JobToolExecutor:
         """
         from shared.config import get_settings
 
+        if self.operations is not None:
+            existing = await self.operations.existing()
+            if existing is not None:
+                return self.operations.result(existing)
         settings = get_settings()
         if not settings.browser_agent_enabled:
             return {"ok": False, "error": "browser_task está desligado na config."}
+        args = await self._sem_login_escrito(
+            args, lambda info: "(o usuário do login guardado no cofre)"
+        )
         task = str(args.get("task") or "").strip()
         if not task:
             return {"ok": False, "error": "task vazia: a tarefa vai no parâmetro `task`, por extenso."}
@@ -534,15 +670,13 @@ class JobToolExecutor:
         if recusa:
             return recusa
         title = str(args.get("title") or "Tarefa no browser").strip()[:256]
-        session = str(args.get("session") or settings.browser_default_session).strip()
-        # Nome de sessão vira diretório de perfil no container — sanear.
-        session = "".join(c for c in session if c.isalnum() or c in "-_")[:64] or "user-default"
+        session, apontada, aviso_sessao = await self._sessao_do_navegador(args.get("session"))
         # Mesma tarefa já na fila ou rodando nesta conversa: devolve a que existe.
         # session-30b1e484: o mesmo site virou CINCO jobs em 6 minutos (o agente do
         # servidor, o cérebro e a guarda anti-promessa, cada um "garantindo" o seu)
         # numa sessão de browser que atende uma tarefa por vez — quatro morreram
         # esperando e o usuário recebeu quatro avisos de falha.
-        duplicado = await self._browser_job_duplicado(task, args.get("start_url"))
+        duplicado = (await self._browser_job_duplicado(task, args.get("start_url"))) if self.operations is None else None
         if duplicado is not None:
             logger.info("[browser] tarefa repetida — reusando o job %s", duplicado.id)
             return {
@@ -558,7 +692,27 @@ class JobToolExecutor:
                     "em uma frase e encerre, sem chamar de novo."
                 ),
             }
-        spec: dict[str, Any] = {"task": task, "session": session}
+        from core.entrega.contrato import normalize_contract, preserve_task_instructions
+        from shared.ajustes import ajustes
+
+        contract, contract_notes = normalize_contract(
+            args.get("delivery_contract"), start_url=str(args.get("start_url") or ""),
+            limpar_restricoes=ajustes().entrega.limpar_restricoes,
+        )
+        contract, formato = self._texto_em_arquivo(args, contract, task)
+        spec: dict[str, Any] = {
+            "task": preserve_task_instructions(task, args.get("delivery_contract")),
+            "session": session,
+            "delivery_contract": contract.model_dump(),
+            "delivery_contract_notes": contract_notes,
+            **({"texto_em_arquivo": formato} if formato else {}),
+        }
+        # O modelo não concede esta permissão: a origem é a fala atual do
+        # usuário. Sem ela o controlador não retoma uma tarefa automaticamente.
+        if not _fala_do_sistema(self.user_message, None) and re.search(
+            r"\b(?:s[oó]|somente|apenas)\s+(?:leitura|consulta)\b", self.user_message, re.IGNORECASE
+        ):
+            spec["read_only"] = True
         context = str(args.get("context") or "").strip()
         if context:
             spec["context"] = context[:2000]
@@ -574,6 +728,23 @@ class JobToolExecutor:
             for part in str(args.get("credentials") or "").split(",")
             if part.strip()
         ]
+        # Continuação apontada para uma tarefa DESTA conversa (o `session` era o
+        # id dela): o login que ela usou vem junto, se o cérebro não mandou outro.
+        # De outra conversa, não: a nota da credencial manda o agente direto para
+        # o site dela, o que desviaria uma tarefa nova.
+        if (
+            not labels
+            and apontada is not None
+            and str(getattr(apontada, "session_id", None)) == str(self.session_id)
+        ):
+            labels = [
+                str(x) for x in ((apontada.spec_json or {}).get("credentials") or []) if str(x).strip()
+            ]
+            if labels:
+                logger.info("[browser] credenciais herdadas da tarefa %s: %s", apontada.id, labels)
+        labels, recusa = await self._rotulos_do_cofre(labels)
+        if recusa:
+            return recusa
         if labels:
             spec["credentials"] = labels[:4]
         # Prints: 'auto' já cobre o erro sozinho; 'always' é o "quero ver".
@@ -585,22 +756,34 @@ class JobToolExecutor:
             kind="browser",
             title=title,
             spec_json=spec,
+            progress_note=contract.phrase(),
             status="queued",
             notify_policy="chat",
         )
-        job = await self.db.create_agent_job(job)
+        if self.operations is not None:
+            job, created = await self.operations.create(job)
+            if not created:
+                return self.operations.result(job)
+        else:
+            job = await self.db.create_agent_job(job)
         try:
             self.jm.poke()
         except Exception:  # noqa: BLE001
             pass
-        return {
+        resultado: dict[str, Any] = {
             "ok": True,
             "job_id": str(job.id),
+            "operation_id": str(job.operation_id) if job.operation_id else None,
             "title": title,
             "session": session,
             "status": "queued",
+            "delivery_contract_notes": contract_notes,
+            "delivery_phrase": "🌐 " + contract.phrase() + " · navegador interno",
             "note": "Tarefa de browser enfileirada. Avise o usuário que você avisará quando terminar.",
         }
+        if aviso_sessao:
+            resultado["aviso_sessao"] = aviso_sessao
+        return resultado
 
     # ------------------------------------------------------------------
     # Navegador local (docs/browser-local-plan.md)
@@ -654,10 +837,20 @@ class JobToolExecutor:
         settings = get_settings()
         local_on = bool(getattr(settings, "browser_local_enabled", False))
 
+        # O destino pedido pelo usuário precede a sugestão do modelo, o IP
+        # preferido e a aba de outra conversa. "Interno" não é headless no Mac.
+        modo_pedido, motivo_pedido = await self._modo_da_sessao()
+        if modo_pedido == "servidor":
+            if self._is_media_playback(args):
+                return _NO_SERVER_PLAYBACK
+            self._motivo_do_portao = motivo_pedido
+            return "browser_task"
+
         # Play: ou vai para a tela dele, ou não vai — e aí quem toca é a skill
         # de música, não o navegador.
         if self._is_media_playback(args):
             if local_on and self.device_id:
+                self._motivo_do_portao = "tocar mídia só existe onde há tela e som"
                 if name != "browser_local_task":
                     logger.info(
                         "[browser-gate] promovido para browser_local_task "
@@ -709,11 +902,13 @@ class JobToolExecutor:
             )
             return "browser_task"
         if asked and name == "browser_task":
+            self._motivo_do_portao = "ele pediu o navegador dele nesta mensagem"
             logger.info("[browser-gate] promovido para browser_local_task (pediu o navegador dele)")
             return "browser_local_task"
         if name == "browser_task" and self.device_id:
             modo, motivo_modo = await self._modo_da_sessao()
             if modo == "janela":
+                self._motivo_do_portao = motivo_modo
                 logger.info(
                     "[browser-gate] promovido para browser_local_task "
                     "(a conversa trabalha no navegador dele, com janela: %s)",
@@ -721,6 +916,13 @@ class JobToolExecutor:
                 )
                 return "browser_local_task"
         if name == "browser_task" and self.device_id and await self._inherits_local():
+            if await self._plano_b_neste_pedido():
+                logger.info(
+                    "[browser-gate] mantido no servidor: a tarefa local deste pedido "
+                    "falhou, este é o plano B"
+                )
+                return name
+            self._motivo_do_portao = "continua a tarefa local recente desta conversa"
             logger.info(
                 "[browser-gate] promovido para browser_local_task "
                 "(continuação de tarefa local desta conversa)"
@@ -773,6 +975,61 @@ class JobToolExecutor:
             if created is None or created >= cutoff:
                 return True
         return False
+
+    async def _plano_b_neste_pedido(self) -> bool:
+        """A tarefa local mais recente falhou DENTRO do pedido em andamento?
+
+        Aí ``browser_task`` é outra tentativa, não continuação: não há aba a
+        preservar. Na sessão 7df0763a as três idas ao servidor foram promovidas
+        de volta para a máquina que acabara de falhar. Se o Daniel falou depois
+        da falha ("dá pra continuar"), a herança volta a valer. Nunca levanta.
+        """
+        if self.session_id is None or self.user_id is None:
+            return False
+        try:
+            recentes = await self.db.list_agent_jobs(self.user_id, limit=12)
+            locais = [
+                j for j in recentes or []
+                if j.kind == "browser_local" and j.session_id == self.session_id
+                and _sem_fuso(getattr(j, "created_at", None)) is not None
+            ]
+            if not locais:
+                return False
+            ultima = max(locais, key=lambda j: _sem_fuso(j.created_at))
+            if ultima.status != "failed":
+                return False
+            msgs = await self.db.fetch_session_messages(
+                self.session_id, limit=_FALAS_LOOKBACK, roles=["user"]
+            )
+        except Exception as exc:  # noqa: BLE001 — sem histórico, a herança de sempre
+            logger.warning("[browser-gate] não sei se é plano B: %s", exc)
+            return False
+        dele = [
+            _sem_fuso(getattr(m, "created_at", None))
+            for m in msgs or []
+            if not _fala_do_sistema(
+                str(getattr(m, "content", "") or ""), getattr(m, "extra_metadata", None)
+            )
+        ]
+        dele = [d for d in dele if d is not None]
+        return bool(dele) and _sem_fuso(ultima.created_at) >= max(dele)
+
+    async def _tem_login_guardado(self, hosts: set[str]) -> bool:
+        """O cofre tem login para algum destes sites? (a tarefa entra sozinha)."""
+        return bool(await self._login_labels_do_site(hosts))
+
+    async def _login_labels_do_site(self, hosts: set[str]) -> list[str]:
+        """Metadados de login do alvo; não decifra nem escolhe entre contas."""
+        if self.credential_store is None or not hosts:
+            return []
+        try:
+            infos = await self.credential_store.list()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[browser-local] cofre indisponível: %s", exc)
+            return []
+        return list(dict.fromkeys(str(i.label) for i in infos
+            if i.kind in TIPOS_DE_LOGIN
+            and any(host_casa(h, str((i.fields or {}).get("domain") or "")) for h in hosts)))
 
     async def _falas_do_daniel(self) -> str:
         """As últimas falas do Daniel nesta conversa, em ordem, nas palavras dele.
@@ -859,10 +1116,12 @@ class JobToolExecutor:
         ciclo, ``user_message`` é a ordem que o Neo sintetizou — por isso a fala
         do sistema é pulada). Nunca levanta: sem banco, sem escolha.
         """
-        from core.browser_local.gate import headless_requested, local_browser_requested
+        from core.browser_local.gate import headless_requested, local_browser_requested, server_browser_requested
 
         atual = (self.user_message or "").strip()
         if atual and not _fala_do_sistema(atual, None):
+            if server_browser_requested(atual):
+                return "servidor", "ele pediu o navegador interno do servidor nesta mensagem"
             if headless_requested(atual):
                 return "sem_janela", "ele pediu sem janela nesta mensagem"
             if local_browser_requested(atual):
@@ -887,10 +1146,17 @@ class JobToolExecutor:
                 texto, getattr(msg, "extra_metadata", None)
             ):
                 continue
-            if headless_requested(texto):
+            if server_browser_requested(texto):
+                sinais.append((quando, "servidor", "ele pediu o navegador interno do servidor nesta conversa"))
+            elif headless_requested(texto):
                 sinais.append((quando, "sem_janela", f'ele pediu sem janela: "{texto[:60]}"'))
             elif local_browser_requested(texto):
                 sinais.append((quando, "janela", f'ele pediu o navegador dele: "{texto[:60]}"'))
+        # Uma escolha explícita dele não pode perder para uma janela aberta
+        # pelo código ou pelo modelo depois dessa fala.
+        if sinais and max(sinais, key=lambda sinal: sinal[0])[1] == "servidor":
+            _, modo, motivo = max(sinais, key=lambda sinal: sinal[0])
+            return modo, motivo
         if self.user_id is not None:
             try:
                 jobs = await self.db.list_agent_jobs(self.user_id, limit=cfg.tarefas_lidas)
@@ -915,7 +1181,7 @@ class JobToolExecutor:
         """O trabalho NESTE site está no navegador dele? Devolve o motivo.
 
         O headless é outro navegador: não tem o login dele, nem a aba em que ele
-        está, nem o que ele acabou de fazer na página. Na sessão cb41834a (Portal)
+        está, nem o que ele acabou de fazer na página. Na sessão cb41834a
         três de cinco tarefas foram para lá porque a mensagem não dizia "no meu
         navegador". Na 7bc7caa1 (Google Forms do AppDemo), o formulário tinha sido
         preenchido até a página 8 no Edge dele, em OUTRA conversa, quatro horas
@@ -971,7 +1237,12 @@ class JobToolExecutor:
             onde = "desta conversa" if mesma else "de outra conversa"
             if aba > 0:
                 return f"a última tarefa {onde} em {site} foi no navegador dele"
-            if _URL_DE_LOGIN.search(url) or "login" in str(getattr(job, "result_summary", "") or "").lower():
+            parou_no_login = bool(_URL_DE_LOGIN.search(url)) or "login" in str(
+                getattr(job, "result_summary", "") or ""
+            ).lower()
+            # Com login no cofre, parar no login não pede a tela dele: a tarefa
+            # sem janela entra sozinha.
+            if parou_no_login and not await self._tem_login_guardado(hosts):
                 return f"o navegador sem janela parou no login de {site}"
             if getattr(job, "status", None) != "completed":
                 # Sem janela que falhou ou foi cancelada não prova que o modo sem
@@ -1016,6 +1287,74 @@ class JobToolExecutor:
             elif " ".join(str(spec.get("task") or "").lower().split()) == alvo:
                 return job
         return None
+
+    async def _sessao_do_navegador(self, pedida: Any) -> "tuple[str, AgentJob | None, str | None]":
+        """Em que sessão (perfil) do navegador do SERVIDOR a tarefa roda. Quem decide é o código.
+
+        O nome vem do modelo e vira um diretório de perfil no container. Um nome
+        que ninguém conhece abre um Chromium NOVO, sem login, sem a página onde a
+        tarefa anterior parou e sem a credencial. Na sessão 5f497ad4 (28/11),
+        para "detalha as tarefas", o cérebro mandou o job_id da leitura anterior
+        como ``session``: a tarefa caiu numa aba vazia e falhou. Das 71 tarefas
+        de prod até então, o único nome fora do padrão foi esse engano.
+
+        Devolve ``(sessão, tarefa_apontada, aviso)``:
+        - vazio ou o padrão → o padrão;
+        - id (inteiro ou o começo) de uma tarefa de navegador deste usuário → a
+          sessão DAQUELA tarefa, que volta em ``tarefa_apontada`` para herdar o login;
+        - nome que uma tarefa deste usuário já usou → ele;
+        - nome novo que ele pediu como sessão ("sessão trabalho") → ele;
+        - qualquer outro → o padrão, e ``aviso`` diz o que foi trocado.
+
+        Nunca levanta: sem banco, o que não for o padrão nem pedido vira o padrão.
+        """
+        from shared.ajustes import ajustes
+        from shared.config import get_settings
+
+        padrao = _nome_de_sessao(get_settings().browser_default_session) or "user-default"
+        nome = _nome_de_sessao(pedida)
+        if not nome or nome == padrao:
+            return padrao, None, None
+        tarefas: list[Any] = []
+        if self.user_id is not None and self.db is not None:
+            try:
+                tarefas = list(
+                    await self.db.list_agent_jobs(
+                        self.user_id, kind="browser", limit=ajustes().navegador.servidor.sessoes_lidas
+                    )
+                    or []
+                )
+            except Exception as exc:  # noqa: BLE001 — sem histórico, só o pedido explícito vale
+                logger.warning("[browser] não consegui ler as sessões já usadas: %s", exc)
+
+        def _sessao_de(job: Any) -> str:
+            return _nome_de_sessao((getattr(job, "spec_json", None) or {}).get("session")) or padrao
+
+        if _ID_DE_TAREFA_RE.fullmatch(nome):
+            alvo = nome.lower().replace("-", "")
+            for job in tarefas:
+                if str(getattr(job, "id", "")).lower().replace("-", "").startswith(alvo):
+                    sessao = _sessao_de(job)
+                    logger.info("[browser] session=%r é o id da tarefa %s → sessão %r", nome, job.id, sessao)
+                    return sessao, job, None
+            logger.warning("[browser] session=%r parece id e não é de tarefa nenhuma → %r", nome, padrao)
+            return padrao, None, (
+                f"'{nome}' não é nome de sessão de navegador (parece um id); rodei na sessão "
+                f"persistente '{padrao}', onde ficam os logins e a página da última tarefa."
+            )
+        if any(_sessao_de(job) == nome for job in tarefas):
+            return nome, None, None
+        # "sessão trabalho-faculdade" vale escrito com hífen, sublinhado ou espaço.
+        corpo = "".join("[-_ ]" if c in "-_" else re.escape(c) for c in nome)
+        padrao_do_pedido = re.compile(_PEDIDO_DE_SESSAO_RE.replace("{nome}", corpo), re.IGNORECASE)
+        if any(padrao_do_pedido.search(fala) for fala in await self._falas_lista()):
+            logger.info("[browser] sessão nova %r pedida pelo usuário", nome)
+            return nome, None, None
+        logger.warning("[browser] session=%r não existe e não foi pedida → %r", nome, padrao)
+        return padrao, None, (
+            f"a sessão '{nome}' não existe e o usuário não pediu um contexto separado; rodei na "
+            f"sessão persistente '{padrao}', onde ficam os logins e a página da última tarefa."
+        )
 
     def _tarefa_viva(self, job_id: Any = None) -> Any:
         """A caixa de entrada da tarefa de navegador VIVA deste turno, ou None.
@@ -1087,6 +1426,24 @@ class JobToolExecutor:
             return job
         return None
 
+    def _texto_em_arquivo(self, args: dict[str, Any], contract: Any, task: str) -> tuple[Any, str]:
+        """``(contrato, formato)``: o pedido é gravar o texto lido num arquivo?
+
+        O navegador só baixa o que a página oferece. Com o contrato de download,
+        o agente lia tudo e desistia por não saber gravar (job 76e9ae23).
+        """
+        from core.jobs.texto_em_arquivo import contrato_sem_download, formato_pedido
+
+        fala = self.user_message or ""
+        formato = formato_pedido(
+            args.get("delivery_contract"), contract,
+            pedido="" if _fala_do_sistema(fala, None) else fala, task=task,
+        )
+        if not formato:
+            return contract, ""
+        logger.info("[browser] o texto lido vira um .%s gravado pelo código (contrato era %s)", formato, contract.tipo)
+        return contrato_sem_download(contract), formato
+
     async def _retomada(self, job_id: Any) -> dict[str, Any] | None:
         """Recria a tarefa que parou para perguntar. ``None`` = não é retomada.
 
@@ -1128,6 +1485,7 @@ class JobToolExecutor:
             "pedido": antigo.get("pedido"),
             "falas": antigo.get("falas"),
             "autoridade": antigo.get("autoridade"),
+            "texto_em_arquivo": antigo.get("texto_em_arquivo"),
         }
         # Parou para o Daniel CONFERIR o formulário: o que ele viu é o que vai.
         # Sem isto a retomada consultaria a memória de novo, e uma segunda
@@ -1264,6 +1622,63 @@ class JobToolExecutor:
             "note": "Continuando de onde parou, na mesma aba, com o que o Daniel liberou.",
         }
 
+    async def _rotulos_do_cofre(self, labels: list[str]) -> tuple[list[str], dict | None]:
+        """Os rótulos como estão no cofre, ou a recusa com a lista (antes de gastar a tarefa).
+
+        Na sessão aa812a4d o cérebro pediu `campus-aurora` e o cofre tinha
+        `campus aurora`: a tarefa rodou sem login e sem o endereço do site.
+        """
+        if not labels or self.credential_store is None:
+            return labels, None
+        try:
+            infos = await self.credential_store.list()
+        except Exception as exc:  # noqa: BLE001 — sem cofre, o runner explica no fim
+            logger.warning("[browser] cofre indisponível para conferir os rótulos: %s", exc)
+            return labels, None
+        certos: list[str] = []
+        for pedido in labels:
+            achada, candidatos = achar(pedido, infos)
+            if achada is not None:
+                if achada.label != pedido:
+                    logger.info("[browser] credencial %r → %r", pedido, achada.label)
+                certos.append(achada.label)
+                continue
+            existentes = candidatos or [i.label for i in infos][:12]
+            return labels, {
+                "ok": False,
+                "error": (
+                    f"Não despachei: não existe credencial '{pedido}' no cofre"
+                    + (" (mais de uma serve)" if candidatos else "")
+                    + f". Rótulos que existem: {', '.join(existentes) or '(nenhum)'}. "
+                    "Chame de novo com o rótulo exato."
+                ),
+            }
+        return certos, None
+
+    async def _sem_login_escrito(self, args: dict[str, Any], marcador) -> dict[str, Any]:
+        """O usuário de um login guardado sai do texto da tarefa, em vez de barrá-la.
+
+        Num portal em que o usuário é o CPF, a trava de dado literal recusava a
+        tarefa inteira por causa do próprio login (sessão bb009a8f). O login
+        entra pelo cofre, na hora de digitar.
+        """
+        if self.credential_store is None:
+            return args
+        try:
+            infos = await self.credential_store.list()
+        except Exception as exc:  # noqa: BLE001 — sem lista, a trava segue como antes
+            logger.warning("[browser] cofre indisponível para conferir a tarefa: %s", exc)
+            return args
+        saida = dict(args)
+        for chave in ("task", "context"):
+            texto, trocados = sem_logins_escritos(str(args.get(chave) or ""), infos, marcador)
+            if trocados:
+                saida[chave] = texto
+                logger.info(
+                    "[browser] usuário de «%s» saiu do texto da tarefa (%s)", trocados[0], chave
+                )
+        return saida
+
     @staticmethod
     def _recusar_dado_literal(
         task: str, context: str = "", start_url: str = ""
@@ -1359,6 +1774,10 @@ class JobToolExecutor:
         """Cria agent_job(kind=browser_local) — o navegador do próprio usuário."""
         from shared.config import get_settings
 
+        if self.operations is not None:
+            existing = await self.operations.existing()
+            if existing is not None:
+                return self.operations.result(existing)
         settings = get_settings()
         if not getattr(settings, "browser_local_enabled", False):
             return {"ok": False, "error": "o navegador local está desligado na config."}
@@ -1451,6 +1870,7 @@ class JobToolExecutor:
         if retomada is not None:
             return retomada
 
+        args = await self._sem_login_escrito(args, lambda info: f"«cofre:{info.label}»")
         task = str(args.get("task") or "").strip()
         if not task:
             return {"ok": False, "error": "task vazia: a tarefa vai no parâmetro `task`, por extenso."}
@@ -1499,12 +1919,15 @@ class JobToolExecutor:
         #   2. o `visible` do cérebro;
         #   3. onde está o trabalho neste site (`_trabalho_no_navegador_dele`).
         modo, motivo_modo = await self._modo_da_sessao()
+        janela_por = ""
         if modo == "sem_janela":
             headless = True
         elif modo == "janela":
             headless = False
+            janela_por = "conversa"
         elif args.get("visible"):
             headless = False
+            janela_por = "cerebro"
             motivo_modo = "o cérebro pediu com janela"
         else:
             headless = True
@@ -1514,6 +1937,7 @@ class JobToolExecutor:
             )
             if motivo_site:
                 headless = False
+                janela_por = "site"
                 motivo_modo = motivo_site
         logger.info(
             "[browser-local] %s: %s",
@@ -1529,6 +1953,21 @@ class JobToolExecutor:
             "device_id": alvo_id,
             "headless": headless,
         }
+        from core.entrega.contrato import normalize_contract, preserve_task_instructions
+        from shared.ajustes import ajustes
+
+        contract, contract_notes = normalize_contract(
+            args.get("delivery_contract"), start_url=str(args.get("start_url") or ""),
+            limpar_restricoes=ajustes().entrega.limpar_restricoes,
+        )
+        contract, formato = self._texto_em_arquivo(args, contract, task)
+        if formato:
+            spec["texto_em_arquivo"] = formato
+        spec["task"] = preserve_task_instructions(task, args.get("delivery_contract"))
+        spec["delivery_contract"] = contract.model_dump()
+        spec["delivery_contract_notes"] = contract_notes
+        if janela_por:
+            spec["janela_por"] = janela_por
         if provider:
             spec["surface_provider"] = provider
         # Quem pediu, gravado AGORA: o job roda fora do turno, e se ele parar num
@@ -1597,6 +2036,9 @@ class JobToolExecutor:
         then = str(args.get("then") or "").strip()
         if then:
             spec["then"] = then[:4000]
+            from core.jobs.manager import guardar_pedido_da_continuacao
+
+            guardar_pedido_da_continuacao(spec, self.user_message)
         try:
             spec["max_steps"] = max(3, min(int(args.get("max_steps") or settings.browser_local_max_steps), 60))
         except (TypeError, ValueError):
@@ -1670,10 +2112,16 @@ class JobToolExecutor:
             kind="browser_local",
             title=title,
             spec_json=spec,
+            progress_note=contract.phrase(),
             status="queued",
             notify_policy="chat",
         )
-        job = await self.db.create_agent_job(job)
+        if self.operations is not None:
+            job, created = await self.operations.create(job)
+            if not created:
+                return self.operations.result(job)
+        else:
+            job = await self.db.create_agent_job(job)
         try:
             self.jm.poke()
         except Exception:  # noqa: BLE001
@@ -1716,6 +2164,9 @@ class JobToolExecutor:
             "title": title,
             "status": "queued",
             "janela": not headless,
+            "operation_id": str(job.operation_id) if job.operation_id else None,
+            "delivery_contract_notes": contract_notes,
+            "delivery_phrase": "🌐 " + contract.phrase() + (" · sem janela" if headless else " · com janela"),
             "note": nota,
         }
 
@@ -1736,8 +2187,7 @@ class JobToolExecutor:
                 "ok": False,
                 "error": "o File Store está desligado — sem ele não dá para exibir o print no chat.",
             }
-        session = str(args.get("session") or settings.browser_default_session).strip()
-        session = "".join(c for c in session if c.isalnum() or c in "-_")[:64] or "user-default"
+        session, _, aviso_sessao = await self._sessao_do_navegador(args.get("session"))
 
         import httpx
 
@@ -1771,7 +2221,7 @@ class JobToolExecutor:
         markers = image_markers(images)
         if not markers:
             return {"ok": False, "error": "o print saiu mas não consegui guardá-lo para exibir."}
-        return {
+        resultado: dict[str, Any] = {
             "ok": True,
             "session": session,
             "current_url": payload.get("current_url"),
@@ -1788,83 +2238,9 @@ class JobToolExecutor:
                 )
             ),
         }
-
-    async def _deep_research(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Cria agent_job(kind=research) + research_task(queued) e volta na hora."""
-        from shared.config import get_settings
-
-        settings = get_settings()
-        if not settings.research_enabled or not settings.web_search_enabled:
-            return {"ok": False, "error": "deep_research está desligado na config."}
-
-        topic = str(args.get("topic") or "").strip()
-        if not topic:
-            return {"ok": False, "error": "topic vazio."}
-        instructions = str(args.get("instructions") or "").strip() or None
-        depth = str(args.get("depth") or "standard").strip()
-        if depth not in ("quick", "standard", "deep"):
-            depth = "standard"
-
-        from core.research.budgets import budget_for
-        from db.models.research_task import ResearchTask
-
-        budget = budget_for(depth)
-        title = f"Pesquisa: {topic[:200]}"
-        job = AgentJob(
-            user_id=self.user_id,
-            session_id=self.session_id,
-            kind="research",
-            title=title,
-            spec_json={"topic": topic, "depth": depth},
-            status="queued",
-            notify_policy="chat",
-        )
-        job = await self.db.create_agent_job(job)
-        try:
-            task = ResearchTask(
-                job_id=job.id,
-                user_id=self.user_id,
-                session_id=self.session_id,
-                topic=topic,
-                instructions=instructions,
-                depth=depth,
-                status="queued",
-                model=settings.research_model,
-            )
-            task = await self.db.create_research_task(task)
-        except Exception as e:  # noqa: BLE001 — sem a task o job não tem o que rodar
-            await self.db.update_agent_job(
-                job.id,
-                status="failed",
-                finished_at=datetime.utcnow(),
-                result_summary=f"Falha ao criar a research_task: {e}",
-                notified_at=datetime.utcnow(),
-            )
-            return {"ok": False, "error": f"não consegui criar a pesquisa: {e}"}
-
-        # Amarra o job à task (o runner carrega por job_id; o id aqui é p/ debug).
-        try:
-            await self.db.update_agent_job(
-                job.id, spec_json={**(job.spec_json or {}), "research_task_id": str(task.id)}
-            )
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            self.jm.poke()
-        except Exception:  # noqa: BLE001
-            pass
-        eta = {"quick": "~3 minutos", "standard": "~10 minutos", "deep": "~25 minutos"}[depth]
-        return {
-            "ok": True,
-            "job_id": str(job.id),
-            "research_id": str(task.id),
-            "depth": depth,
-            "eta_hint": eta,
-            "note": (
-                "Pesquisa em background iniciada. Avise o usuário que você trará o "
-                f"relatório quando terminar ({eta}); NÃO fique esperando."
-            ),
-        }
+        if aviso_sessao:
+            resultado["aviso_sessao"] = aviso_sessao
+        return resultado
 
     async def _deep_read(self, args: dict[str, Any]) -> dict[str, Any]:
         """Leitura delegada — as conferências moram em ``core/jobs/deep_read_tool.py``."""
@@ -1925,6 +2301,28 @@ class JobToolExecutor:
         except Exception:  # noqa: BLE001
             return None
         return next((j for j in ativos if j.kind == "claude_code"), None)
+
+    async def _dispatch_claude(self, name, args, tool_call_id):
+        from core.crew import legacy
+        from shared.ajustes import ajustes
+
+        cfg = ajustes()
+        turn = self.operations.operation_id if self.operations else None
+        if self._claude_ligado():
+            if name == "claude_task":
+                proposed = await legacy.propose_task(self.db, cfg, self.user_id, turn, tool_call_id, args)
+            else:
+                proposed = await legacy.propose_continuation(
+                    self.db, cfg, self.user_id, turn, tool_call_id, args, via_session=name == "claude_enviar",
+                )
+            if proposed is not None:
+                return proposed
+        executor = {
+            "claude_task": self._claude_task,
+            "claude_reply": self._claude_reply,
+            "claude_enviar": self._claude_enviar,
+        }[name]
+        return await executor(args)
 
     async def _claude_task(self, args: dict[str, Any]) -> dict[str, Any]:
         """Enfileira a tarefa e volta na hora. A saúde do Mac é conferida AGORA:
@@ -1999,6 +2397,9 @@ class JobToolExecutor:
         then = str(args.get("then") or "").strip()
         if then:
             spec["then"] = then
+            from core.jobs.manager import guardar_pedido_da_continuacao
+
+            guardar_pedido_da_continuacao(spec, self.user_message)
         job = AgentJob(
             user_id=self.user_id,
             session_id=self.session_id,
@@ -2026,6 +2427,239 @@ class JobToolExecutor:
             ),
         }
 
+    async def _chamado_abrir(self, args: dict[str, Any]) -> dict[str, Any]:
+        """O Daniel aprovou a correção de um chamado: põe o coder para trabalhar.
+
+        O que o modelo passa é só o id; a issue e o pedido ao coder saem da ficha
+        gravada, por código (core/suporte/abrir.py). O portão já barrou turno
+        contaminado, de agenda e de fora.
+        """
+        if not self._claude_ligado():
+            return {"ok": False, "error": "o Claude Code integrado está desligado no neo-panel (Configurações → Claude Code)."}
+        from core.suporte.abrir import (
+            AberturaRecusada, dica_dos_esperando, escolher_chamado, meta_depois_de_abrir, preparar,
+        )
+        from shared.ajustes import ajustes
+
+        cfg = ajustes().suporte
+        try:
+            chamados = await self.db.list_agent_jobs(None, kind="chamado", limit=50)
+            chamado = escolher_chamado(chamados, str(args.get("chamado") or ""))
+        except AberturaRecusada as exc:
+            return {"ok": False, "error": str(exc)}
+        if not str(cfg.coder_pasta or "").strip():
+            return {"ok": False, "error": "`[suporte] coder_pasta` não está configurada no neo.toml."}
+        device_id, motivo = await self._mac_do_claude()
+        if not device_id:
+            return {"ok": False, "error": motivo}
+
+        from core.claude_code import CorpoLocal
+        from core.notifications.device_control import get_device_control_broadcaster
+
+        saude = await CorpoLocal(get_device_control_broadcaster(), device_id).saude(pasta=cfg.coder_pasta)
+        if not saude.ok:
+            return {"ok": False, "error": saude.motivo}
+        if saude.pasta_ok is False:
+            return {
+                "ok": False,
+                "error": (
+                    f"a cópia do coder ('{cfg.coder_pasta}') não serve no Mac ({saude.pasta_motivo or 'não existe'}). "
+                    "Diga ao Daniel: ela precisa ser um clone do repositório, com as dependências instaladas."
+                ),
+            }
+        em_curso = await self._claude_em_curso()
+        if em_curso is not None:
+            return {
+                "ok": False,
+                "error": (
+                    f"já existe uma tarefa do Claude em andamento ({str(em_curso.id)[:8]}): uma por vez. "
+                    "Espere ela terminar ou cancele (job_cancel) antes de abrir a correção."
+                ),
+            }
+        try:
+            preparo = preparar(chamado, cfg=cfg, device_id=device_id, autoridade=_autoridade_do_turno())
+        except AberturaRecusada as exc:
+            return {"ok": False, "error": str(exc) + dica_dos_esperando(chamados)}
+
+        job = AgentJob(
+            user_id=self.user_id,
+            session_id=self.session_id,
+            kind="claude_code",
+            title=f"Coder do chamado: {preparo.titulo[:150]}",
+            spec_json=preparo.spec_do_coder,
+            status="queued",
+            notify_policy="chat",
+        )
+        job = await self.db.create_agent_job(job)
+        try:
+            await self.db.update_agent_job(
+                chamado.id, extra_metadata=meta_depois_de_abrir(chamado, str(job.id)), progress_note="codando"
+            )
+        except Exception as exc:  # noqa: BLE001 — o coder já está na fila; o registro é conveniência
+            logger.warning("[suporte] o estado do chamado %s não gravou: %s", chamado.id, exc)
+        try:
+            self.jm.poke()
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "ok": True,
+            "job_id": str(job.id),
+            "chamado": str(chamado.id)[:8],
+            "issue": preparo.titulo,
+            "corpo": "Mac do Daniel",
+            "note": (
+                "Coder NA FILA no Mac do Daniel — ainda NÃO começou. Na primeira vez o Mac mostra um "
+                "pedido de confirmação e ele só começa quando o Daniel permitir. Ele publica a issue, "
+                "corrige, roda os testes e abre o PR; o merge continua sendo do Daniel. Diga isso (sem "
+                "afirmar que já funcionou) e que você traz o PR; NÃO fique esperando. Este é um chamado "
+                "NOVO: não o compare com chamados, PRs ou conversas anteriores e não diga que o problema "
+                "'já foi resolvido antes', a menos que o Daniel pergunte."
+            ),
+        }
+
+    async def _chamado_listar(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Os chamados e o status de cada um (só leitura; core/suporte/painel.py)."""
+        from core.suporte.painel import listar
+
+        abertos = args.get("abertos")
+        abertos = True if abertos is None else str(abertos).strip().lower() not in ("false", "0", "nao", "não")
+        try:
+            chamados = await listar(self.db, limite=10, abertos=abertos)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"não consegui ler os chamados: {exc}"}
+        if not chamados:
+            return {"ok": True, "chamados": [], "nota": "Nenhum chamado " + ("aberto." if abertos else "registrado.")}
+        return {"ok": True, "chamados": chamados, "esperando_o_daniel": sum(1 for c in chamados if c["espera_o_daniel"])}
+
+    async def _chamado_revisar(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Revisão nova do PR de um chamado, pedida pelo Daniel (core/suporte/revisao.py)."""
+        from core.suporte.ciclo import _revisao_ligada
+        from core.suporte.revisao import RevisaoRecusada, escolher_para_revisar, pedir_revisao
+
+        if not _revisao_ligada(None):
+            return {"ok": False, "error": "a revisão do PR está desligada (falta `[suporte] github_credencial` ou a lista de revisores no neo.toml)."}
+        try:
+            chamados = await self.db.list_agent_jobs(None, kind="chamado", limit=50)
+            chamado = escolher_para_revisar(chamados, str(args.get("chamado") or ""))
+            meta, job = pedir_revisao(chamado)
+        except RevisaoRecusada as exc:
+            return {"ok": False, "error": str(exc)}
+        # Coder ainda ajustando: revisar agora leria o PR no meio da edição dele.
+        coder_id = str(dict((chamado.extra_metadata or {}).get("chamado") or {}).get("coder_job_id") or "")
+        if coder_id:
+            try:
+                coder = await self.db.get_agent_job(UUID(coder_id))
+            except Exception:  # noqa: BLE001
+                coder = None
+            if coder is not None and coder.status in ("queued", "running"):
+                return {"ok": False, "error": (
+                    f"o coder ainda está ajustando o PR (tarefa {str(coder.id)[:8]}, {coder.status}); "
+                    "a revisão nova sai sozinha quando ele terminar."
+                )}
+        await self.db.update_agent_job(chamado.id, extra_metadata=meta, progress_note=meta["chamado"]["estado"])
+        try:
+            await self.db.create_agent_job(job)
+        except Exception as exc:  # noqa: BLE001 — sem o job, o chamado não pode ficar em `revisando`
+            info = dict((chamado.extra_metadata or {}).get("chamado") or {})
+            await self.db.update_agent_job(chamado.id, extra_metadata=chamado.extra_metadata, progress_note=info.get("estado"))
+            return {"ok": False, "error": f"não consegui enfileirar a revisão: {exc}"}
+        return {
+            "ok": True,
+            "job_id": str(job.id),
+            "chamado": str(chamado.id)[:8],
+            "pr": meta["chamado"].get("pr_url"),
+            "nota": "Revisão enfileirada; o resultado chega no chat sozinho em cerca de um minuto. Diga isso em uma frase.",
+        }
+
+    async def _chamado_ajustar(self, args: dict[str, Any]) -> dict[str, Any]:
+        """"Ajusta mesmo assim" (G8) ou "deixa": a decisão do Daniel depois do teto de voltas."""
+        from core.suporte import estados
+        from core.suporte.ajuste import AjusteRecusado, ajustar_a_pedido
+        from datetime import datetime as _dt
+        from shared.ajustes import ajustes
+
+        try:
+            chamados = await self.db.list_agent_jobs(None, kind="chamado", limit=50)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"não consegui ler os chamados: {exc}"}
+        ref = str(args.get("chamado") or "").strip().lower()
+        esperando = [
+            c for c in chamados
+            if dict((c.extra_metadata or {}).get("chamado") or {}).get("estado") == estados.AGUARDANDO_DANIEL
+            and (not ref or str(c.id).lower().startswith(ref))
+        ]
+        if not esperando:
+            return {"ok": False, "error": "nenhum chamado espera a decisão de ajustar ou deixar."}
+        if len(esperando) > 1:
+            return {"ok": False, "error": f"há {len(esperando)} chamados esperando; passe o id ({', '.join(str(c.id)[:8] for c in esperando[:5])})."}
+        chamado = esperando[0]
+        info = dict((chamado.extra_metadata or {}).get("chamado") or {})
+        if args.get("deixar") in (True, "true", "True", "sim"):
+            novo = estados.avancar(estados.AGUARDANDO_DANIEL, "daniel_encerrou").estado
+            quando = _dt.utcnow().isoformat(timespec="seconds")
+            meta = dict(chamado.extra_metadata or {})
+            meta["chamado"] = {**info, "estado": novo, "historico": list(info.get("historico") or []) + [{"estado": novo, "quando": quando}]}
+            await self.db.update_agent_job(chamado.id, extra_metadata=meta, progress_note=novo)
+            return {"ok": True, "chamado": str(chamado.id)[:8], "estado": novo,
+                    "nota": "Chamado encerrado sem mexer no PR e sem e-mail à equipe. Diga isso em uma frase."}
+        try:
+            meta = await ajustar_a_pedido(self.db, chamado, max_voltas=ajustes().suporte.max_voltas_revisao)
+        except (AjusteRecusado, estados.TransicaoInvalida) as exc:
+            return {"ok": False, "error": str(exc)}
+        await self.db.update_agent_job(chamado.id, extra_metadata=meta, progress_note=meta["chamado"]["estado"])
+        return {"ok": True, "chamado": str(chamado.id)[:8], "estado": meta["chamado"]["estado"],
+                "nota": "Os apontamentos foram ao coder (mesma sessão e branch); a revisão nova sai sozinha quando ele terminar. Diga isso em uma frase."}
+
+    async def _chamado_fechar(self, args: dict[str, Any]) -> dict[str, Any]:
+        """O Daniel deu o chamado por resolvido (ou mandou a resposta ao suporte).
+
+        O e-mail à equipe é montado e enviado por código (core/suporte/fechar.py): o
+        modelo só passa o id. Só depois de sair o chamado vai a `resolvido`/`encerrado`.
+        """
+        from core.suporte.fechar import (
+            FechamentoRecusado, encerrar_sem_email, escolher_chamado, meta_depois_de_fechar, montar_email,
+        )
+
+        if args.get("sem_email") in (True, "true", "True", "sim"):
+            try:
+                chamados = await self.db.list_agent_jobs(None, kind="chamado", limit=50)
+                chamado, meta = encerrar_sem_email(chamados, str(args.get("chamado") or ""))
+            except FechamentoRecusado as exc:
+                return {"ok": False, "error": str(exc)}
+            await self.db.update_agent_job(chamado.id, extra_metadata=meta, progress_note=meta["chamado"]["estado"])
+            return {"ok": True, "chamado": str(chamado.id)[:8], "estado": meta["chamado"]["estado"],
+                    "note": "Chamado encerrado SEM e-mail a ninguém. Diga isso em uma frase."}
+
+        enviar = getattr(self.jm, "chamado_enviar_equipe", None)
+        if enviar is None:
+            return {"ok": False, "error": "o envio ao suporte não está montado neste servidor."}
+        try:
+            chamados = await self.db.list_agent_jobs(None, kind="chamado", limit=50)
+            chamado = escolher_chamado(chamados, str(args.get("chamado") or ""))
+            assunto, corpo = montar_email(chamado)
+            enviado = await enviar(assunto, corpo)
+        except FechamentoRecusado as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 — SMTP/cofre: o chamado continua aberto
+            logger.warning("[suporte] aviso à equipe falhou: %s", exc)
+            return {"ok": False, "error": f"o e-mail à equipe não saiu ({type(exc).__name__}: {exc}). O chamado continua aberto."}
+        try:
+            meta = meta_depois_de_fechar(chamado, para=enviado["para"], message_id=enviado.get("message_id", ""))
+            await self.db.update_agent_job(chamado.id, extra_metadata=meta, progress_note=meta["chamado"]["estado"])
+        except Exception as exc:  # noqa: BLE001 — o e-mail JÁ saiu; só o registro falhou
+            logger.warning("[suporte] o fechamento do chamado %s não gravou: %s", chamado.id, exc)
+        return {
+            "ok": True,
+            "chamado": str(chamado.id)[:8],
+            "assunto": assunto,
+            "para": enviado["para"],
+            "note": (
+                "O e-mail SAIU para a EQUIPE de suporte (não para o cliente), escrito pelo sistema. "
+                "Diga isso em uma frase, com o assunto. Não reescreva nem reenvie o e-mail e não "
+                "prometa nada ao cliente: reembolso é decisão do suporte (R5)."
+            ),
+        }
+
     async def _claude_reply(self, args: dict[str, Any]) -> dict[str, Any]:
         """Rodando: a mensagem entra na fila do job. Parado esperando: nasce a
         continuação, pela MESMA sessão do Claude (mesmo padrão da retomada do
@@ -2042,6 +2676,21 @@ class JobToolExecutor:
             return {"ok": False, "error": "não achei essa tarefa do Claude."}
         interromper = bool(args.get("interromper"))
 
+        # O PERFIL DE UM PAPEL É FIXO (core/suporte/papeis.py). Uma recusa do coder quer
+        # dizer que o perfil não cobre aquela ação, e ampliá-lo é decisão do Daniel, não
+        # do cérebro: no 1º ensaio (21/11), numa continuação automática, o Neo mandou
+        # "permissão liberada" ao coder por conta própria. `liberar` vira nada, e o
+        # modelo é avisado de que nada foi liberado.
+        aviso_do_perfil = ""
+        papel = str((anterior.spec_json or {}).get("papel") or "")
+        if papel and args.get("liberar"):
+            args = {**args, "liberar": False}
+            aviso_do_perfil = (
+                f"NADA foi liberado: o perfil do {papel} é fixo e `liberar` não vale para ele. "
+                "Não diga ao coder que a permissão foi liberada. Se ele precisa de algo que o perfil "
+                "não cobre, conte ao Daniel: mudar o perfil é decisão dele."
+            )
+
         # A tarefa já seguiu numa continuação (ou num ajuste): o pedido vai para a
         # PONTA da cadeia, senão nasciam dois ramos da mesma sessão.
         if anterior.status not in ("queued", "running"):
@@ -2052,6 +2701,8 @@ class JobToolExecutor:
         if anterior.status in ("queued", "running"):
             meta = dict(anterior.extra_metadata or {})
             caixa = list(meta.get("claude_mensagens") or [])
+            if (anterior.spec_json or {}).get("papel"):
+                mensagem = _MARCA_DO_NEO + mensagem
             caixa.append({
                 "texto": mensagem[:4000],
                 "interromper": interromper,
@@ -2066,6 +2717,7 @@ class JobToolExecutor:
                     "Parei a rodada atual; a mensagem dele começa a próxima." if interromper
                     else "A mensagem entra quando a rodada atual terminar."
                 ),
+                **({"aviso": aviso_do_perfil} if aviso_do_perfil else {}),
             }
 
         claude = (anterior.extra_metadata or {}).get("claude") or {}
@@ -2101,7 +2753,11 @@ class JobToolExecutor:
                 regra = regra_de_permissao(Recusa(str(r.get("ferramenta") or ""), dict(r.get("entrada") or {})))
                 if regra and regra not in liberadas:
                     liberadas.append(regra)
-        if ajuste:
+        if papel:
+            # Num papel, quem fala aqui é o orquestrador, não o Daniel: o coder não pode
+            # tomar uma mensagem do Neo por uma decisão dele (ensaio de 21/11).
+            instrucao = _MARCA_DO_NEO + mensagem
+        elif ajuste:
             instrucao = (
                 f"Esta tarefa tinha terminado ({_ESTADO_DA_TAREFA.get(anterior.status, anterior.status)}). "
                 f"Agora o Daniel pede, pelo Neo: {mensagem}"
@@ -2159,6 +2815,7 @@ class JobToolExecutor:
                 "O Claude retoma a MESMA sessão, na mesma pasta, lembrando do que fez. "
                 if ajuste else "O Claude continua de onde parou, pela mesma sessão. "
             ) + "Avise e NÃO fique esperando.",
+            **({"aviso": aviso_do_perfil} if aviso_do_perfil else {}),
         }
 
     # ------------------------------------------------------------------
@@ -2236,6 +2893,199 @@ class JobToolExecutor:
             ),
         }
 
+    # ------------------------------------------------------------------
+    # Conversas do Daniel com o Claude Code e o Codex: listar e ler a última
+    # resposta final pelo ID (docs/progresso-na-retomada-plan.md, F3)
+    # ------------------------------------------------------------------
+
+    async def _agente_sessoes(self, args: dict[str, Any]) -> dict[str, Any]:
+        """As conversas de um provedor no Mac, enxutas para o cérebro escolher uma."""
+        provedor = str(args.get("provedor") or "").strip().lower()
+        if provedor not in _PROVEDORES:
+            return {"ok": False, "error": "provedor inválido: use claude ou codex."}
+        from shared.ajustes import ajustes
+
+        t = ajustes().trabalho
+        try:
+            horas = min(max(float(args.get("horas") or t.sessoes_recentes_horas), 1.0), 720.0)
+        except (TypeError, ValueError):
+            horas = t.sessoes_recentes_horas
+        device_id, motivo = await self._mac_do_claude()
+        if not device_id:
+            return {"ok": False, "error": motivo}
+        r, motivo = await self._pedir_ao_mac(
+            device_id,
+            "sessoes.listar",
+            {
+                "provedor": provedor,
+                "recentes_horas": horas,
+                # As tarefas do próprio Neo saem da lista do Claude aqui: pede uma folga.
+                "max": t.sessoes_max + 10,
+                "pedidos": 1,
+                "pedido_max": t.ficha_pedido,
+            },
+            timeout=30,
+        )
+        if r is None:
+            return {"ok": False, "error": motivo}
+        nome = _PROVEDORES[provedor]
+        sessoes = []
+        for s in r.get("sessoes") or []:
+            if s.get("tarefa_do_neo") or s.get("vazia"):
+                continue
+            ficha = {
+                "sessionId": s.get("sessionId"),
+                "titulo": s.get("titulo") or "(sem título)",
+                "onde": _ORIGEM_PT.get(str(s.get("origem") or ""), str(s.get("origem") or "")),
+                "usada": _ha_quanto(s.get("ultimo_uso_min")),
+                "pasta": s.get("pasta") or "",
+                "ultimo_pedido": s.get("ultimo_pedido") or "",
+            }
+            if s.get("estado"):
+                ficha["estado"] = _ESTADO_DA_SESSAO_PT.get(str(s["estado"]), str(s["estado"]))
+            elif s.get("turno_aberto"):
+                ficha["estado"] = "com um pedido sem resposta final"
+            sessoes.append(ficha)
+        sessoes = sessoes[: t.sessoes_max]
+        if not sessoes:
+            return {
+                "ok": True,
+                "provedor": provedor,
+                "sessoes": [],
+                "note": f"Nenhuma conversa do {nome} no Mac nas últimas {horas:g} h.",
+            }
+        return {
+            "ok": True,
+            "provedor": provedor,
+            "sessoes": sessoes,
+            "note": (
+                "Da usada por último para a mais antiga. Escolha pelo que ele disse (assunto, "
+                "'a de hoje', 'a última'); títulos iguais se distinguem pelo horário e pelo último "
+                "pedido. Se duas servem, pergunte citando título e horário. Depois: "
+                f"agente_resposta(provedor=\"{provedor}\", sessao=<sessionId>)."
+            ),
+        }
+
+    async def _sessao_parecida(
+        self, device_id: str, provedor: str, sessao: str
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        """O ID que o modelo mandou não existe no Mac: ``(o certo, as recentes)``.
+
+        O modelo copia mal um ID longo. Na sessão d9ff799e ele juntou o começo do ID
+        certo (``60fcc4e2-ded7-…``) com o fim do ID lido no turno anterior
+        (``…-8fd7-5945955e9e0a``). O começo é o que ele copia primeiro: uma única
+        conversa recente com o mesmo 1º bloco é a certa. Sem ela, nenhuma; a lista
+        volta para ele escolher de novo.
+        """
+        from shared.ajustes import ajustes
+
+        t = ajustes().trabalho
+        r, _ = await self._pedir_ao_mac(
+            device_id,
+            "sessoes.listar",
+            {"provedor": provedor, "recentes_horas": t.sessoes_recentes_horas, "max": t.sessoes_max + 10,
+             "pedidos": 1, "pedido_max": 60},
+            timeout=30,
+        )
+        recentes = [
+            {"sessionId": s.get("sessionId"), "titulo": s.get("titulo") or "(sem título)",
+             "usada": _ha_quanto(s.get("ultimo_uso_min"))}
+            for s in (r or {}).get("sessoes") or []
+            if s.get("sessionId") and not s.get("tarefa_do_neo") and not s.get("vazia")
+        ][: t.sessoes_max]
+        comeco = sessao.split("-")[0]
+        iguais = [s for s in recentes if str(s["sessionId"]).split("-")[0] == comeco]
+        return (str(iguais[0]["sessionId"]) if len(iguais) == 1 else None), recentes
+
+    async def _agente_resposta(self, args: dict[str, Any]) -> dict[str, Any]:
+        """A última resposta final de uma conversa, inteira até o corte do neo.toml."""
+        provedor = str(args.get("provedor") or "").strip().lower()
+        if provedor not in _PROVEDORES:
+            return {"ok": False, "error": "provedor inválido: use claude ou codex."}
+        try:
+            sessao = str(UUID(str(args.get("sessao") or "").strip()))
+        except ValueError:
+            return {
+                "ok": False,
+                "error": "sessão inválida: use o sessionId que a agente_sessoes devolveu (chame-a antes).",
+            }
+        from shared.ajustes import ajustes
+
+        device_id, motivo = await self._mac_do_claude()
+        if not device_id:
+            return {"ok": False, "error": motivo}
+        async def _ler(sessao_id: str) -> tuple[dict[str, Any] | None, str]:
+            return await self._pedir_ao_mac(
+                device_id,
+                "sessoes.resposta",
+                {
+                    "provedor": provedor,
+                    "sessionId": sessao_id,
+                    "resposta_max": ajustes().trabalho.resposta_final_max,
+                    "pedido_max": 300,
+                },
+                timeout=30,
+            )
+
+        r, motivo = await _ler(sessao)
+        id_pedido = ""
+        if r is None and _SESSAO_AUSENTE in motivo:
+            certo, recentes = await self._sessao_parecida(device_id, provedor, sessao)
+            if certo is None:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"o ID {sessao} não é de nenhuma conversa neste Mac. Copie exatamente um "
+                        "sessionId da lista abaixo."
+                    ),
+                    "sessoes": recentes,
+                }
+            id_pedido, sessao = sessao, certo
+            r, motivo = await _ler(sessao)
+        if r is None:
+            return {"ok": False, "error": motivo}
+        nome = _PROVEDORES[provedor]
+        saida: dict[str, Any] = {
+            "ok": True,
+            "provedor": provedor,
+            "sessionId": sessao,
+            "titulo": r.get("titulo") or "(sem título)",
+            "pasta": r.get("pasta") or "",
+        }
+        avisos: list[str] = []
+        if id_pedido:
+            saida["id_corrigido"] = id_pedido
+            avisos.append(
+                f"O ID que você mandou ({id_pedido}) não existe; pelo começo dele, esta é a conversa "
+                f"“{saida['titulo']}” ({sessao}). Use este ID daqui em diante."
+            )
+        resposta = r.get("resposta")
+        if resposta:
+            saida["pedido"] = r.get("pedido") or ""
+            saida["resposta"] = resposta
+            if r.get("respondida_em_ms"):
+                minutos = (time.time() * 1000 - float(r["respondida_em_ms"])) / 60_000
+                saida["respondida"] = _ha_quanto(max(minutos, 0))
+            total = r.get("resposta_chars") or 0
+            if total > len(resposta):
+                avisos.append(f"A resposta tem {total} caracteres; vieram os primeiros {len(resposta) - 1}.")
+            avisos.append(
+                "É o texto final que a sessão escreveu. Entregue como está, sem resumir nem reescrever, "
+                "a não ser que ele peça um resumo."
+            )
+        else:
+            avisos.append(f"Essa conversa do {nome} ainda não tem nenhuma resposta final.")
+        if r.get("pedido_sem_resposta"):
+            situacao = (
+                "ainda em andamento" if r.get("turno_aberto")
+                else "sem resposta final (interrompido ou a janela fechou no meio)"
+            )
+            avisos.append(f"Depois dela, ele pediu: “{r['pedido_sem_resposta']}”, {situacao}.")
+        if r.get("subagente"):
+            avisos.append("Atenção: este ID é de um subagente do Codex, não de uma conversa dele.")
+        saida["note"] = " ".join(avisos)
+        return saida
+
     async def _claude_enviar(self, args: dict[str, Any]) -> dict[str, Any]:
         """Entrega o pedido numa sessão do Daniel e põe um job para trazer a resposta.
 
@@ -2268,6 +3118,17 @@ class JobToolExecutor:
             timeout=ajustes().trabalho.envio_timeout_s,
         )
         if r is None:
+            if _SESSAO_AUSENTE in motivo:
+                # Aqui o pedido AGE numa sessão: o ID não se corrige sozinho, volta a lista.
+                _, recentes = await self._sessao_parecida(device_id, "claude", sessao)
+                return {
+                    "ok": False,
+                    "error": (
+                        f"o ID {sessao} não é de nenhuma sessão do Claude neste Mac. Copie exatamente "
+                        "um sessionId da lista abaixo (ou chame claude_sessoes)."
+                    ),
+                    "sessoes": recentes,
+                }
             return {"ok": False, "error": motivo}
         if not r.get("entregue"):
             if r.get("motivo") == "sessao_fechada":
@@ -2394,6 +3255,8 @@ class JobToolExecutor:
         job = await self._get_owned(args.get("job_id"))
         if job is None:
             return {"ok": False, "error": "job não encontrado."}
+        if self._leitura_demais(job):
+            return {"ok": False, "status": job.status, "error": LEITURA_RECUSADA}
         resultado = {
             "ok": True,
             "job_id": str(job.id),
@@ -2442,6 +3305,8 @@ class JobToolExecutor:
         job = await self._get_owned(args.get("job_id"))
         if job is None:
             return {"ok": False, "error": "job não encontrado."}
+        if self._leitura_demais(job):
+            return {"ok": False, "status": job.status, "error": LEITURA_RECUSADA}
         tail = args.get("tail")
         max_bytes = None
         if tail is not None:
@@ -2590,6 +3455,21 @@ async def cancel_job(db: Any, job_manager: Any, job: AgentJob) -> dict[str, Any]
                 )
         except Exception:  # noqa: BLE001
             pass
+        # Motor gptr: a pesquisa roda no neo-research. O runner manda DELETE quando
+        # está olhando; na fila (ou no meio de um reload) ninguém olha, e o processo
+        # seguiria gastando até o prazo. Repetir o DELETE é inofensivo.
+        if (job.spec_json or {}).get("motor") == "gptr":
+            try:
+                from core.jobs.runner_pesquisa import ClienteServico
+                from shared.ajustes import ajustes
+                from shared.config import get_settings
+
+                aj = ajustes().pesquisa
+                await ClienteServico(
+                    aj.servico_url, get_settings().neo_research_token or "", timeout=5.0
+                ).cancelar(str(job.id))
+            except Exception as e:  # noqa: BLE001 — o prazo do serviço ainda mata o processo
+                logger.warning("[Jobs] DELETE da pesquisa %s no neo-research falhou: %s", job.id, e)
     # Aborta o worker em execução, se houver. Num sandbox_task (fila ou adotado),
     # cancelar a task é o que mata o processo no container.
     try:

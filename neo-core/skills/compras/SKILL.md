@@ -7,6 +7,7 @@ description: >
 # ATENÇÃO ao mexer aqui: 1 keyword basta pra autocarregar a skill, e ela gruda
 # por 5 turnos (_SKILL_STICKY_TURNS). Verbo genérico de busca NÃO entra — ver
 # "Por que as keywords são estreitas" no fim deste arquivo.
+instead: 'web_search sozinho não dá preço confiável.'
 keywords: [produto, produtos, comprar, compra, compras, preco, preço, precos, preços, quanto custa, quanto ta, quanto tá, custa, onde compro, onde comprar, barato, barata, baratas, baratos, oferta, ofertas, promocao, promoção, promocoes, promoções, desconto, anuncio, anúncio, anuncios, anúncios, loja, lojas, mercado livre, mercadolivre, shopee, amazon, magalu, magazine luiza, aliexpress, frete, parcela, parcelado, vale a pena]
 kind: tool_backed
 register: oficina

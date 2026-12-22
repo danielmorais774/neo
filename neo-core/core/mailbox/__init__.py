@@ -10,10 +10,12 @@ tools de envio são uma lista separada (ver core/mailbox/tools.py).
 """
 
 from core.mailbox.client import (
+    Busca,
     MailboxError,
     get_attachment,
     get_message,
     list_inbox,
+    search_mailbox,
     send_message,
 )
 from core.mailbox.tools import (
@@ -27,6 +29,8 @@ from core.mailbox.tools import (
 __all__ = [
     "MailboxError",
     "list_inbox",
+    "search_mailbox",
+    "Busca",
     "get_message",
     "get_attachment",
     "send_message",

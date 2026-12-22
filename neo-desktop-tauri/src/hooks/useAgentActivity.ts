@@ -60,7 +60,19 @@ export function useAgentActivity(): AgentActivity[] {
   useEffect(() => {
     const clear = () => setTurn(null);
     const stop = window.electronAPI?.onAgentEvent((event) => {
-      if (event.type === 'thinking') {
+      // Turno de canal (Live no #geral): não é trabalho desta conversa.
+      if (event.data?.channel) return;
+      if (event.type === 'argus_activity') {
+        const sessionId = getActiveSession();
+        if (event.data?.sessionId !== sessionId) return;
+        if (event.data.active) {
+          const match: PhraseMatch = { agent: 'argus', step: 'Buscando arquivos no seu Mac' };
+          remember(sessionId, match);
+          setTurn(match);
+        } else {
+          setTurn(current => current?.agent === 'argus' ? null : current);
+        }
+      } else if (event.type === 'thinking') {
         const match = matchProgress(String(event.data?.toolName ?? ''), String(event.data?.content ?? ''));
         // Frase que não casa (o modelo pensando, um "Processando…") não muda quem
         // está em ação: o passo anterior ainda é o último trabalho de verdade.

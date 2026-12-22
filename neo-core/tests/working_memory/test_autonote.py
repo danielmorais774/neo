@@ -50,4 +50,4 @@ def test_arquivo_entregue_conta_mesmo_sem_tool_pesada():
 
 def test_conjunto_de_tools_pesadas_cobre_os_caminhos_caros():
     # Se uma dessas sair do conjunto, o turno que mais precisa do caderno passa batido.
-    assert {"neo_bash", "file_read", "deep_research", "run_command"} <= _WM_HEAVY_TOOLS
+    assert {"neo_bash", "file_read", "web_pesquisa", "run_command"} <= _WM_HEAVY_TOOLS

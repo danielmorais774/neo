@@ -1,6 +1,6 @@
 """O aviso por cima da página e o navegador certo para continuar (sessão cb41834a).
 
-Portal, 10 questões. O agente respondeu as dez; o site mostrou por cima da
+Sistema, 10 questões. O agente respondeu as dez; o site mostrou por cima da
 página "Você respondeu todas as questões, lembre-se de Finalizar o
 questionário", e o modelo nunca leu isso: era o último texto do DOM e a leitura
 estourava o teto antes. Ele repetiu a questão 10 até o PARE, e a visão ainda
@@ -43,7 +43,7 @@ def test_aviso_novo_vem_antes_da_tela_e_diz_que_acabou_de_aparecer():
 
 def test_aviso_antigo_continua_aparecendo_sem_a_marca_de_novo():
     texto = BrowserLocalDriver._render(
-        _snapshot(tela="x", avisos=[{"texto": "Novos avisos! Fale com o mediador", "nova": False}])
+        _snapshot(tela="x", avisos=[{"texto": "Novos avisos! Fale com o suporte", "nova": False}])
     )
     assert ">>> AVISO NA TELA — por cima da página" in texto
     assert "APARECEU AGORA" not in texto
@@ -166,7 +166,7 @@ async def test_headless_que_parou_no_login_manda_a_proxima_para_o_navegador_dele
     spec = await _spec_da_tarefa(
         "vamos responder essa entao",
         [_anterior(sessao, tab=-1, url="https://portal.exemplo.edu.br/#!/access/login",
-                   minutos=180, resultado="A aba está na tela de LOGIN do Portal")],
+                   minutos=180, resultado="A aba está na tela de LOGIN do sistema")],
     )
     assert spec["headless"] is False
 

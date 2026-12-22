@@ -1,7 +1,7 @@
 """Confere a versão nova de um .docx contra o original, antes de entregar.
 
     python3 /skills/docx/scripts/docx_conferir.py ORIGINAL.docx NOVO.docx \\
-        --espera "12345678-9" --espera "Carlos Daniel Morais" [--fonte questoes.txt]
+        --espera "12345678-9" --espera "Maria Souza Lima" [--fonte questoes.txt]
 
 Reprova (exit 1) quando:
 

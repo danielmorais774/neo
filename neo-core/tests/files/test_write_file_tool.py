@@ -147,7 +147,7 @@ async def test_conflito_manda_rechamar_a_tool_certa() -> None:
     svc = _service()
     notas: list[str] = []
 
-    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace):
+    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace, steps=None):
         notas.append(extra_note)
         return
         yield  # pragma: no cover — mantém a assinatura de gerador

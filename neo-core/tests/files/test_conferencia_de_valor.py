@@ -1,6 +1,6 @@
 """Guarda de valor afirmado — a resposta destaca um valor que o arquivo publicado não tem.
 
-session-20cb02b6, turno 4: "Acadêmico **Carlos Daniel Morais**, R.A. **12345678-9**,
+session-20cb02b6, turno 4: "Acadêmico **Maria Souza Lima**, R.A. **12345678-9**,
 Prazo **29/11/2026 até 23:59**" com a célula do R.A. vazia na verificação do próprio
 Neo. A guarda lê o blob do catálogo (sem LLM) e devolve um round extra.
 """
@@ -18,7 +18,7 @@ from core.files.conferencia import ausentes, texto_do_arquivo, valores_afirmados
 
 RESPOSTA_T4 = (
     "Remontado do jeito certo. O `questoes_preenchido.docx` agora tem:\n"
-    "- **Cabeçalho** (na tabela do template): Acadêmico **Carlos Daniel Morais**, R.A. "
+    "- **Cabeçalho** (na tabela do template): Acadêmico **Maria Souza Lima**, R.A. "
     "**12345678-9**, Prazo **29/11/2026 até 23:59**\n"
     "- **As 10 questões** com enunciado completo e a tua resposta marcada com `[ X ]`."
 )
@@ -35,14 +35,14 @@ def _docx(caminho: Path, *paragrafos: str, cabecalho: str = "") -> Path:
 
 
 def test_so_valor_concreto_conta_como_afirmado():
-    assert valores_afirmados(RESPOSTA_T4) == ["Carlos Daniel Morais", "12345678-9", "29/11/2026 até 23:59"]
+    assert valores_afirmados(RESPOSTA_T4) == ["Maria Souza Lima", "12345678-9", "29/11/2026 até 23:59"]
     assert valores_afirmados("Pronto, **feito**. Salvei `relatorio.md` em `/workspace/x`.") == []
 
 
 def test_texto_do_docx_inclui_corpo_e_cabecalho(tmp_path):
-    arq = _docx(tmp_path / "a.docx", "Acadêmico: Carlos Daniel Morais", "R.A.", cabecalho="Prazo: 29/11")
+    arq = _docx(tmp_path / "a.docx", "Acadêmico: Maria Souza Lima", "R.A.", cabecalho="Prazo: 29/11")
     texto = texto_do_arquivo(arq, "a.docx")
-    assert "Acadêmico: Carlos Daniel Morais" in texto and "Prazo: 29/11" in texto
+    assert "Acadêmico: Maria Souza Lima" in texto and "Prazo: 29/11" in texto
     assert ausentes(valores_afirmados(RESPOSTA_T4), texto) == ["12345678-9", "29/11/2026 até 23:59"]
     assert texto_do_arquivo(tmp_path / "a.docx", "foto.png") is None
 
@@ -61,7 +61,7 @@ async def test_resposta_com_valor_que_o_arquivo_nao_tem_ganha_round_de_conferenc
     from shared.types import Message, MessageRole
     from tests.test_cognitive_tool_loop import _FakeExecutor, _Resp, _ScriptedProvider, _svc
 
-    blob = _docx(tmp_path / "blob", "Acadêmico: Carlos Daniel Morais", "R.A.")
+    blob = _docx(tmp_path / "blob", "Acadêmico: Maria Souza Lima", "R.A.")
     svc = _svc()
     svc.file_store = SimpleNamespace(
         get=_async(SimpleNamespace(name="questoes_preenchido.docx", sha256="abc")),
@@ -81,7 +81,7 @@ async def test_resposta_com_valor_que_o_arquivo_nao_tem_ganha_round_de_conferenc
     )
     assert out.startswith("Conferi: o R.A. NÃO entrou")
     pare = next(m.content for m in messages if "PARE: sua resposta diz" in (m.content or ""))
-    assert "«12345678-9»" in pare and "Carlos Daniel Morais" not in pare
+    assert "«12345678-9»" in pare and "Maria Souza Lima" not in pare
 
 
 @pytest.mark.asyncio

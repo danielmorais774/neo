@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -95,6 +97,56 @@ def motivos_de_origem(
     return motivos
 
 
+_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z]{2,}$|^localhost$")
+
+
+def alvo_tecnico(destino_tipo: str, destino: str) -> str:
+    """O alvo do pedido como o CÓDIGO o enxerga, não como o modelo o escreveu.
+
+    O modelo redige ``destino`` e ``finalidade`` a cada chamada ("fatura PDF do Banco
+    BV no chat", "arquivo PDF da fatura BV anexado na conversa"): comparar texto
+    nunca casa (sessão 6d398b86, fai_20261206_yzjh: quatro cards em 2 min 08 s).
+    Domínio vira o host sem esquema, ``www.``, caminho nem porta; e-mail, minúsculo;
+    WhatsApp, só os dígitos; ``chat`` é a própria conversa, então é um alvo só.
+    """
+    tipo = (destino_tipo or "").strip().lower()
+    bruto = (destino or "").strip()
+    if tipo == "chat":
+        return "chat"
+    if tipo == "email":
+        return bruto.lower()
+    if tipo == "whatsapp":
+        digitos = re.sub(r"\D", "", bruto)
+        return digitos or bruto.lower()
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", bruto.lower())
+    host = host.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    host = host.rsplit("@", 1)[-1].split(":", 1)[0]
+    return host.removeprefix("www.")
+
+
+def destino_valido(destino_tipo: str, destino: str) -> bool:
+    """Um destino ``dominio`` precisa ser um host; o resto o card mostra como veio."""
+    if (destino_tipo or "").strip().lower() != "dominio":
+        return True
+    return bool(_HOST_RE.match(alvo_tecnico("dominio", destino)))
+
+
+def chave_do_pedido(
+    campos: list[str], session_id: UUID | str | None, destino_tipo: str, destino: str
+) -> tuple:
+    """Identidade de um pedido: campos + conversa + tipo e alvo técnico do destino.
+
+    Sem a finalidade de propósito: ela é o texto livre que o modelo reescreve a
+    cada tentativa e é só para exibição.
+    """
+    return (
+        tuple(sorted(str(c).strip().lower() for c in campos or [])),
+        str(session_id) if session_id else "",
+        (destino_tipo or "").strip().lower(),
+        alvo_tecnico(destino_tipo, destino),
+    )
+
+
 def nasceu_de_terceiro(row: ReleaseRequest) -> bool:
     """O pedido veio de conteúdo que entrou no turno, e não da fala dele?
 
@@ -105,6 +157,38 @@ def nasceu_de_terceiro(row: ReleaseRequest) -> bool:
     mostram o MESMO aviso.
     """
     return any("terceiro" in str(m).lower() for m in (row.risco_motivos or []))
+
+
+def _config() -> Any:
+    """``[liberacao]`` dos ajustes; sem ajustes legíveis, os padrões da F2."""
+    try:
+        from shared.ajustes import ajustes
+
+        return ajustes().liberacao
+    except Exception:  # noqa: BLE001
+        from shared.ajustes import Liberacao
+
+        return Liberacao()
+
+
+def _validade_apos_aprovar() -> timedelta:
+    """``[liberacao] validade_apos_aprovar_h``; sem ajustes legíveis, 24 h."""
+    try:
+        from shared.ajustes import ajustes
+
+        return timedelta(hours=ajustes().liberacao.validade_apos_aprovar_h)
+    except Exception:  # noqa: BLE001
+        return timedelta(hours=24)
+
+
+def aprovada_vencida(row: Any, agora: datetime | None = None) -> bool:
+    """A liberação está aprovada mas passou do prazo de uso?"""
+    if getattr(row, "status", None) != STATUS_APROVADA:
+        return False
+    decidida = getattr(row, "decided_at", None)
+    if decidida is None:
+        return False
+    return (agora or datetime.utcnow()) - decidida > _validade_apos_aprovar()
 
 
 @dataclass
@@ -129,6 +213,12 @@ class ReleaseView:
     nasceu_de_terceiro: bool = False
     decidido_em: str | None = None
     usado_em: str | None = None
+    #: O pedido já estava pendente: ``create`` devolveu o existente (e reenviou o card).
+    #: A conversa do pedido: o desktop prende o card da lateral a ela.
+    session_id: str | None = None
+    duplicado: bool = False
+    #: O card foi reenviado agora (``duplicado`` com o intervalo vencido).
+    reenviado: bool = False
 
     @classmethod
     def of(cls, row: ReleaseRequest) -> "ReleaseView":
@@ -150,6 +240,7 @@ class ReleaseView:
             nasceu_de_terceiro=nasceu_de_terceiro(row),
             decidido_em=row.decided_at.isoformat() if row.decided_at else None,
             usado_em=row.used_at.isoformat() if row.used_at else None,
+            session_id=str(row.session_id) if getattr(row, "session_id", None) else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -171,6 +262,7 @@ class ReleaseView:
             "nasceu_de_terceiro": self.nasceu_de_terceiro,
             "decidido_em": self.decidido_em,
             "usado_em": self.usado_em,
+            "session_id": self.session_id,
         }
 
 
@@ -180,6 +272,8 @@ class ReleaseService:
         #: Callable ``async (user_id, row) -> uuid|None`` que cria/empurra o card.
         #: Injetado para este módulo não conhecer notificação nem WebSocket.
         self._notifier = notifier
+        #: ``id do pedido -> monotonic`` do último card enviado (ver ``_reenviar_card``).
+        self._ultimo_envio: dict[UUID, float] = {}
 
     # ── criação ──────────────────────────────────────────────────────────
 
@@ -201,6 +295,7 @@ class ReleaseService:
         risco_motivos: list[str] | None = None,
         ttl_min: int = DEFAULT_TTL_MIN,
         preview: str = "",
+        exact_payload: bool = False,
     ) -> ReleaseView:
         campos_limpos = [str(c).strip() for c in (campos or []) if str(c).strip()]
         if not campos_limpos:
@@ -216,14 +311,29 @@ class ReleaseService:
         if origem not in ORIGENS:
             raise ReleaseError("origem_invalida", f"origem desconhecida: {origem!r}")
 
+        if _config().dedup_por_alvo and not destino_valido(destino_tipo, destino):
+            raise ReleaseError(
+                "destino_invalido",
+                f"{destino!r} não é um domínio. Use destino_tipo='chat' para o que está nesta "
+                "conversa, 'email'/'whatsapp' para uma pessoa, ou o domínio do site "
+                "(ex.: 'loja.com.br').",
+            )
+
         # Pedido idêntico já pendente → devolve o MESMO, em vez de empilhar card.
-        # Um laço do modelo não pode virar fila de aprovação.
+        # Um laço do modelo não pode virar fila de aprovação. "Idêntico" é o mesmo
+        # campo, a mesma conversa e o mesmo ALVO técnico (`chave_do_pedido`); a
+        # redação do modelo não conta.
         existente = await self._find_pendente_igual(
-            user_id=user_id, campos=campos_limpos, destino=destino, finalidade=finalidade
+            user_id=user_id, campos=campos_limpos, destino=destino, finalidade=finalidade,
+            session_id=session_id, destino_tipo=destino_tipo,
+            payload_hash=payload_fingerprint(payload) if exact_payload else None,
         )
         if existente is not None:
             logger.info("[release] pedido idêntico já pendente: %s", existente.id)
-            return ReleaseView.of(existente)
+            vista = ReleaseView.of(existente)
+            vista.duplicado = True
+            vista.reenviado = await self._reenviar_card(user_id, existente, preview)
+            return vista
 
         pendentes = await self.list_pending(user_id)
         if len(pendentes) >= MAX_PENDENTES:
@@ -267,6 +377,7 @@ class ReleaseService:
                 # cópia do dado. Mesmo lugar onde a missão do WhatsApp guarda o
                 # `draft_text`.
                 notif_id = await self._notifier(user_id, row, preview=preview)
+                self._ultimo_envio[row.id] = time.monotonic()
                 if notif_id:
                     await self._set_notification(row.id, notif_id)
             except Exception:  # noqa: BLE001 — sem card o pedido ainda existe
@@ -378,16 +489,36 @@ class ReleaseService:
         return cards
 
     async def list_approved(self, user_id: UUID) -> list[ReleaseRequest]:
-        """Aprovadas e ainda não usadas — a autorização que o preenchimento lê.
+        """Aprovadas, ainda não usadas e dentro do prazo — a autorização que o
+        portão e o preenchimento leem.
 
-        Vencimento NÃO se aplica aqui de propósito: o prazo é para você DECIDIR.
-        Depois de aprovada, a liberação vale até ser usada (uma vez).
+        Há DOIS prazos. O do card (``expires_at``) é para você decidir. Depois de
+        aprovada, a liberação vale até ser usada (uma vez) OU até vencer
+        ``[liberacao] validade_apos_aprovar_h``. Antes não vencia nunca, e uma
+        aprovada em 03/10 e esquecida cobriu um e-mail sem relação em 21/11
+        (fai_20261121_rmr5). As que passaram do prazo viram ``expirada`` aqui.
         """
+        limite = datetime.utcnow() - _validade_apos_aprovar()
         async with self._db.get_session() as session:
+            vencidas = (
+                await session.execute(
+                    select(ReleaseRequest)
+                    .where(ReleaseRequest.user_id == user_id)
+                    .where(ReleaseRequest.status == STATUS_APROVADA)
+                    .where(ReleaseRequest.decided_at < limite)
+                )
+            ).scalars().all()
+            for row in vencidas:
+                row.status = STATUS_EXPIRADA
+                session.add(row)
+                logger.info("[release] liberação %s venceu sem uso (aprovada em %s)", row.id, row.decided_at)
+            if vencidas:
+                await session.commit()
             stmt = (
                 select(ReleaseRequest)
                 .where(ReleaseRequest.user_id == user_id)
                 .where(ReleaseRequest.status == STATUS_APROVADA)
+                .where(ReleaseRequest.decided_at >= limite)
                 .order_by(ReleaseRequest.decided_at.desc())
             )
             return list((await session.execute(stmt)).scalars().all())
@@ -458,6 +589,11 @@ class ReleaseService:
                 "nao_aprovada",
                 f"essa liberação está '{row.status}' — só uma aprovada pode ser usada.",
             )
+        if aprovada_vencida(row):
+            raise ReleaseError(
+                "vencida",
+                "essa liberação foi aprovada há mais tempo do que o prazo de uso — peça de novo.",
+            )
         if row.payload_hash and payload is not None:
             if payload_fingerprint(payload) != row.payload_hash:
                 logger.warning("[release] conteúdo mudou depois da aprovação: %s", row.id)
@@ -466,7 +602,10 @@ class ReleaseService:
                     "o conteúdo mudou depois da aprovação — peça de novo.",
                 )
         async with self._db.get_session() as session:
-            atual = await session.get(ReleaseRequest, row.id)
+            options = {"with_for_update": True} if getattr(row, "tool", None) in {
+                "email_watch_rule", "email_watch_send",
+            } else {}
+            atual = await session.get(ReleaseRequest, row.id, **options)
             if atual is None or atual.status != STATUS_APROVADA:
                 raise ReleaseError("nao_aprovada", "essa liberação não está mais aprovada.")
             atual.status = STATUS_USADA
@@ -488,16 +627,52 @@ class ReleaseService:
         )
 
     async def _find_pendente_igual(
-        self, *, user_id: UUID, campos: list[str], destino: str, finalidade: str
+        self, *, user_id: UUID, campos: list[str], destino: str, finalidade: str,
+        session_id: UUID | None = None, destino_tipo: str = "",
+        payload_hash: str | None = None,
     ) -> ReleaseRequest | None:
+        por_alvo = _config().dedup_por_alvo
+        chave = chave_do_pedido(campos, session_id, destino_tipo, destino)
         for row in await self.list_pending(user_id):
-            if (
+            if payload_hash is not None and row.payload_hash != payload_hash:
+                continue
+            if por_alvo:
+                if chave_do_pedido(
+                    list(row.campos or []), row.session_id, row.destino_tipo, row.destino
+                ) == chave:
+                    return row
+            elif (
                 list(row.campos or []) == campos
                 and row.destino == destino
                 and (row.finalidade or "") == (finalidade or "")
             ):
                 return row
         return None
+
+    async def _reenviar_card(self, user_id: UUID, row: ReleaseRequest, preview: str) -> bool:
+        """O pedido igual ao pendente reenvia o card (``reenvio_min_s``), sem criar outro.
+
+        Quem pede de novo está esperando, e o card original pode ter sido fechado,
+        perdido por aparelho fora do ar ou escondido atrás de outro aviso. Limite
+        por pedido, em memória: reiniciar o core zera, e o pior caso é um card a mais.
+        """
+        intervalo = _config().reenvio_min_s
+        if self._notifier is None or intervalo <= 0:
+            return False
+        agora = time.monotonic()
+        ultimo = self._ultimo_envio.get(row.id)
+        if ultimo is not None and agora - ultimo < intervalo:
+            return False
+        self._ultimo_envio[row.id] = agora
+        try:
+            notif_id = await self._notifier(user_id, row, preview=preview)
+            if notif_id:
+                await self._set_notification(row.id, notif_id)
+        except Exception:  # noqa: BLE001 — sem o reenvio o pedido continua pendente
+            logger.exception("[release] falha ao reenviar o card de %s", row.id)
+            return False
+        logger.info("[release] card do pedido %s reenviado", row.id)
+        return True
 
     async def _set_notification(self, request_id: UUID, notification_id: UUID) -> None:
         async with self._db.get_session() as session:

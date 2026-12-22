@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+import functools
 import re
 import shutil
 import unicodedata
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _MAX_DESCRIPTION_CHARS = 200
+#: ``instead:`` — uma frase com o que a tool solta concorrente NÃO faz.
+_MAX_INSTEAD_CHARS = 200
 _MAX_BODY_BYTES = 64 * 1024
 
 # --- Escrita pelo painel ------------------------------------------------------
@@ -49,7 +52,7 @@ _EDITABLE_DIRS = ("references", "scripts")
 _EDITABLE_SUFFIXES = frozenset({".md", ".txt", ".py", ".sh", ".json", ".yaml", ".yml", ".csv", ".sql"})
 # Ordem estável do frontmatter gerado (o resto do YAML original é preservado).
 _FRONTMATTER_KEYS = (
-    "name", "description", "keywords", "kind", "register", "group", "discovery",
+    "name", "description", "instead", "keywords", "kind", "register", "group", "discovery",
     "tools", "datasets", "screens", "eventos", "env", "requires", "enabled", "version",
 )
 # Modos de descoberta (docs/datasets-crud-plan.md §8.2): quanto do catálogo
@@ -75,12 +78,27 @@ def _keyword_hit(keyword: str, message: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", message) is not None
 
 
+@functools.lru_cache(maxsize=256)
+def _padrao(fonte: str) -> "re.Pattern[str] | None":
+    """Compila um ``padroes:`` do SKILL.md (sobre a mensagem sem acento e minúscula)."""
+    try:
+        return re.compile(fonte, re.S)
+    except re.error as e:
+        logger.warning("[SkillLibrary] padrão inválido ignorado %r: %s", fonte, e)
+        return None
+
+
 class SkillEntry(BaseModel):
     """Uma skill carregada — metadados do frontmatter + caminho no disco."""
 
     name: str
     description: str
     keywords: list[str] = []
+    # Regex sobre a mensagem normalizada (sem acento, minúscula) para o que uma frase
+    # fixa não expressa: "dois itens de emblema no singular" (caso 89ff536d, "o brasão
+    # de Portugal e abaixo a bandeira"). Conta como uma keyword em todo casamento,
+    # mas NUNCA vai para o prompt do classificador nem para a API (é regex).
+    padroes: list[str] = []
     kind: SkillKind = "instructional"
     path: Path | None = None  # pasta da skill (None para kind=pipeline)
     tools: list[str] = []     # tool_backed: tools destravadas pela leitura
@@ -113,12 +131,34 @@ class SkillEntry(BaseModel):
     #   always  — 1 linha em toda mensagem (o comportamento antigo de todas)
     #   oculta  — nunca; só por nome exato ou tool_find
     discovery: str = "always"
-    # Skills do mesmo grupo colapsam numa ÚNICA linha de catálogo.
+    # Skills do mesmo grupo colapsam numa ÚNICA linha de catálogo (acima de
+    # ``[skills] grupo_expandido_ate`` membros).
     group: str = ""
+    # Uma frase no catálogo com o que a tool SOLTA concorrente não faz, ex.:
+    # contato → "responder 'fico quieto' ou pks_remember não liga nada". No F0 de
+    # 27/11 (docs/descoberta-de-ferramentas-plan.md §8.1) foi o que levou o acerto
+    # de 22/33 para 27/33: o erro que sobrava era a tool visível vencendo a skill.
+    instead: str = ""
 
     # pipeline-only (nível 4) — preenchidos no merge com SkillManifest (F4).
     intent_type: Any | None = None
     handoff: bool = False
+
+    def acertos(self, msg: str) -> list[str]:
+        """O que casou na mensagem JÁ normalizada: as keywords e o trecho de cada padrão.
+
+        Ponto único de casamento: autoload, keyword_match, descoberta, aviso de
+        match e skills cedidas ao material contam por aqui.
+        """
+        if not msg:
+            return []
+        hits = [k for k in self.keywords if _keyword_hit(_norm(k), msg)]
+        for fonte in self.padroes:
+            rx = _padrao(fonte)
+            m = rx.search(msg) if rx is not None else None
+            if m:
+                hits.append(" ".join(m.group(0).split())[:40])
+        return hits
 
 
 class SkillLibrary:
@@ -238,6 +278,13 @@ class SkillLibrary:
                 name, _MAX_DESCRIPTION_CHARS,
             )
             description = description[: _MAX_DESCRIPTION_CHARS - 1].rstrip() + "…"
+        instead = " ".join(str(meta.get("instead") or "").split())
+        if len(instead) > _MAX_INSTEAD_CHARS:
+            logger.warning(
+                "[SkillLibrary] '%s': instead > %d chars — truncado",
+                name, _MAX_INSTEAD_CHARS,
+            )
+            instead = instead[: _MAX_INSTEAD_CHARS - 1].rstrip() + "…"
 
         kind = str(meta.get("kind") or "instructional").strip()
         if kind not in _WRITABLE_KINDS:
@@ -309,6 +356,7 @@ class SkillLibrary:
             name=name,
             description=description,
             keywords=[str(k) for k in (meta.get("keywords") or [])],
+            padroes=[str(p) for p in (meta.get("padroes") or []) if _padrao(str(p)) is not None],
             kind=kind,  # type: ignore[arg-type]
             path=skill_dir,
             tools=[str(t) for t in (meta.get("tools") or [])],
@@ -322,6 +370,7 @@ class SkillLibrary:
             eventos=eventos,
             discovery=discovery,
             group=str(meta.get("group") or "").strip().lower(),
+            instead=instead,
         )
 
         # tool_backed com tool não registrada: entra no catálogo, mas avisa — a
@@ -394,6 +443,25 @@ class SkillLibrary:
                 if not getattr(self.settings, "workbench_enabled", False):
                     return False
                 if self.tool_registry is not None and not self.tool_registry.exists("neo_bash"):
+                    return False
+            elif req == "composicao":
+                # A skill não pode oferecer tools que recusariam no uso: fora do
+                # catálogo com a composição desligada e, num turno, para quem não
+                # está em `enabled_users` (o mesmo `accepts_new` das tools). Fora de
+                # turno (painel, boot) vale só o `enabled`.
+                try:
+                    from core.authority import current_authority
+                    from shared.ajustes import ajustes
+
+                    cfg = ajustes().composicao
+                    if not cfg.enabled:
+                        return False
+                    turno = current_authority()
+                    if turno is not None and not cfg.accepts_new(turno.user_id):
+                        return False
+                except Exception:  # noqa: BLE001 — ajuste ilegível: fica fora
+                    return False
+                if self.tool_registry is not None and not self.tool_registry.exists("composicao_propor"):
                     return False
             else:
                 logger.warning(
@@ -779,6 +847,17 @@ class SkillLibrary:
         logger.info("[SkillLibrary] write_skill name=%s kind=%s enabled=%s", name, kind, enabled)
         return entry
 
+    def replace_body(self, name: str, *, old_body: str, new_body: str) -> None:
+        """Edita apenas o corpo, preservando o YAML e conferindo a versão lida."""
+        md = self._skill_dir(name) / "SKILL.md"
+        raw = md.read_text(encoding="utf-8")
+        block, body = _split_raw(raw)
+        if block is None or body.strip() != old_body:
+            raise ValueError("O corpo da skill mudou. Abra um novo pedido.")
+        header = raw[:len(raw) - len(body)]
+        _atomic_write(md, f"{header}\n\n{new_body.strip()}\n")
+        self.load()
+
     def _tool_exists(self, tool_name: str) -> bool:
         """A tool existe em ALGUMA origem? (agregador primeiro, registry depois)"""
         try:
@@ -903,7 +982,7 @@ class SkillLibrary:
     # Catálogo (nível 0 de disclosure — system note do cognitivo)
     # ------------------------------------------------------------------
 
-    def catalog_note(self, user_message: str | None = None) -> str | None:
+    def catalog_note(self, user_message: str | None = None, material: Any = None) -> str | None:
         """Nota de sistema com 1 linha por skill (~20 tokens cada). None se vazio.
 
         Acima de ``skills_catalog_max_entries``, prefiltra por keywords da
@@ -944,7 +1023,7 @@ class SkillLibrary:
                 "\nCatálogo PARCIAL (filtrado para esta mensagem) — use `skill_list()` "
                 "para ver todas as skills."
             )
-        match = self._match_note(self.all(), user_message or "")
+        match = self._match_note(self.all(), user_message or "", material=material)
         if match:
             note += "\n\n" + match
         return note
@@ -964,13 +1043,13 @@ class SkillLibrary:
         for e in self.all():
             if e.kind != "tool_backed":
                 continue
-            hits = sum(1 for k in e.keywords if _keyword_hit(_norm(k), msg))
+            hits = len(e.acertos(msg))
             if hits and (best is None or hits > best[0]):
                 best = (hits, e.name)
         return best[1] if best else None
 
     def autoload_for(
-        self, user_message: str | None, sticky: str | None = None
+        self, user_message: str | None, sticky: str | None = None, material: Any = None
     ) -> tuple[SkillEntry, str, list[Any]] | None:
         """Skill tool_backed com match DURO de keyword: corpo + tools já no round 1.
 
@@ -987,6 +1066,10 @@ class SkillLibrary:
         fluxo e o modelo voltava a alucinar que tinha registrado (sessão d4e2ba0f).
         Keyword nova sempre vence a sticky (troca de assunto entre skills).
 
+        ``material`` (``core/skills/material.Material``): a mensagem traz um anexo ou
+        texto colado. Aí skill que lê dado dele CEDE — não é candidata nem pela
+        palavra-chave nem por estar grudada (ver ``cedidas_ao_material``).
+
         Devolve ``None`` quando nenhuma skill casa (ou as tools dela não estão
         registradas). O corpo vem do mesmo ``read()`` que o skill_read serve.
         """
@@ -995,16 +1078,21 @@ class SkillLibrary:
         best: tuple[int, SkillEntry] | None = None
         if msg:
             for e in self.all():
-                if e.kind != "tool_backed":
+                if e.kind != "tool_backed" or self._cede(e, material):
                     continue
-                hits = sum(1 for k in e.keywords if _keyword_hit(_norm(k), msg))
+                hits = len(e.acertos(msg))
                 if hits and (best is None or hits > best[0]):
                     best = (hits, e)
         if best is not None:
             entry = best[1]
         elif sticky:
             candidate = self.get(sticky)
-            if candidate is None or candidate.kind != "tool_backed" or not candidate.enabled:
+            if (
+                candidate is None
+                or candidate.kind != "tool_backed"
+                or not candidate.enabled
+                or self._cede(candidate, material)
+            ):
                 return None
             entry = candidate
         else:
@@ -1021,9 +1109,62 @@ class SkillLibrary:
             return None
         return entry, body, tools
 
-    def autoload_note(self, entry: SkillEntry, body: str) -> str:
-        """System note com o corpo da skill autocarregada + ordem de usar as tools."""
+    def _cede(self, entry: SkillEntry, material: Any) -> bool:
+        """Com ``material``, esta skill lê dado dele e por isso cede a palavra-chave?
+
+        Pelos NOMES das tools que ela destrava (as declaradas + as ``data_*`` de
+        ``datasets:``), não só pelo ``tools:`` do frontmatter: a `clientes` não lista
+        nenhuma e é a que mais lê dado dele.
+        """
+        if material is None:
+            return False
+        from core.skills.material import palavra_cede
+
+        return palavra_cede(self.tool_names_for(entry.name), material)
+
+    def cedidas_ao_material(
+        self, user_message: str | None, sticky: str | None, material: Any
+    ) -> list[SkillEntry]:
+        """Skills que leem dado dele e TERIAM carregado, mas cederam ao material.
+
+        É o que o turno precisa saber para armar a guarda anti-mentira com as tools
+        delas e para o log dizer por que nada foi carregado.
+        """
+        if material is None:
+            return []
+        self.maybe_reload()
+        msg = _norm(user_message or "")
+        nomes: list[str] = []
+        for e in self.all():
+            if e.kind != "tool_backed" or not self._cede(e, material):
+                continue
+            if msg and e.acertos(msg):
+                nomes.append(e.name)
+        if sticky and sticky not in nomes:
+            candidata = self.get(sticky)
+            if candidata is not None and candidata.kind == "tool_backed" and self._cede(candidata, material):
+                nomes.append(sticky)
+        return [e for e in (self.get(n) for n in nomes) if e is not None]
+
+    def autoload_note(self, entry: SkillEntry, body: str, material: Any = None) -> str:
+        """System note com o corpo da skill autocarregada + ordem de usar as tools.
+
+        Com ``material`` (anexo/colagem) a nota OFERECE em vez de mandar: a palavra pode
+        ter vindo do próprio material (o e-mail dos Correios colado na session-85ba0ee1
+        tinha "produto" e "nota fiscal", carregou a `compras` com tool obrigatória e o
+        Neo foi revirar a caixa de e-mail dele para responder "o que esse e-mail quer").
+        """
         tool_names = ", ".join(f"`{t}`" for t in entry.tools)
+        if material is not None:
+            return (
+                f"## Skill à mão nesta mensagem: `{entry.name}`\n"
+                f"Uma palavra da mensagem casou com esta skill e as tools dela ({tool_names}) "
+                f"estão disponíveis, mas o alvo do pedido é {material.descricao()}, e a "
+                "palavra pode ter vindo dele. Use esta skill só se o pedido precisar dela para "
+                "tratar o material. Responder direto a partir do material, sem tool, está certo "
+                "quando é isso que ele pediu.\n\n"
+                + body
+            )
         return (
             f"## Skill ATIVA nesta mensagem: `{entry.name}`\n"
             "Esta mensagem casou com a skill abaixo, então ela já está carregada e as "
@@ -1041,7 +1182,9 @@ class SkillLibrary:
             + body
         )
 
-    def _match_note(self, entries: list[SkillEntry], user_message: str) -> str | None:
+    def _match_note(
+        self, entries: list[SkillEntry], user_message: str, material: Any = None
+    ) -> str | None:
         """Aviso quando as keywords da mensagem casam com uma skill. None se nenhuma.
 
         O catálogo sozinho deixa a decisão de chamar ``skill_read`` na sorte do
@@ -1055,16 +1198,54 @@ class SkillLibrary:
             return None
         matched: list[tuple[int, SkillEntry, list[str]]] = []
         for e in entries:
-            hits = [k for k in e.keywords if _keyword_hit(_norm(k), msg)]
+            hits = e.acertos(msg)
             if hits:
                 matched.append((len(hits), e, hits))
         if not matched:
             return None
         matched.sort(key=lambda m: (-m[0], m[1].name))
         top = matched[: self._MATCH_NOTE_MAX_SKILLS]
+        # Com material (anexo/colagem), a palavra de skill que lê dado dele NÃO é
+        # ordem: o alvo do pedido é o material (docs/material-do-turno-e-tabelas-plan.md).
+        cedidas = [m for m in top if self._cede(m[1], material)]
+        top = [m for m in top if not self._cede(m[1], material)]
+        if material is not None and top:
+            # Com material, nenhuma palavra é ordem: a que não lê dado dele vira oferta.
+            nomes_oferta = ", ".join(
+                f"`{e.name}` (casou: {', '.join(hits[:3])})" for _, e, hits in top
+            )
+            ofertas = (
+                f"A mensagem também casa com {nomes_oferta}, mas traz {material.descricao()}: "
+                "se a palavra veio do material e não do pedido dele, deixe a skill de lado. "
+                "Abra com `skill_read` só se o pedido precisar dela."
+            )
+            top = []
+        else:
+            ofertas = ""
+        partes: list[str] = []
+        if cedidas:
+            nomes_cedidos = ", ".join(
+                f"`{e.name}` (casou: {', '.join(hits[:3])})" for _, e, hits in cedidas
+            )
+            partes.append(
+                f"Palavra de skill que lê dado dele: {nomes_cedidos}. Mas o alvo deste "
+                f"pedido é {material.descricao()}: responda a partir DELE, lendo-o. Só abra "
+                "essa skill (`skill_read`) se ele pedir para gravar ou consultar o dado "
+                "que ela guarda — e, se abrir, dizer que gravou sem chamar a tool é mentira."
+            )
+        if ofertas:
+            partes.append(ofertas)
+        if not top:
+            return "\n".join(partes) or None
         names = ", ".join(
             f"`{e.name}` (casou: {', '.join(hits[:3])})" for _, e, hits in top
         )
+        if partes:
+            return "\n".join(partes) + "\n" + self._match_note_imperativo(names)
+        return self._match_note_imperativo(names)
+
+    @staticmethod
+    def _match_note_imperativo(names: str) -> str:
         return (
             f"⚠️ Esta mensagem casa com {names}. Se o pedido for sobre isso, chame "
             "`skill_read` dessa skill ANTES de responder e execute o que ela mandar "
@@ -1083,47 +1264,50 @@ class SkillLibrary:
     def _discovery_filter(
         self, entries: list[SkillEntry], user_message: str
     ) -> list[SkillEntry]:
-        """Aplica o modo de descoberta de cada skill (§8.2 do plano).
+        """Tira do catálogo só a skill ``discovery: oculta``.
 
-        É aqui que 20 cadastros instalados deixam de custar ~400 tokens em toda
-        mensagem: eles nascem `discovery: keyword` e só aparecem quando o assunto
-        aparece. Skill sem `keywords` declarada em modo `keyword` seria
-        indescobrível — essa cai para `always`, que é o comportamento seguro.
+        ``keyword`` escondia a skill até a mensagem casar uma palavra dela: o
+        modelo não achava o que não via ("como tá minha fila?" sem a palavra
+        "playlist"). No F0 de 27/11 (docs/descoberta-de-ferramentas-plan.md §8.1)
+        mostrar as 16 skills levou o acerto de 7/33 para 22/33 sem sujar controle
+        e sem custo de tokens. O custo de muitos cadastros fica com os grupos
+        (``_catalog_lines``) e com o teto ``skills_catalog_max_entries``.
+        ``user_message`` fica na assinatura pelos chamadores.
         """
-        msg = _norm(user_message)
-        out: list[SkillEntry] = []
-        for entry in entries:
-            mode = (entry.discovery or "always").lower()
-            if mode == "oculta":
-                continue
-            if mode == "keyword" and entry.keywords:
-                name_token = _norm(entry.name.replace("-", " "))
-                hit = bool(msg) and (
-                    name_token in msg
-                    or any(_keyword_hit(_norm(k), msg) for k in entry.keywords if k)
-                )
-                if not hit:
-                    continue
-            out.append(entry)
-        return out
+        return [e for e in entries if (e.discovery or "always").lower() != "oculta"]
+
+    @staticmethod
+    def _catalog_line(entry: SkillEntry) -> str:
+        """``- nome — o que faz. Não confundir: o que a tool solta não faz.`` Sem corte."""
+        line = f"- {entry.name} — {entry.description}"
+        if entry.instead:
+            line += f" Não confundir: {entry.instead}"
+        return line
 
     def _catalog_lines(self, entries: list[SkillEntry]) -> list[str]:
-        """Uma linha por skill — MENOS as agrupadas, que viram uma linha só.
+        """Uma linha por skill — MENOS os grupos grandes, que viram uma linha só.
 
         `group: cadastros` com 20 skills passa de ~400 tokens para ~25. O modelo
         continua sabendo que elas existem e como abrir cada uma (`skill_read`).
+        Grupo pequeno (até ``[skills] grupo_expandido_ate``) sai uma linha por
+        skill: só o nome não diz o que ela responde.
         """
+        try:
+            from shared.ajustes import ajustes
+
+            expande_ate = int(ajustes().skills.grupo_expandido_ate)
+        except Exception:  # noqa: BLE001
+            expande_ate = 6
         lines: list[str] = []
         groups: dict[str, list[SkillEntry]] = {}
         for entry in entries:
             if entry.group:
                 groups.setdefault(entry.group, []).append(entry)
             else:
-                lines.append(f"- {entry.name} — {entry.description}")
+                lines.append(self._catalog_line(entry))
         for group, members in sorted(groups.items()):
-            if len(members) == 1:
-                only = members[0]
-                lines.append(f"- {only.name} — {only.description}")
+            if len(members) <= max(1, expande_ate):
+                lines.extend(self._catalog_line(m) for m in members)
                 continue
             names = ", ".join(sorted(m.name for m in members))
             lines.append(

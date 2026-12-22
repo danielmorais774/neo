@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import uuid as uuid_mod
+from zipfile import BadZipFile, ZipFile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable
@@ -31,7 +32,8 @@ from uuid import UUID
 from sqlalchemy import text as sa_text
 from sqlmodel import select
 
-from db.models.stored_file import FILE_ORIGINS, RETENTIONS, StoredFile
+from core.composition.publication import active_operation, operation_of, verified_entry
+from db.models.stored_file import FILE_ORIGINS, RETENTIONS, ImageComposition, StoredFile
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,21 @@ def safe_name(name: str) -> str:
     base = re.sub(r"[\x00-\x1f\x7f]", "", base)
     base = base.lstrip(".") or "arquivo"
     return base[:255]
+
+
+#: Arquivos por chamada do ``stage_many``.
+_STAGE_MAX = 80
+
+
+def _nome_livre(nome: str, usados: set[str]) -> str:
+    """``foto.jpg`` duas vezes no mesmo lote: a segunda vira ``foto (2).jpg``."""
+    base, ponto, ext = nome.rpartition(".")
+    radical, sufixo = (base, f".{ext}") if ponto and base else (nome, "")
+    livre, n = nome, 2
+    while livre.casefold() in usados:
+        livre, n = f"{radical} ({n}){sufixo}", n + 1
+    usados.add(livre.casefold())
+    return livre
 
 
 class FileStore:
@@ -167,13 +184,14 @@ class FileStore:
         session_id: UUID | None = None,
         retention: str = "temp",
         source: dict[str, Any] | None = None,
+        db_session: Any = None,
     ) -> StoredFile:
-        """Ingere bytes já em memória (upload pequeno, media do WhatsApp)."""
+        """Ingere bytes em memória. Com db_session, o chamador finaliza a transação."""
         return await self._ingest(
             writer=lambda dst: self._write_bytes(dst, data),
             declared_size=len(data),
             name=name, origin=origin, mime=mime, user_id=user_id,
-            session_id=session_id, retention=retention, source=source,
+            session_id=session_id, retention=retention, source=source, db_session=db_session,
         )
 
     async def ingest_stream(
@@ -207,13 +225,31 @@ class FileStore:
         session_id: UUID | None = None,
         retention: str = "temp",
         source: dict[str, Any] | None = None,
+        validate_workbook: bool = False,
     ) -> StoredFile:
         """Ingere um arquivo já em disco (harvest do /workspace)."""
         src = Path(path)
+        display = name or src.name
+
+        def copy(dst: Path) -> tuple[str, int]:
+            result = self._copy_file(src, dst)
+            if validate_workbook and display.lower().endswith((".xlsx", ".xlsm")):
+                try:
+                    with ZipFile(dst) as book:
+                        book.getinfo("[Content_Types].xml")
+                        book.getinfo("xl/workbook.xml")
+                except (BadZipFile, KeyError) as exc:
+                    raise FileStoreError(
+                        "invalid_workbook",
+                        f"{display!r} não é uma planilha Excel válida. Gere o arquivo com "
+                        "uma biblioteca de planilhas, confira que ele abre e chame file_save novamente.",
+                    ) from exc
+            return result
+
         return await self._ingest(
-            writer=lambda dst: self._copy_file(src, dst),
+            writer=copy,
             declared_size=None,
-            name=name or src.name, origin=origin, mime=mime, user_id=user_id,
+            name=display, origin=origin, mime=mime, user_id=user_id,
             session_id=session_id, retention=retention, source=source,
         )
 
@@ -229,6 +265,7 @@ class FileStore:
         session_id: UUID | None,
         retention: str,
         source: dict[str, Any] | None,
+        db_session: Any = None,
     ) -> StoredFile:
         if origin not in FILE_ORIGINS:
             raise FileStoreError("bad_origin", f"origin inválida: {origin!r}")
@@ -272,10 +309,13 @@ class FileStore:
             mime=resolved_mime, size_bytes=size, sha256=sha, retention=retention,
             expires_at=expires_at, status="available", meta_json=meta,
         )
-        async with self._db.get_session() as session:
-            session.add(entry)
-            await session.commit()
-            await session.refresh(entry)
+        if db_session is None:
+            async with self._db.get_session() as session:
+                session.add(entry)
+                await session.commit()
+                await session.refresh(entry)
+        else:
+            db_session.add(entry)
         logger.info(
             "[files] ingest %s (%s, %d bytes, origin=%s, retention=%s)",
             entry.id, display, size, origin, retention,
@@ -362,7 +402,58 @@ class FileStore:
         if fid is None:
             return None
         async with self._db.get_session() as session:
-            return await session.get(StoredFile, fid)
+            entry = await session.get(StoredFile, fid)
+            try:
+                operation = operation_of(entry)
+            except (ValueError, TypeError, AttributeError):
+                return None
+            if operation and not verified_entry(await session.get(ImageComposition, operation), entry):
+                return None
+        if operation and not await self.blob_matches(entry.sha256):
+            return None
+        return entry
+
+    async def find_equivalente(self, entry: StoredFile) -> StoredFile | None:
+        """A linha MAIS ANTIGA com os mesmos bytes e o mesmo nome, do mesmo dono e conversa.
+
+        O catálogo cria uma linha por ingestão e deduplica só o blob. Sem isto, publicar
+        de novo o mesmo arquivo (um `cp` no sandbox seguido de `file_save`) produz um
+        `file_id` novo que o resto do sistema toma por outra versão. Só compara linhas
+        disponíveis, do mesmo usuário e da mesma conversa, e nunca composição.
+        """
+        if not entry.user_id or not entry.session_id or not entry.sha256:
+            return None
+        async with self._db.get_session() as session:
+            rows = (await session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.user_id == entry.user_id,
+                    StoredFile.session_id == entry.session_id,
+                    StoredFile.sha256 == entry.sha256,
+                    StoredFile.status == "available",
+                    StoredFile.id != entry.id,
+                )
+                .order_by(StoredFile.created_at)  # type: ignore[arg-type]
+            )).scalars().all()
+        alvo = (entry.name or "").casefold()
+        for row in rows:
+            if (row.name or "").casefold() == alvo and not operation_of(row):
+                return row
+        return None
+
+    async def blob_matches(self, expected: str) -> bool:
+        """Confere o conteúdo físico antes de projetar um recibo de composição."""
+        def compare() -> bool:
+            digest = hashlib.sha256()
+            try:
+                with self.blob_path(expected).open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(_CHUNK), b""):
+                        digest.update(chunk)
+            except (FileStoreError, OSError):
+                return False
+            return digest.hexdigest() == expected
+
+        return await asyncio.to_thread(compare)
 
     async def list_files(
         self,
@@ -486,6 +577,46 @@ class FileStore:
         await self._touch(entry.id)
         return {"file_id": str(entry.id), "target": target, **ref}
 
+    async def stage_many(self, file_ids: list[str], *, target: str = "workbench") -> dict[str, Any]:
+        """Vários arquivos de uma vez. Um que falte não impede os outros, e é dito pelo id.
+
+        session-3cd719f8: com um arquivo por chamada, 20 fotos eram 20 rodadas do modelo. Ele
+        parou na sexta e entregou a colagem com 6.
+        """
+        if len(file_ids) > _STAGE_MAX:
+            raise FileStoreError("too_many", f"são {len(file_ids)} arquivos; o limite é {_STAGE_MAX} por chamada.")
+        stager = self._stagers.get(target)
+        if stager is None:
+            known = ", ".join(sorted(self._stagers)) or "(nenhum)"
+            raise FileStoreError("unknown_target", f"target '{target}' não suportado. Disponíveis: {known}")
+        itens: list[tuple[StoredFile, str]] = []
+        falhas: list[dict[str, str]] = []
+        usados: set[str] = set()
+        for fid in file_ids:
+            entry = await self.get(fid)
+            if entry is None or entry.status != "available":
+                falhas.append({
+                    "file_id": fid,
+                    "motivo": "não existe no catálogo" if entry is None else f"arquivo está '{entry.status}'",
+                })
+                continue
+            itens.append((entry, _nome_livre(safe_name(entry.name), usados)))
+        if not itens:
+            raise FileStoreError("not_found", "nenhum destes arquivos está no catálogo.")
+        prontos, erros, nota = await stager.stage_many(itens)
+        for entry, motivo in erros:
+            falhas.append({"file_id": str(entry.id), "motivo": motivo})
+        for entry, _ in prontos:
+            await self._touch(entry.id)
+        if not prontos:
+            raise RuntimeError(f"falha ao materializar no sandbox: {erros[0][1] if erros else 'sem detalhe'}")
+        return {
+            "target": target, "pedidos": len(file_ids), "no_sandbox": len(prontos),
+            "arquivos": [{"file_id": str(entry.id), "path": path} for entry, path in prontos],
+            **({"falhas": falhas} if falhas else {}),
+            "note": nota,
+        }
+
     async def harvest(
         self,
         workspace_path: str,
@@ -497,6 +628,10 @@ class FileStore:
         session_id: UUID | None = None,
     ) -> StoredFile:
         """Registra no catálogo um arquivo que o Neo produziu no /workspace."""
+        if active_operation() is not None:
+            raise FileStoreError(
+                "composition_requires_receipt", "O arquivo desta composição precisa passar pelo executor verificado.",
+            )
         real = self.resolve_workspace_path(workspace_path)
         if not real.is_file():
             raise FileStoreError("not_found", f"não existe arquivo em {workspace_path!r} no workspace.")
@@ -504,6 +639,7 @@ class FileStore:
             real, name=name or real.name, origin=origin, retention=retention,
             user_id=user_id, session_id=session_id,
             source={"workspace_path": str(workspace_path)},
+            validate_workbook=True,
         )
 
     async def set_retention(self, file_id: UUID | str, retention: str) -> StoredFile:

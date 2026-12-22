@@ -113,6 +113,7 @@ async def get_catalog() -> dict[str, Any]:
     db, llm = _ready()
     if catalog.current().source != "db":
         await store.refresh(db, llm)
+    await store.sincronizar_visao(db, llm)
     return await _payload()
 
 

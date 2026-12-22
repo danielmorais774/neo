@@ -12,13 +12,17 @@ import json
 import logging
 import re
 import unicodedata
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from core.authority.turn import contamination_sources
 from core.llm.router import LLMRouter
 from core.pks.training_envelope import TrainingEnvelopeParser
 from db.async_client import AsyncPostgresClient
 from shared.types import Message, MessageRole
+
+if TYPE_CHECKING:
+    from db.models.user_preference import UserPreference
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +86,15 @@ class PreferenceExtractor:
             return []
         if _ENVELOPE_PARSER.parse(user_message).is_training or self._looks_like_agent_training(user_message):
             logger.info("[PREF] Skipping user preference extraction for agent training message")
+            return []
+        # A preferência extraída entra em todo prompt seguinte: é uma saída que o portão
+        # não vê, como o aprendizado automático do PKS (core/pks/service.py). Num turno que
+        # leu texto de terceiro, a resposta pode repetir o que a fonte dizia.
+        fontes = contamination_sources()
+        if fontes:
+            logger.warning(
+                "[PREF] extração recusada: o turno leu conteúdo de terceiro (%s)", fontes,
+            )
             return []
 
         try:
@@ -197,13 +210,18 @@ class PreferenceExtractor:
         )
         return any(marker in normalized for marker in markers)
 
+    async def get_preference_items(
+        self, user_id: UUID | None = None, service: str = "neo-desktop",
+    ) -> list[UserPreference]:
+        return await self.db.get_preferences(user_id=user_id, service=service)
+
     async def get_preferences_text(
         self,
         user_id: UUID | None = None,
         service: str = "neo-desktop",
     ) -> str | None:
         """Build a formatted text block of all user preferences for injection into system prompt."""
-        prefs = await self.db.get_preferences(user_id=user_id, service=service)
+        prefs = await self.get_preference_items(user_id=user_id, service=service)
         if not prefs:
             return None
 

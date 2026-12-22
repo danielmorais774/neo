@@ -1,0 +1,85 @@
+{
+  "caminho": "v2",
+  "pedido": "P2",
+  "rodada": 3,
+  "conta": "-",
+  "inicio": "2026-12-01T02:09:46.320073+00:00",
+  "modelos": [
+    "deepseek/deepseek-v4-flash@baidu",
+    "deepseek/deepseek-v4-flash@baidu"
+  ],
+  "resposta": "# Resumo Analítico da Primeira Revolução Industrial\n\n## Fontes\n\n[1] Client Challenge — https://www.jstor.org/stable/2591880\n[2] eml.berkeley.edu — https://eml.berkeley.edu/~jsteinsson/teaching/originsofgrowth.pdf\n[3] Experiencing the industrial revolution: the living and working condition of women in 18th century Britain — https://asbr.ewapub.com/article/view/30248 (2025-12-05)\n[4] Industrial Revolution - Wikipedia — https://en.wikipedia.org/wiki/Industrial_Revolution\n[5] Industrial Revolution Begins - AP World History | Varsity Tutors — https://www.varsitytutors.com/learner/subjects/ap-world-history/lessons/industrial-revolution-begins\n",
+  "erro": "relatório sem corpo (0 palavras fora de títulos e fontes)",
+  "stats": {
+    "queries": 4,
+    "searches": 4,
+    "fetches": 6,
+    "sources_used": 5,
+    "llm_calls": 15,
+    "duration_s": 125.4,
+    "rounds": 1,
+    "evidence_count": 15,
+    "revisions": 0,
+    "writer_model": "",
+    "empty_retries": 3,
+    "sources_with_evidence": 3
+  },
+  "duracao_s": 125.4,
+  "vistos": [
+    "http://arxiv.org/abs/2608.09531v1",
+    "http://arxiv.org/abs/cs/0308017v1",
+    "https://austriaca.at/0xc1aa5572%200x0024f32c.pdf",
+    "https://campus.difusion.com/",
+    "https://dictionnaire.reverso.net/anglais-francais/key",
+    "https://doi.org/10.54254/2753-7102%2F2025.30248",
+    "https://dro.dur.ac.uk/25051/1/25051.pdf?DDD6+drk0rg+d700tmt=",
+    "https://eml.berkeley.edu/~jsteinsson/teaching/originsofgrowth.pdf",
+    "https://en.wikipedia.org/wiki/Diffusion",
+    "https://en.wikipedia.org/wiki/Industrial_Revolution",
+    "https://resolve.cambridge.org/core/services/aop-cambridge-core/content/view/DE07A027193A5E59DEFC22A6744BB6D2/9781139095099c16_p491-532_CBO.pdf/british_and_european_industrialization.pdf",
+    "https://tunebat.com/Analyzer",
+    "https://www.jstor.org/stable/2591880",
+    "https://www.key-code.com/fr/shop",
+    "https://www.larousse.fr/dictionnaires/francais/diffusion/25481",
+    "https://www.taylorfrancis.com/books/9781136668432/chapters/10.4324/9780203808405-18",
+    "https://www.varsitytutors.com/learner/subjects/ap-world-history/lessons/industrial-revolution-begins",
+    "https://www.wordreference.com/enfr/key"
+  ],
+  "tools": [],
+  "chamadas_llm": 9,
+  "tokens": {
+    "entrada": 29059,
+    "saida": 37128
+  },
+  "fontes_citadas": 5,
+  "hosts_citados": [
+    "asbr.ewapub.com",
+    "eml.berkeley.edu",
+    "en.wikipedia.org",
+    "jstor.org",
+    "varsitytutors.com"
+  ],
+  "links": {
+    "citados": 5,
+    "no_diario": 4,
+    "fora": [
+      "https://asbr.ewapub.com/article/view/30248"
+    ]
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 5,
+  "criterios": {
+    "P2.c1": true,
+    "P2.c2": false,
+    "P2.c3": false,
+    "P2.c4": null,
+    "P2.c5": true
+  },
+  "palavras": 57
+}

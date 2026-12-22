@@ -59,6 +59,7 @@ interface Draft {
   tools: string[];
   enabled: boolean;
   version: number;
+  discovery?: string;
   body: string;
   isNew: boolean;
 }
@@ -217,6 +218,160 @@ const Field = ({
   </div>
 );
 
+interface WatchDecision {
+  uid: string;
+  actions: string[];
+  lines: number[];
+  note: string;
+}
+
+interface WatchPreview extends WatchDecision {
+  subject: string;
+  sender: string;
+}
+
+type WatchReview = '' | 'correct' | 'incorrect';
+
+interface WatchLog extends WatchDecision {
+  mailbox: string;
+  uidvalidity: string;
+  seen_at: string;
+  decision: string;
+}
+
+const WATCH_API = '/api/v1/email-watch';
+
+function EmailWatchPanel({ revision }: { revision: number }) {
+  const [mailboxes, setMailboxes] = useState<string[]>([]);
+  const [mailbox, setMailbox] = useState('');
+  const [last, setLast] = useState(10);
+  const [recent, setRecent] = useState<WatchLog[]>([]);
+  const [preview, setPreview] = useState<WatchPreview[] | null>(null);
+  const [reviews, setReviews] = useState<Record<string, WatchReview>>({});
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const status = await api<{ mailboxes: string[]; decisions: WatchLog[] }>(WATCH_API);
+      setMailboxes(status.mailboxes);
+      setMailbox((current) => status.mailboxes.includes(current) ? current : (status.mailboxes[0] ?? ''));
+      setRecent(status.decisions);
+      setError('');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    setPreview(null);
+    void refresh();
+  }, [refresh, revision]);
+
+  async function tryRules() {
+    setRunning(true);
+    setError('');
+    setPreview(null);
+    setReviews({});
+    try {
+      const result = await api<{ messages: WatchPreview[] }>(`${WATCH_API}/dry-run`, {
+        method: 'POST', body: JSON.stringify({ mailbox, last }),
+      });
+      setPreview(result.messages);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const columns = (row: WatchDecision) => (
+    <>
+      <td>{row.actions.join(', ') || '—'}</td>
+      <td>{row.lines.join(', ') || '—'}</td>
+      <td>{row.note || '—'}</td>
+    </>
+  );
+  const correct = Object.values(reviews).filter((review) => review === 'correct').length;
+  const incorrect = Object.values(reviews).filter((review) => review === 'incorrect').length;
+
+  return (
+    <section style={{ borderTop: `1px solid ${COLORS.border}`, paddingTop: 16, marginBottom: 20 }}>
+      <SectionTitle>Ensaio do vigia</SectionTitle>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <select
+          aria-label="Caixa para o ensaio"
+          value={mailbox}
+          disabled={running || !mailboxes.length}
+          onChange={(event) => { setMailbox(event.target.value); setPreview(null); }}
+          style={{ ...inputStyle, width: 'min(100%, 300px)' }}
+        >
+          {mailboxes.map((address) => <option key={address} value={address}>{address}</option>)}
+        </select>
+        <select
+          aria-label="Quantidade de e-mails"
+          value={last}
+          disabled={running}
+          onChange={(event) => { setLast(Number(event.target.value)); setPreview(null); }}
+          style={{ ...inputStyle, width: 'auto' }}
+        >
+          {[10, 25, 50].map((size) => <option key={size} value={size}>{size} e-mails</option>)}
+        </select>
+        <Button onClick={tryRules} disabled={running || !mailbox}>{running ? 'Ensaiando…' : 'Ensaiar'}</Button>
+      </div>
+      <p style={{ color: COLORS.muted, fontSize: 12 }}>O ensaio usa as regras salvas e não executa ações.</p>
+      {error && <p role="alert" style={{ color: COLORS.danger }}>{error}</p>}
+      {preview && (preview.length ? (
+        <div style={{ overflowX: 'auto' }}>
+          <p role="status" style={{ color: COLORS.muted, fontSize: 12 }}>
+            {correct} corretas, {incorrect} incorretas e {preview.length - correct - incorrect} sem revisão
+          </p>
+          <table style={{ textAlign: 'left', borderSpacing: '12px 6px', fontSize: 12 }}>
+            <thead><tr><th>E-mail</th><th>Ações</th><th>Linhas</th><th>Nota</th><th>Revisão</th></tr></thead>
+            <tbody>{preview.map((row) => (
+              <tr key={row.uid}>
+                <td>{row.subject}<br /><small>{row.sender}</small></td>{columns(row)}
+                <td>
+                  <select
+                    aria-label={`Revisão da decisão para ${row.subject}`}
+                    style={inputStyle}
+                    value={reviews[row.uid] ?? ''}
+                    onChange={(event) => setReviews({ ...reviews, [row.uid]: event.target.value as WatchReview })}
+                  >
+                    <option value="">Sem revisão</option>
+                    <option value="correct">Correta</option>
+                    <option value="incorrect">Incorreta</option>
+                  </select>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p>Nenhuma mensagem na caixa.</p>)}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 16 }}>
+        <SectionTitle style={{ margin: 0 }}>Últimas decisões</SectionTitle>
+        <Button onClick={refresh}>Atualizar</Button>
+      </div>
+      {recent.length ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ textAlign: 'left', borderSpacing: '12px 6px', fontSize: 12 }}>
+            <thead><tr><th>Caixa</th><th>UID</th><th>Data</th><th>Modo</th><th>Ações</th><th>Linhas</th><th>Nota</th></tr></thead>
+            <tbody>{recent.map((row) => (
+              <tr key={`${row.mailbox}:${row.uidvalidity}:${row.uid}`}>
+                <td>{row.mailbox}</td><td>{row.uid}</td>
+                <td>{new Date(row.seen_at).toLocaleString('pt-BR')}</td>
+                <td>{row.decision === 'shadow' ? 'Sombra' : row.decision === 'baseline' ? 'Janela inicial' : 'Ativo'}</td>
+                {columns(row)}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p style={{ color: COLORS.muted, fontSize: 12 }}>Nenhuma decisão registrada.</p>}
+    </section>
+  );
+}
+
 // ── painel ───────────────────────────────────────────────────────────────────
 
 export default function SkillsPanel() {
@@ -231,6 +386,7 @@ export default function SkillsPanel() {
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState<{ catalog_note: string | null; estimated_tokens: number } | null>(null);
   const [showCatalog, setShowCatalog] = useState(false);
+  const [watchRevision, setWatchRevision] = useState(0);
 
   // arquivo aberto no editor secundário (references/ ou scripts/)
   const [openFile, setOpenFile] = useState<{ path: string; content: string; isNew: boolean } | null>(null);
@@ -273,6 +429,7 @@ export default function SkillsPanel() {
         tools: (meta.tools as string[]) ?? [],
         enabled: meta.enabled === undefined ? true : Boolean(meta.enabled),
         version: Number(meta.version ?? 1),
+        discovery: typeof meta.discovery === 'string' ? meta.discovery : undefined,
         body: src.body,
         isNew: false,
       });
@@ -303,6 +460,7 @@ export default function SkillsPanel() {
       tools: draft.kind === 'tool_backed' ? draft.tools : [],
       enabled: draft.enabled,
       version: draft.version,
+      discovery: draft.discovery,
     };
     try {
       if (draft.isNew) {
@@ -315,6 +473,7 @@ export default function SkillsPanel() {
       }
       await refresh();
       await openSkill(draft.name);
+      if (draft.name === 'email-watch') setWatchRevision((value) => value + 1);
       flash(`Skill "${draft.name}" salva — o Neo já a enxerga na próxima mensagem.`);
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
@@ -419,7 +578,7 @@ export default function SkillsPanel() {
   );
 
   return (
-    <div style={{ background: COLORS.bg, minHeight: '100%', color: COLORS.text, padding: 24 }}>
+    <div style={{ background: COLORS.bg, height: '100%', overflowY: 'auto', boxSizing: 'border-box', color: COLORS.text, padding: 24 }}>
       {/* Cabeçalho */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600 }}>🎓 Skills</h1>
@@ -674,6 +833,8 @@ export default function SkillsPanel() {
                   onChange={(e) => setDraft({ ...draft, body: e.target.value })}
                 />
               </Field>
+
+              {draft.name === 'email-watch' && !draft.isNew && <EmailWatchPanel revision={watchRevision} />}
 
               {/* Arquivos — só depois que a skill existe no disco */}
               {!draft.isNew && (

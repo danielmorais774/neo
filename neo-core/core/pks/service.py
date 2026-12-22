@@ -147,7 +147,7 @@ class PKSService:
 
         Medido na session-20cb02b6 (09/11): o bloco de Alta Prioridade
         `neo-communication-preferences` carregava, como "exemplos", SETE
-        resultados de job ("Job: 'Extrair questões do Portal para .txt'… Q1–Q10
+        resultados de job ("Job: 'Extrair questões do sistema para .txt'… Q1–Q10
         extraídas…"). A continuação de job entra no laço como turno novo, o texto
         dela tem "você"/"responder", e o extrator de política de comunicação a
         guardou como se fosse ele ensinando. Resultado: o conteúdo de um job antigo

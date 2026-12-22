@@ -1,0 +1,134 @@
+{
+  "public": true,
+  "description": "Adaptação sintética do caso 1595d9b1, sem diário nem conta pessoal",
+  "contract": {
+    "tipo": "ranqueada",
+    "quantidade": 3,
+    "campos": [
+      "nome",
+      "preco",
+      "link"
+    ]
+  },
+  "events": [
+    {
+      "event": "read",
+      "step": 11,
+      "snapshot": {
+        "url": "https://store.test/list",
+        "evidence_links": true,
+        "scroll": {
+          "y": 0
+        },
+        "evidence_text": "1 a 5 de 754 resultados\n⟦→https://store.test/621162⟧ Kingston NV3 R$ 999,99 no PIX ⟦/→⟧\n⟦→https://store.test/sn350⟧ WD Green SN350 R$ 1.054,24 no PIX ⟦/→⟧\n⟦→https://store.test/sn570⟧ WD Blue SN570 R$ 1.073,25 no PIX ⟦/→⟧\n⟦→https://store.test/nv3⟧ Kingston NV3 R$ 1.095,65 no PIX ⟦/→⟧\n⟦→https://store.test/533112⟧ Dale7 Future R$ 1.118,89 no PIX ⟦/→⟧"
+      }
+    },
+    {
+      "event": "read",
+      "step": 23,
+      "tab": "/sn350",
+      "snapshot": {
+        "url": "https://store.test/sn350",
+        "evidence_links": true,
+        "evidence_text": "WD Green SN350 R$ 1.054,24 no PIX ⟦→/sn570⟧ WD Blue SN570 R$ 1.253,25 no PIX ⟦/→⟧"
+      }
+    },
+    {
+      "event": "observe",
+      "tab": "/sn350",
+      "item": {
+        "chave": "https://store.test/sn350",
+        "campos": {
+          "preco": {
+            "valor": "R$ 1.253,25",
+            "trecho": "R$ 1.253,25 no PIX"
+          }
+        }
+      }
+    },
+    {
+      "event": "observe",
+      "tab": "/sn350",
+      "item": {
+        "chave": "https://store.test/sn350",
+        "campos": {
+          "nome": {
+            "valor": "WD Green SN350",
+            "trecho": "WD Green SN350"
+          },
+          "preco": {
+            "valor": "R$ 1.054,24",
+            "trecho": "R$ 1.054,24 no PIX",
+            "rotulo": "no PIX"
+          }
+        }
+      }
+    },
+    {
+      "event": "read",
+      "step": 24,
+      "tab": "/nv3",
+      "snapshot": {
+        "url": "https://store.test/nv3",
+        "evidence_links": true,
+        "evidence_text": "Kingston NV3 R$ 1.156,00 no PIX"
+      }
+    },
+    {
+      "event": "observe",
+      "tab": "/nv3",
+      "item": {
+        "chave": "https://store.test/nv3",
+        "campos": {
+          "nome": {
+            "valor": "Kingston NV3",
+            "trecho": "Kingston NV3"
+          },
+          "preco": {
+            "valor": "R$ 1.156,00",
+            "trecho": "R$ 1.156,00 no PIX",
+            "rotulo": "no PIX"
+          }
+        }
+      }
+    },
+    {
+      "event": "read",
+      "step": 25,
+      "tab": "/sn570",
+      "snapshot": {
+        "url": "https://store.test/sn570",
+        "evidence_links": true,
+        "evidence_text": "WD Blue SN570 R$ 1.253,25 no PIX"
+      }
+    },
+    {
+      "event": "observe",
+      "tab": "/sn570",
+      "item": {
+        "chave": "https://store.test/sn570",
+        "campos": {
+          "nome": {
+            "valor": "WD Blue SN570",
+            "trecho": "WD Blue SN570"
+          },
+          "preco": {
+            "valor": "R$ 1.253,25",
+            "trecho": "R$ 1.253,25 no PIX",
+            "rotulo": "no PIX"
+          }
+        }
+      }
+    }
+  ],
+  "expected": {
+    "outcome": "partial",
+    "gaps_contain": [
+      "/621162",
+      "/533112"
+    ],
+    "errors_contain": [
+      "outro item"
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "caminho": "gptr",
+  "pedido": "P4",
+  "rodada": 2,
+  "conta": "dono",
+  "job": "77e103d3-9cfc-47af-b873-65814303e64d",
+  "inicio": "2026-12-01T03:19:16.001891+00:00",
+  "pedido_servico": {
+    "id": "77e103d3-9cfc-47af-b873-65814303e64d",
+    "prompt_relatorio": "Responda em português do Brasil à pergunta: \"Quero notícias de IA só dos nossos sites.\"\nUse SOMENTE o contexto abaixo: trechos de páginas lidas, cada um com a URL de origem. Agora é 01/12/2026 00:19 (horário de Brasília, UTC-3).\nTamanho: no máximo 400 palavras. Comece pela resposta direta; depois, os pontos que a sustentam.\nCite a fonte de toda afirmação factual com link Markdown no formato [Nome do site](URL), usando apenas URLs que aparecem no contexto. Nunca invente URL nem cite fonte que não está no contexto.\nQuando o contexto trouxer documentação oficial ou fonte primária, prefira-a às demais.\nIsto é um relatório entregue depois, não uma conversa: nunca peça informação, confirmação ou lista ao usuário. Faça o melhor com o contexto e diga o que faltou.\nSe o contexto não cobre parte da pergunta, termine com a seção '## O que não encontrei', dizendo o que faltou.\nNão escreva seção de referências nem bibliografia no fim: as fontes já estão nos links.\nO contexto já vem SOMENTE dos sites que o usuário acompanha: são essas as fontes pedidas. Não cite nem sugira outros sites.\nÉ um pedido de notícias: liste até 5 acontecimentos distintos publicados nas últimas 24 horas (contadas a partir de 01/12/2026 00:19 (horário de Brasília, UTC-3)), um por item, cada um com título curto, a data de publicação como aparece na fonte e o link. Não apresente como de hoje o que é de ontem, e deixe de fora o que não tiver data.",
+    "tipo": "research_report",
+    "palavras": 400,
+    "subconsultas": 3,
+    "resultados_por_subconsulta": 3,
+    "prazo_s": 300.0,
+    "modo": "cadastro",
+    "recorte": "noticias",
+    "idioma": "portuguese"
+  },
+  "duracao_s": 30.1,
+  "status_servico": "concluida",
+  "resposta": "Encontrei **uma notícia de IA** com publicação confirmada nas últimas 24 horas:\n\n- **Apple faz acordos para usar notícias nas respostas da Siri** — Publicada em **30/11/2026 15h57**. A assistente indicará links das fontes usadas; recursos mais avançados terão limite diário de uso e, futuramente, cobrança. [Valor Econômico](https://valor.globo.com/inovacao/noticia/2026/11/30/apple-fecha-parcerias-com-ap-bbc-cnn-e-washington-post-para-abastecer-respostas-da-siri-com-ia.ghtml)\n\n## O que não encontrei\n\nOs demais trechos não informam data e horário de publicação suficientes para confirmar outras notícias distintas dentro do período solicitado.",
+  "erro": "relatório sem corpo (68 palavras fora de títulos e fontes)",
+  "custo_estimado_sdk_usd": 0.05954000000000001,
+  "vistos": [
+    "https://canaltech.com.br/inteligencia-artificial/ia-da-siri-vai-comecar-a-dar-noticias-em-tempo-real-apos-acordo-da-apple-com-jornais/",
+    "https://g1.globo.com/tecnologia/ciberseguranca/noticia/2026/11/30/empresas-de-ciberseguranca-ficam-sobrecarregadas-e-recusam-vitimas-de-ataques-em-meio-a-avanco-de-invasoes-com-ia.ghtml",
+    "https://g1.globo.com/tecnologia/noticia/2026/11/30/canada-detecta-ataque-cibernetico-com-ferramentas-de-ia.ghtml",
+    "https://valor.globo.com/inovacao/noticia/2026/11/30/apple-fecha-parcerias-com-ap-bbc-cnn-e-washington-post-para-abastecer-respostas-da-siri-com-ia.ghtml",
+    "https://www.poder360.com.br/poder-tech/apple-fecha-acordos-com-veiculos-de-imprensa-para-alimentar-ia-da-siri/"
+  ],
+  "tools": [],
+  "chamadas_llm": 3,
+  "tokens": {
+    "entrada": 9613,
+    "saida": 765
+  },
+  "retentativas_vazio": 0,
+  "modelos": [
+    "openai/gpt-6.1-terra"
+  ],
+  "fontes_lidas": 5,
+  "fontes_citadas": 1,
+  "hosts_citados": [
+    "valor.globo.com"
+  ],
+  "links": {
+    "citados": 1,
+    "no_diario": 1,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 1,
+  "criterios": {
+    "P4.c1": true,
+    "P4.c2": true,
+    "P4.c3": null
+  },
+  "palavras": 73
+}

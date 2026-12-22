@@ -1,6 +1,12 @@
 import AppKit
 import CoreGraphics
 
+private let neoBrandImage: NSImage? = {
+    guard let encoded = ProcessInfo.processInfo.environment["NEO_BRAND_ICON"],
+          let data = Data(base64Encoded: encoded) else { return nil }
+    return NSImage(data: data)
+}()
+
 // ── Auto-dispensa consciente de presença (docs/notification-dismiss.md) ──
 //
 // Notificação do Neo era PERMANENTE por acidente: quem publica (o dispatcher de
@@ -34,6 +40,12 @@ private let kIdleThresholdSeconds: TimeInterval = envDouble("NEO_NOTIF_IDLE_S", 
 /// praticamente nada (uma leitura de contador do CoreGraphics por tique).
 private let kPresenceTickSeconds: TimeInterval = 0.5
 
+/// Raio do botão de fechar, que fica meio para fora no canto do cartão.
+private let kCloseButtonR: CGFloat = 13
+
+/// Espaço entre dois cartões empilhados.
+private let kStackGap: CGFloat = 10
+
 /// Segundos desde o último input do usuário (teclado, mouse, trackpad).
 /// `~0` é o `kCGAnyInputEventType`: qualquer evento serve como sinal de vida.
 private func secondsSinceLastUserInput() -> TimeInterval {
@@ -61,25 +73,6 @@ final class NotificationContentView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         onHoverChanged?(false)
-    }
-}
-
-final class AppIconView: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
-        NSColor(calibratedRed: 0.33, green: 0.27, blue: 0.96, alpha: 1).setFill()
-        path.fill()
-
-        let center = NSPoint(x: bounds.midX, y: bounds.midY)
-        let star = NSBezierPath()
-        star.move(to: NSPoint(x: center.x, y: center.y + 13))
-        star.curve(to: NSPoint(x: center.x + 13, y: center.y), controlPoint1: NSPoint(x: center.x + 2, y: center.y + 4), controlPoint2: NSPoint(x: center.x + 9, y: center.y + 2))
-        star.curve(to: NSPoint(x: center.x, y: center.y - 13), controlPoint1: NSPoint(x: center.x + 9, y: center.y - 2), controlPoint2: NSPoint(x: center.x + 2, y: center.y - 4))
-        star.curve(to: NSPoint(x: center.x - 13, y: center.y), controlPoint1: NSPoint(x: center.x - 2, y: center.y - 4), controlPoint2: NSPoint(x: center.x - 9, y: center.y - 2))
-        star.curve(to: NSPoint(x: center.x, y: center.y + 13), controlPoint1: NSPoint(x: center.x - 9, y: center.y + 2), controlPoint2: NSPoint(x: center.x - 2, y: center.y + 4))
-        star.close()
-        NSColor.white.setFill()
-        star.fill()
     }
 }
 
@@ -196,6 +189,11 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
     /// Um relógio só para todos os avisos (não um por cartão).
     private var presenceTimer: Timer?
     private var lastTick: Date?
+    /// Os cartões na tela, na ordem em que chegaram, e o canto de cada um. Antes
+    /// todo cartão nascia no MESMO retângulo: em 26/11 a volta mandou três no
+    /// mesmo segundo e eles ficaram um em cima do outro.
+    private var stackOrder: [String] = []
+    private var stackPosition: [String: String] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         sendEvent(["type": "ready"])
@@ -250,7 +248,7 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
 
         // buttonR: close button radius. The outer container is larger by buttonR on
         // left and top so the button can sit centered on the panel's top-left corner.
-        let buttonR: CGFloat = 13
+        let buttonR = kCloseButtonR
         let frame = windowFrame(width: width, height: height, buttonR: buttonR, position: position)
 
         let window = NotificationPanel(
@@ -316,7 +314,9 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
             }
         }
 
-        let icon = AppIconView(frame: NSRect(x: 16, y: height - 58, width: 38, height: 38))
+        let icon = NSImageView(frame: NSRect(x: 16, y: height - 58, width: 38, height: 38))
+        icon.image = neoBrandImage
+        icon.imageScaling = .scaleProportionallyUpOrDown
         overlay.addSubview(icon)
 
         let appLabel = NSTextField(labelWithString: "Neo")
@@ -450,6 +450,13 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
 
         windows[notificationId]?.close()
         windows[notificationId] = window
+        // Pilha: o cartão novo entra no primeiro lugar livre do canto, sem mexer
+        // nos que já estão na tela (quem está lendo não perde o lugar).
+        if !stackOrder.contains(notificationId) {
+            stackOrder.append(notificationId)
+        }
+        stackPosition[notificationId] = position
+        relayoutStack(position: position, buttonR: buttonR, animated: false)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
 
@@ -487,6 +494,11 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
         remainingMs.removeValue(forKey: notificationId)
         hovered.remove(notificationId)
         stopPresenceTimerIfIdle()
+        stackOrder.removeAll { $0 == notificationId }
+        if let position = stackPosition.removeValue(forKey: notificationId) {
+            // Os de baixo sobem para o lugar que vagou.
+            relayoutStack(position: position, buttonR: kCloseButtonR, animated: true)
+        }
 
         let origin = window.frame.origin
         let slideDistance: CGFloat = window.frame.width + 32
@@ -597,6 +609,41 @@ final class NotificationHostApp: NSObject, NSApplicationDelegate {
             "field_values": fieldValues,
             "inputs": fieldValues,
         ]
+    }
+
+    /// Recoloca os cartões de um canto, do mais antigo (no canto) ao mais novo
+    /// (para dentro da tela). Cima: empilha para baixo; baixo: para cima. O
+    /// "center" não empilha (é modal de propósito).
+    private func relayoutStack(position: String, buttonR: CGFloat, animated: Bool) {
+        guard position != "center" else { return }
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let margin: CGFloat = 16
+        let fromTop = position.hasPrefix("top")
+        var cursor = fromTop ? visible.maxY - margin : visible.minY + margin
+        for id in stackOrder where stackPosition[id] == position {
+            guard let window = windows[id] else { continue }
+            let outer = window.frame
+            let panelH = outer.height - buttonR
+            let y: CGFloat
+            if fromTop {
+                y = cursor - panelH
+                cursor = y - kStackGap - buttonR
+            } else {
+                y = cursor
+                cursor = y + outer.height + kStackGap
+            }
+            guard abs(outer.origin.y - y) > 0.5 else { continue }
+            let target = NSRect(x: outer.origin.x, y: y, width: outer.width, height: outer.height)
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.22
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    window.animator().setFrame(target, display: true)
+                }
+            } else {
+                window.setFrame(target, display: false)
+            }
+        }
     }
 
     private func windowFrame(width panelW: CGFloat, height panelH: CGFloat, buttonR: CGFloat, position: String) -> NSRect {

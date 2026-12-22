@@ -467,12 +467,11 @@ async def test_retomada_usa_a_temperatura_de_oficina():
                                 message="ok", is_final=True)
 
     async def vazio(*a, **kw):
-        return ""
+        return "", {}, False
 
     svc._handle_direct_response = direto
-    svc._build_system_context = lambda md: ""
-    svc._build_attachments_manifest = vazio
-    svc._file_links_block = vazio
+    # A retomada monta o contexto do sistema numa função só (fai_20261207_8x4r).
+    svc._contexto_do_sistema = vazio
     _ = [r async for r in svc._reenter_cognitive(
         uuid4(), user_message="checa lá", pend={"metadata": {}}, extra_note=None,
         slog=None, trace=None, steps=[],

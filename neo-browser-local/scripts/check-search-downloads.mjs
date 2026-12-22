@@ -30,7 +30,7 @@ const chrome = {
           state: "interrupted", error: "NETWORK_FAILED", paused: false,
           bytesReceived: 512, totalBytes: 0, exists: false,
           startTime: new Date(Date.now() - 9000).toISOString() },
-        { id: 79, filename: "/Users/usuario/Downloads/ok.csv", state: "complete",
+        { id: 79, filename: "/Users/usuario/Downloads/ok.csv", state: "complete", mime: "text/csv",
           bytesReceived: 200, totalBytes: 200,
           startTime: new Date(Date.now() - 1000).toISOString() },
       ];
@@ -51,6 +51,8 @@ eq("count", r.count, 3);
 eq("ordem (mais recente 1º)", r.items[0].name, "ok.csv");
 eq("basename do caminho absoluto", r.items[1].name, "Print.zip");
 eq("complete não é incomplete", r.items[0].incomplete, false);
+eq("MIME do registro preservado", r.items[0].mime, "text/csv");
+eq("MIME ausente não é inferido do nome", r.items[1].mime, "");
 eq("in_progress é incomplete", r.items[1].incomplete, true);
 eq("interrupted TAMBÉM é incomplete", r.items[2].incomplete, true);
 eq("erro preservado", r.items[2].error, "NETWORK_FAILED");
@@ -64,5 +66,5 @@ eq("busca por id", consultas[0].id, 77);
 eq("id devolve item", porId.items.length > 0, true);
 
 if (falhas.length) { console.log("FALHOU:\n" + falhas.join("\n")); process.exit(1); }
-console.log("searchDownloads: 13 checagens OK");
+console.log("searchDownloads: 15 checagens OK");
 console.log(JSON.stringify(r.items[2], null, 1));

@@ -50,3 +50,23 @@ def touch_progress() -> None:
     liveness = _current.get()
     if liveness is not None:
         liveness.touch()
+
+
+#: Quem desenha a bolha de progresso deste turno: ``fn(texto, tool)``. Tool longa que sabe
+#: o próprio andamento ("6 de 15") fala por aqui, sem receber a fila por parâmetro.
+_andamento: ContextVar[Callable[[str, str], None] | None] = ContextVar("neo_turn_andamento", default=None)
+
+
+def bind_andamento(fn: Callable[[str, str], None] | None) -> Token:
+    return _andamento.set(fn)
+
+
+def avisar_andamento(texto: str, tool_name: str = "") -> None:
+    """Uma linha na bolha de progresso do turno em curso, se houver um. Nunca levanta."""
+    fn = _andamento.get()
+    if fn is None:
+        return
+    try:
+        fn(texto, tool_name)
+    except Exception:  # noqa: BLE001 — andamento é enfeite, não segura o trabalho
+        pass

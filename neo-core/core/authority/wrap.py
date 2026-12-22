@@ -6,7 +6,7 @@ dos dois. Medido em 2026-10-03: não passa. As tools de job, as da agenda e os
 pipelines de skill (WhatsApp, Home Assistant) têm executor PRÓPRIO, por request,
 e chegam ao modelo pelos mesmos turnos. O que isso custava, em concreto:
 
-- ``deep_read``, ``deep_research``, ``browser_task``, ``browser_local_task`` e
+- ``deep_read``, ``web_pesquisa``, ``browser_task``, ``browser_local_task`` e
   ``browser_screenshot`` são ``fonte_externa`` e **não contaminavam o turno** —
   quem registra contaminação é o ``note_tool_result`` dos dois executores
   gated. Ler um PDF de terceiro e depois mandar e-mail passava como turno limpo,

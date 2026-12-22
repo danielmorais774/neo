@@ -54,6 +54,8 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 from core.browser_local import cofre as _cofre
+from core.credentials.login import ocultar_logins
+from core.entrega.efeito import chave_do_efeito
 from core.browser_local.progresso import (
     Progresso,
     numero_da_nota,
@@ -190,6 +192,9 @@ ACTIONS = {
     # muda, os `ref` mudam, o histórico é cortado nos últimos 8 passos: sem um
     # caderno, o que ele leu no passo 9 não existe mais no passo 20.
     "note": ("texto",),
+    # `chave` + `trecho` para um; `chaves` (lista) para vários da mesma lista.
+    # Quem confere a combinação é o DeliverySession.discard.
+    "descartar": ("motivo",),
     # A MEMÓRIA, por pergunta. Roda no servidor, como `note` e `look`: o device
     # nunca vê este nome.
     #
@@ -324,7 +329,7 @@ def _estado_dos_campos(elements: list | None) -> dict[str, tuple]:
         tipo = str(el.get("type") or "").lower()
         if tag not in _CAMPO_TAGS or tipo in _CAMPO_TIPOS_FORA:
             continue
-        if el.get("panel") or el.get("aberto") is True:
+        if el.get("panel") or el.get("aberto") is True or el.get("search_control") is True:
             continue
         chave = f"{tag}({tipo})|{_rotulo_do_campo(elementos, i)[:120]}"
         # Dois campos com o mesmo nome na tela (o State e o City sem rótulo
@@ -456,7 +461,7 @@ _TETO_DECISAO = TetoAdaptativo("navegador.decisao")
 #: Número, e não adjetivo. "Curto — uma ou duas frases" é o que o prompt dizia
 #: quando o job 5ab98119 escreveu 1.650 caracteres: adjetivo não é verificável
 #: pelo modelo, caractere é. A ideia é a mesma do `_words_for` do
-#: `core/research/agent.py`, que converte o teto de tokens num alvo que cabe
+#: o antigo pipeline de pesquisa, que convertia o teto de tokens num alvo que cabe
 #: FOLGADO — aqui 300 caracteres contra os ~1.260 que a reserva da resposta
 #: (`reserva_resposta` de `[navegador.decisao]`, 600 tokens) comporta, porque o
 #: resto da reserva é do `thought` e do JSON.
@@ -579,7 +584,7 @@ _EXTRACT_CHARS = 3500
 #: Teto de UMA anotação. Era 400, cortados em silêncio, e a nota é o que vai para
 #: o usuário: no job 45e85695 a URL pedida saiu "…amazon.com.br/dp/B0F". Depois
 #: 1000, e foi o mesmo defeito com item maior: no job d73fa72a cada questão do
-#: Portal (enunciado de ~1000 caracteres e cinco alternativas) foi cortada antes
+#: Sistema (enunciado de ~1000 caracteres e cinco alternativas) foi cortada antes
 #: das alternativas. O modelo via a nota truncada, voltava à questão para
 #: completar, a nota nova tinha o mesmo começo e era tida como repetida, e ele
 #: percorreu as 10 questões duas vezes até o PARE. O corte, quando há, é
@@ -662,6 +667,15 @@ def _fichas(texto: str) -> set[str]:
     }
 
 
+def _sobreposicao(a: str, b: str) -> float:
+    """Quanto das palavras da nota MENOR está na maior (0 a 1)."""
+    fa, fb = _fichas(a), _fichas(b)
+    if not fa or not fb:
+        return 0.0
+    menor, maior = (fa, fb) if len(fa) <= len(fb) else (fb, fa)
+    return len(menor & maior) / len(menor)
+
+
 def _nota_cortada(texto: str) -> str:
     """A nota no teto, com o corte DITO: cortar calado é o que fazia o modelo voltar."""
     texto = texto.strip()
@@ -672,6 +686,11 @@ def _nota_cortada(texto: str) -> str:
 
 #: Rótulo de campo que é o LOGIN da conta, quando o valor não tem cara de e-mail.
 _ROTULO_DE_LOGIN = re.compile(r"e-?mail|usu[aá]rio|login|\buser", re.IGNORECASE)
+
+_ROTULO_DE_SENHA = re.compile(r"senha|password|passwd", re.IGNORECASE)
+
+#: O que o modelo lê no lugar do usuário-documento que o cofre digitou.
+_LOGIN_OCULTO = "••• (login do cofre preenchido)"
 
 #: O que a leitura da página mostra no lugar do valor de um campo de senha.
 _SENHA_OCULTA = "•••• (senha preenchida — o valor não aparece)"
@@ -1289,6 +1308,47 @@ class EsperaEsgotada(Exception):
         self.opcoes = list(opcoes or [])
 
 
+class RecusaDoPortao(ValueError):
+    """Um portão recusou a ação ANTES de ela chegar ao device.
+
+    É recusa de validação, não falha de execução: a página não foi tocada. No
+    job 542b36dc a trava do envio vivia dentro de `_perform` e caía no `except`
+    genérico. Ali a recusa armava a trava de repetição ("essa mesma ação acabou
+    de rodar e a tela não mudou", o que era falso), deixava a conferência G4
+    pendente para um clique que não houve e deixava a varredura da DOM culpar o
+    clique anterior. Quem levanta isto segue o caminho das recusas
+    (docs/browser-envio-por-item-e-recusas-plan.md, D2/D3).
+    """
+
+
+#: O erro de ação que veio com diálogo nativo cancelado (`resumo_dos_dialogos`
+#: no desktop).
+_DIALOGO_CANCELADO = re.compile(r"diálogo do navegador \(\w+\).{0,260}? e eu CANCELEI")
+
+#: Símbolo de fechar no começo do rótulo ("× Fechar", "✕ Close", "x Fechar").
+_SIMBOLO_DE_FECHAR = re.compile(r"^(?:[×✕✖⨯]|[xX](?=\s))\s*")
+
+
+def _eh_fechar(rotulo: str) -> bool:
+    """O rótulo é de um controle que FECHA um aviso ou painel ("× Fechar", "Fechar", "×")?
+
+    `_DISMISSES` sozinho não pega "× Fechar", porque o rótulo inteiro precisa
+    ser a palavra. "Voltar" e "Descartar alteração" ficam de fora de propósito:
+    eles mudam a página, não só tiram um aviso da frente.
+    """
+    texto = " ".join(str(rotulo or "").split())
+    if not texto:
+        return False
+    resto = _SIMBOLO_DE_FECHAR.sub("", texto, count=1).strip()
+    return not resto or bool(_DISMISSES.match(resto))
+
+
+def _motivo_curto(texto: str, teto: int = 160) -> str:
+    """A primeira frase de uma recusa, sem a saída sugerida ao modelo."""
+    primeira = str(texto or "").split("\n", 1)[0].split(" — ", 1)[0].strip().rstrip(".:;")
+    return primeira if len(primeira) <= teto else primeira[: teto - 1].rstrip() + "…"
+
+
 class NeedsConfirmation(Exception):
     """Ação irreversível sem OK do usuário — o job para e pergunta.
 
@@ -1354,6 +1414,8 @@ class DriverResult:
     # completed | failed | stopped | needs_confirmation | needs_release | needs_answer
     status: str
     summary: str
+    delivery_result: dict = field(default_factory=dict)
+    failure: dict = field(default_factory=dict)
     url: str = ""
     steps: list[Step] = field(default_factory=list)
     screenshots: list[str] = field(default_factory=list)  # base64 jpeg
@@ -1534,7 +1596,9 @@ Ações e argumentos:
                                           senha E no de confirmar — eu gero
                                           uma forte, digito e guardo no cofre
                                           do Daniel. ENTRAR numa conta: o
-                                          `«cofre:rótulo»` da lista COFRE.
+                                          MESMO `«cofre:rótulo»` da lista
+                                          COFRE no campo de usuário (ou CPF)
+                                          E no de senha — eu digito cada um.
                                           E-mail de conta nova é o do Neo (está
                                           no COFRE), nunca um inventado nem de
                                           caixa pública (mailinator e afins).
@@ -1931,7 +1995,34 @@ class BrowserLocalDriver:
         cofre: Any = None,
         juiz_modelo: str = "",
         juiz_provider: str = "",
+        delivery_contract: dict | None = None,
+        operation_id: str = "",
     ) -> None:
+        from core.entrega.adapter import DeliverySession
+        from core.entrega.config import DeliveryConfig
+        from shared.ajustes import ajustes
+
+        self.delivery = DeliverySession(delivery_contract, operation_id=operation_id,
+                                        config=DeliveryConfig.from_settings(ajustes().entrega.model_dump()))
+        self._delivery_effect_before: dict | None = None
+        self._delivery_final_executed = False
+        #: Envios já mandados ao device neste job: chave → passo. É a trava do
+        #: efeito (`chave_do_efeito`, core/entrega/efeito.py); substitui a trava única por job, que
+        #: barrava a Q2 depois da Q1 (job 542b36dc).
+        self._efeitos_feitos: dict[str, int] = {}
+        self._delivery_pending_key: str | None = None
+        #: Ação que a página pediu para REPETIR (o diálogo nativo cancelado na 1ª
+        #: vez): a trava de repetição a deixa passar uma vez.
+        self._repetir_para_aceitar: str | None = None
+        self._aviso_dialogo = ""
+        #: O portão já disse "nada foi enviado nesta tarefa" (`_pendencias_de_acao`).
+        self._acao_sem_envio_avisada = False
+        #: Quantas vezes o `done` ouviu "passe pelas não vistas" (`portao_nao_vistas_max`).
+        self._recusas_nao_vistas = 0
+        #: O `done`/`give_up` numa página sem nenhum elemento já foi recusado uma vez.
+        self._fim_em_pagina_vazia_avisado = False
+        self._delivery_tab_override = ""
+        self._delivery_gate_ceiling = 0
         self._act = act
         #: Quem julga a grade de avaliação (`julgar`): o slot do painel, que o
         #: runner resolve. Vazio = o modelo do passo.
@@ -2116,6 +2207,11 @@ class BrowserLocalDriver:
         #: Prints candidatos à entrega, os ÚLTIMOS `max_screenshots`. Ver
         #: `_guardar_print` para por que é uma janela do fim e não do começo.
         self.shots: list[str] = []
+        #: A TELA de cada print de `shots` (impressão digital do snapshot), na
+        #: mesma ordem. Repetido é a mesma tela, não os mesmos bytes: o print
+        #: limpo e o marcado da mesma página têm bytes diferentes e chegavam os
+        #: dois ao chat (job ef9ea89a).
+        self._telas_dos_prints: list[str | None] = []
         #: O print tirado quando a tarefa fecha, já SEM as marcações. É a única
         #: imagem que se sabe relevante — é a tela de onde saiu a resposta — e
         #: por isso vai na frente das outras na entrega.
@@ -2224,11 +2320,20 @@ class BrowserLocalDriver:
         self._ganhos = 0
         #: Quantas vezes cada tela já foi vista (assinatura do `_fingerprint`).
         self._telas_vistas: dict[str, int] = {}
+        self._ranked_round = 0
+        self._ranked_last_gain = -1
+        self._ranked_screen_gain: dict[str, int] = {}
+        self._ranked_stop = False
+        self._ranked_give_up_recoveries: set[str] = set()
+        self._ranked_resumed_items: set[str] = set()
         #: Tamanho do caderno já contabilizado — o diff é o "produziu algo?".
         #: Medir aqui, e não em cada lugar que anota, é o que faz valer para as
         #: TRÊS fontes de nota (o `note` do modelo, o auto-caderno do `extract` e
         #: a transcrição de painel) sem espalhar contabilidade por elas.
         self._notas_contadas = 0
+        #: O que o livro de progresso já tinha provado na última contagem
+        #: (`Progresso.marca_de_producao`): subir é produção.
+        self._progresso_produzido: tuple[int, ...] = (0, 0, 0, 0)
         #: As provas de "nota atualizada é produção" (ver `_NOTA_CRESCEU_MIN`):
         #: o que o passo anterior fez e todas as palavras que a tela já mostrou.
         self._nota_cresceu = False
@@ -3369,15 +3474,38 @@ class BrowserLocalDriver:
     async def _acao_ler_abas(self, rotulos: list[str], busca: str | None) -> str:
         """`extract` em várias abas ao mesmo tempo. Uma rodada de LLM, não N."""
 
-        async def ler(rotulo: str) -> str:
+        async def ler(rotulo: str) -> tuple[str, str | None]:
             aba = self._abas[rotulo]
             await self._manter_viva(aba.tab_ref, True)
-            pedido: dict = {"tab_ref": aba.tab_ref, "chars": _LER_ABAS_CHARS}
+            pedido: dict = {"tab_ref": aba.tab_ref, "chars": self.delivery.config.material_max_chars if self.delivery.structured else _LER_ABAS_CHARS}
             if busca:
                 pedido["busca"] = busca
+            repetida = None
             try:
                 resposta = await self._call("browser.extract", pedido)
-                texto = " ".join(str(resposta.get("text") or "").split())[:_LER_ABAS_CHARS]
+                if (self.delivery.structured and resposta.get("evidence_links") is not True
+                        and not str(resposta.get("evidence_region") or "").startswith("busca:")):
+                    # Transição de protocolo: um desktop pode ter snapshot novo
+                    # e extract antigo. Só aceitar a prova do snapshot da MESMA aba.
+                    prova = await self._call("browser.snapshot", {"tab_ref": aba.tab_ref, "text_chars": _LER_ABAS_CHARS})
+                    if prova.get("evidence_links") is True:
+                        resposta = {**resposta, **{key: value for key, value in prova.items() if key.startswith("evidence_")},
+                                    "url": prova.get("url") or aba.url}
+                rid, nova = self.delivery.read(
+                    {**resposta, "url": resposta.get("url") or aba.url},
+                    tab=rotulo, step=len(self.steps) + 1, with_novelty=True,
+                )
+                if self.delivery.ranked and rid and not nova:
+                    repetida = rid
+                texto = str(resposta.get("evidence_text") or resposta.get("text") or "")
+                if self.delivery.structured and resposta.get("evidence_links"):
+                    reading = self.delivery.history.get(rid)
+                    if (reading and self.delivery.contract.fonte == "pagina_do_item"
+                            and self.delivery.ledger.identifies_item(reading)):
+                        resposta = {**resposta, "chave_inferida": True}
+                    texto = self._rotular_leitura(resposta, rid, texto)
+                else:
+                    texto = texto[:_LER_ABAS_CHARS]
                 if busca and not int(resposta.get("achados") or 0):
                     texto = f"NÃO achei «{busca}» nesta aba"
             except StopRequested:
@@ -3387,14 +3515,29 @@ class BrowserLocalDriver:
             finally:
                 if aba.rotulo != self._ativa:
                     await self._manter_viva(aba.tab_ref, False)
-            return f"── aba {rotulo} ({_url_curta(aba.url) or 'sem endereço'}):\n{texto or '(vazia)'}"
+            return f"── aba {rotulo} ({_url_curta(aba.url) or 'sem endereço'}):\n{texto or '(vazia)'}", repetida
 
-        blocos = await asyncio.gather(*(ler(r) for r in rotulos))
+        leituras = await asyncio.gather(*(ler(r) for r in rotulos))
+        if leituras and all(rid for _, rid in leituras):
+            return self._mesma_leitura([rid for _, rid in leituras])
+        blocos = [texto for texto, _ in leituras]
         self._log("note", f"li {len(rotulos)} abas de uma vez", ", ".join(rotulos))
         return (
             "li as abas ao mesmo tempo. ANOTE o que serve, dizendo de qual aba veio — "
             "isto aqui some do histórico:\n" + "\n\n".join(blocos)
         )
+
+    @staticmethod
+    def _rotular_leitura(snapshot: dict, reading_id: str | None, texto: str) -> str:
+        regiao = snapshot.get("evidence_region") or "document"
+        corte = " (truncada)" if snapshot.get("evidence_truncated") else ""
+        chave = " · chave pela leitura" if snapshot.get("chave_inferida") else ""
+        return f"reading_id={reading_id or ''} · região: {regiao}{corte}{chave}\n{texto}"
+
+    @staticmethod
+    def _mesma_leitura(ids: list[str]) -> str:
+        return ("mesma leitura de antes (ID " + ", ".join(ids)
+                + "): nada novo nesta região; mude de região, de ferramenta ou de candidato")
 
     # ── grade de avaliação: `julgar` e `marcar_grade` (§4.6) ─────────────────
 
@@ -3845,7 +3988,11 @@ class BrowserLocalDriver:
             # A mesma senha para o mesmo site: o filho que confirma a senha no
             # cadastro tem de digitar a que o principal gerou.
             cofre=self._cofre,
+            delivery_contract=self.delivery.contract.model_dump(),
         )
+        filho._delivery_tab_override = aba.rotulo
+        filho.delivery.ledger = self.delivery.ledger
+        filho.delivery.seen_reading_ids = self.delivery.seen_reading_ids
         filho._allowed_hosts = set(self._allowed_hosts)
         return filho
 
@@ -4265,6 +4412,8 @@ class BrowserLocalDriver:
             return "marcador", ""
         if _cofre.tem_marca(valor):
             return "cofre", ""
+        if self._cofre is not None and self._cofre.usuario_usado(valor):
+            return "cofre", ""
         alvo = comparavel(valor)
         # Valor curto ("a", "ok") aparece dentro de qualquer frase: só igualdade.
         contem = len(alvo) >= 3
@@ -4367,7 +4516,13 @@ class BrowserLocalDriver:
     # ── percepção ────────────────────────────────────────────────────────
 
     async def _snapshot(self, pedido: dict | None = None) -> dict:
-        snapshot = await self._call("browser.snapshot", pedido or {})
+        pedido = dict(pedido or {})
+        if self.delivery.structured:
+            pedido.setdefault("text_chars", self.delivery.config.material_max_chars)
+        snapshot = await self._call("browser.snapshot", pedido)
+        if (self.delivery.structured and "preco" in self.delivery.contract.campos
+                and snapshot.get("evidence_links") and snapshot.get("evidence_version", 0) < 2):
+            raise ValueError("READER_INCOMPATIBLE: reinicie o desktop para conferir preços renderizados")
         if snapshot.get("stop") is True:
             raise StopRequested()
         # O core faz deploy sozinho (Mutagen + --reload); o device só depois de
@@ -4398,6 +4553,13 @@ class BrowserLocalDriver:
                     "de antes: sem `find`, sem mouse real, e o clique no botão transparente "
                     "segue morto. Reinicie o `tauri dev`.",
                 )
+        if snapshot.get("dialogos"):
+            # Diálogo que a página abriu SOZINHA, sem ação nossa no meio (um
+            # alerta por tempo, por exemplo): o recado entra no histórico.
+            aviso = self._absorver_dialogos("snapshot", {}, snapshot.pop("dialogos"))
+            self._repetir_para_aceitar = None
+            if aviso:
+                self.steps.append(Step("note", {"automático": True}, True, aviso))
         return snapshot
 
     @staticmethod
@@ -4562,6 +4724,9 @@ class BrowserLocalDriver:
             f"URL: {snapshot.get('url', '')}",
             f"Título: {snapshot.get('title', '')}",
         ]
+        if snapshot.get("show_evidence") and snapshot.get("evidence_links") and snapshot.get("evidence_text"):
+            proof = BrowserLocalDriver._rotular_leitura(snapshot, snapshot.get("reading_id"), str(snapshot["evidence_text"]))
+            lines.append("Texto para evidência (⟦→URL⟧ delimita outro link; ⟦anterior⟧ é valor riscado):\n" + proof)
         scroll = snapshot.get("scroll") or {}
         if scroll:
             lines.append(f"Rolagem: y={scroll.get('y', 0)} de {scroll.get('height', 0)}")
@@ -5336,6 +5501,8 @@ class BrowserLocalDriver:
         cuida do caderno que nunca enche é a cutucada `_NUDGE_CADERNO_VAZIO` e,
         no fim, o giro de tela (`_motivo_para_parar`).
         """
+        if self.delivery.ranked:
+            return self._ranked_round - max(0, self._ranked_last_gain)
         if not self.notes:
             return 0
         return self._acting_steps - self._acting_no_ganho
@@ -5357,6 +5524,12 @@ class BrowserLocalDriver:
             self._rodadas_na_parede += 1
         else:
             self._rodadas_na_parede = 0
+        if self.delivery.ranked:
+            self._contar_ganho_ranqueado(self._ranked_round)
+            if self._ranked_screen_gain.get(tela) != self._ranked_last_gain:
+                self._ranked_screen_gain[tela] = self._ranked_last_gain
+                self._telas_vistas[tela] = 1
+            return
         palavras = {
             p.casefold() for p in _PALAVRA_DA_TELA.findall(str((snapshot or {}).get("tela") or ""))
         }
@@ -5366,12 +5539,24 @@ class BrowserLocalDriver:
             (self._nota_cresceu and self._interagiu) or self._marcou
         ) and ineditas >= _TELA_INEDITA_MIN
         campo_novo = self._campo_novo(snapshot)
+        # O livro de progresso também é produção: questão salva (✓) ou marcação
+        # nova (ver `Progresso.marca_de_producao`). Sem isto, um questionário sem
+        # notas no caderno era parado no meio (job fbfcbb26, Q6 de 10) pelo freio.
+        marca = self.progresso.marca_de_producao()
+        progresso_novo = any(agora > antes for agora, antes in zip(marca, self._progresso_produzido))
+        self._progresso_produzido = tuple(max(a, b) for a, b in zip(marca, self._progresso_produzido))
         self._nota_cresceu = self._interagiu = self._marcou = False
-        if len(self.notes) > self._notas_contadas or avancou or campo_novo:
+        if len(self.notes) > self._notas_contadas or avancou or campo_novo or progresso_novo:
             self._notas_contadas = len(self.notes)
             self._acting_no_ganho = self._acting_steps
             # Produção devolve passo ao orçamento (ver `_teto_de_passos`).
             self._ganhos += 1
+
+    def _contar_ganho_ranqueado(self, rodada: int) -> None:
+        if not self._filho and self.delivery.take_ranked_gains() and self._ranked_last_gain != rodada:
+            self._ranked_last_gain = rodada
+            if rodada:
+                self._ganhos += 1
 
     def _campo_novo(self, snapshot: dict | None) -> bool:
         """Algum campo do formulário ficou preenchido agora, pela primeira vez?
@@ -5409,6 +5594,7 @@ class BrowserLocalDriver:
         ele está olhando).
         """
         base = min(self.max_steps + self._ganhos, self.max_steps * 2)
+        base = max(base, self._delivery_gate_ceiling)
         # Mensagem do Daniel é instrução nova: devolve passos ao orçamento, até
         # o teto absoluto do `neo.toml` (docs/browser-conversa-plan.md §4.2).
         extra = self._bonus_mensagens + self._bonus_grade
@@ -5475,7 +5661,12 @@ class BrowserLocalDriver:
                 "Entre no site pelo navegador e me peça de novo — a partir daí eu "
                 "sigo de onde você parar."
             )
-        if self._sem_ganho >= _SEM_GANHO_MAX:
+        if self.delivery.ranked:
+            limite = self.delivery.config.rodadas_sem_avanco_max
+            if limite and self._sem_ganho >= limite:
+                self._ranked_stop = True
+                return f"Parei após {self._sem_ganho} rodadas sem avanço no livro. {self.delivery.contract_status()}"
+        elif self._sem_ganho >= _SEM_GANHO_MAX:
             # A segunda frase existe por causa da mensagem que o job 29c739d4
             # entregou ao usuário: o cérebro leu "parei sem acrescentar nada" e
             # ofereceu tentar de novo "rolando a lista ou esperando o
@@ -5496,17 +5687,157 @@ class BrowserLocalDriver:
         # anterior: mudou"), o 3 velho continuava sendo o máximo e matou o job
         # com o resultado já renderizado. Giro é voltar à MESMA tela; tela nova
         # começa do zero, que é o que "progresso" quer dizer.
-        repetidas = self._telas_vistas.get(self._last_fingerprint or "", 0)
+        tela = self._last_fingerprint or ""
+        repetidas = self._telas_vistas.get(tela, 0)
+        sem_producao = (self._ranked_screen_gain.get(tela) == self._ranked_last_gain
+                        if self.delivery.ranked else not self.notes)
         if (
-            not self.notes
+            sem_producao
             and repetidas >= _CICLO_TELA_MAX
             and self._acting_steps >= _CICLO_TELA_MAX
         ):
+            if self.delivery.ranked:
+                self._ranked_stop = True
+                return f"Parei após {repetidas} visitas à mesma tela sem avanço no livro. {self.delivery.contract_status()}"
             return (
                 f"Parei: voltei à mesma tela {repetidas} vezes e não consegui nada "
                 "para te entregar. Isso é giro, não progresso."
             )
         return ""
+
+    def _rotas_de_candidatos(self, snapshot: dict) -> str:
+        """Mostra como abrir candidatos lidos, sem depender de interpretar centenas de refs."""
+        if (not self.delivery.ranked or self._filho or self._bloqueio_na_busca(snapshot)
+                or len(self._vivas()) >= self._teto_de_abas()):
+            return ""
+        from core.entrega.evidencia import MONEY, canonical, normalize, segments
+
+        tab = str(self._ativa or "")
+        reading = self.delivery.readings.get(tab)
+        if reading is None or not reading.linked:
+            return ""
+        try:
+            page = canonical(str(snapshot.get("url") or ""))
+        except ValueError:
+            return ""
+        if reading.url != page:
+            return ""
+
+        domains = self.delivery.contract.onde
+        authority = urlparse(page).netloc
+
+        def permitida(url: str) -> bool:
+            host = self._host_of(url)
+            in_scope = (any(host == d or host.endswith("." + d) for d in domains)
+                        if domains else urlparse(url).netloc == authority)
+            return bool(url != page and host and in_scope and not self._is_blocked(url)
+                        and self._ja_aberta(url) is None)
+
+        refs = {}
+        for item in snapshot.get("elements") or []:
+            if (item.get("tag") != "a" or not item.get("href")
+                    or item.get("chrome") or item.get("href_cortado") or item.get("disabled")
+                    or item.get("ref") is None):
+                continue
+            try:
+                target = canonical(str(item["href"]), page)
+            except ValueError:
+                continue
+            if permitida(target):
+                refs.setdefault(target, item)
+
+        book = self.delivery.ledger
+        current_list = book.lists.get(page)
+        routes = []
+        if current_list is not None:
+            pending = {c.key: c for c in book.candidates.values() if not c.discarded and book.missing(c)}
+            for key in current_list:
+                if key in pending and permitida(key):
+                    item = refs.get(key)
+                    if item is None:
+                        try:
+                            self._check_navigation(key)
+                        except ValueError:
+                            continue
+                    args = {"ref": item["ref"]} if item is not None else {"url": key}
+                    routes.append((args, pending[key].title))
+                if len(routes) == 3:
+                    break
+        elif not any(c.key == page for c in book.candidates.values()):
+            # Um censo incerto pode esconder o catálogo, mas a interseção da
+            # prova vinculada com o inventário ainda fornece links utilizáveis.
+            links = {}
+            for owner, text in segments(reading, exclude_previous=True):
+                label = " ".join(text.split())
+                if owner in refs and len(label) >= 12:
+                    normal = normalize(label)
+                    if not re.search(r"\b(?:patrocinad[oa]|sponsored|publicidade)\b", normal):
+                        links.setdefault(owner, (not bool(MONEY.search(normal)), bool(refs[owner].get("fora")), label))
+            for owner, (_, _, label) in sorted(links.items(), key=lambda row: row[1][:2])[:3]:
+                routes.append(({"ref": refs[owner]["ref"]}, label))
+        if not routes:
+            return ""
+        return ("Candidatos da leitura atual. Abra os que atendem ao pedido e prove os campos na página do item:\n"
+                + "\n".join(f'- abrir_aba {json.dumps(args, ensure_ascii=False)} · {label[:90]}'
+                             for args, label in routes))
+
+    def _bloqueio_na_busca(self, snapshot: dict) -> bool:
+        from core.entrega.bloqueio import detect_blocker
+
+        return bool(self._na_parede_de_login(snapshot) or snapshot.get("delivery_blocker")
+                    or detect_blocker(str(snapshot.get("evidence_text") or snapshot.get("text") or "")))
+
+    async def _retomar_em_aba_lida(self, snapshot: dict, *, source_url: str) -> bool:
+        """Avança para uma prova já lida sem renovar o orçamento global."""
+        from core.entrega.evidencia import canonical
+
+        limit = self.delivery.config.rodadas_sem_avanco_max
+        if (not self.delivery.ranked or self._filho or self._fills_barrados
+                or self._bloqueio_na_busca(snapshot) or (limit and self._sem_ganho >= limit)):
+            return False
+        self.delivery._prune()
+        book = self.delivery.ledger
+        for aba in self._vivas():
+            reading = self.delivery.readings.get(aba.rotulo)
+            if (aba.rotulo == self._ativa or reading is None or reading.reading_id not in self.delivery.history
+                    or reading.url == source_url or reading.url in self._ranked_resumed_items
+                    or not book.identifies_item(reading) or self._is_blocked(reading.url)):
+                continue
+            try:
+                if canonical(aba.url) != reading.url:
+                    continue
+            except ValueError:
+                continue
+            domains = book.contract.onde
+            host = self._host_of(reading.url)
+            if domains and not any(host == domain or host.endswith("." + domain) for domain in domains):
+                continue
+            offers = [(key, c) for key, c in book.candidates.items() if c.key == reading.url]
+            if offers and not any(not c.discarded and any(
+                book.attempts.get((key, field), 0) < book.evidence_attempts
+                and not (field == "preco" and c.errors.get("pix")) for field in book.missing(c)
+            ) for key, c in offers):
+                continue
+            self._ranked_resumed_items.add(reading.url)
+            args = {"aba": aba.rotulo}
+            detail = await self._perform("trocar_aba", args, snapshot)
+            self.steps.append(Step("trocar_aba", args, True, detail))
+            self._log("note", "retomada em candidato já lido", f"{detail} · reading_id={reading.reading_id}")
+            self._ranked_stop = False
+            return True
+        return False
+
+    def _retomar_desistencia(self, snapshot: dict, routes: str) -> tuple[str, dict]:
+        """Uma retomada por causa observável. PARE e bloqueios seguem terminais."""
+        if not self.delivery.ranked or self._filho or self._bloqueio_na_busca(snapshot):
+            return "", {}
+        if routes and "candidatos" not in self._ranked_give_up_recoveries:
+            self._ranked_give_up_recoveries.add("candidatos")
+            return "Ainda há links de candidatos na página. " + routes, {}
+        if snapshot.get("ready") == "loading" and "carregamento" not in self._ranked_give_up_recoveries:
+            self._ranked_give_up_recoveries.add("carregamento")
+            return "O navegador ainda está carregando. Vou reler a página uma vez.", {"assentar_ms": _ASSENTAR_MS}
+        return "", {}
 
     def _saidas_da_tela(self, snapshot: dict) -> str:
         """O que dá para FAZER nesta tela agora, com nome e número.
@@ -5694,6 +6025,13 @@ class BrowserLocalDriver:
 
         resumo_antes, self._resumo_atual = self._resumo_atual, self._resumo_da_tela(snapshot)
         if signature is None:  # o passo anterior não era de atuação
+            # A trava armada por uma FALHA (o `except` do laço) também acaba
+            # quando a tela muda. Sem isto ela sobrevivia à tela nova: no job
+            # 542b36dc o clique `stale` do passo 5 deixou a varredura da DOM
+            # dizer "o clique não mudou nada" no passo 6, com a URL já trocada.
+            if self._stuck and previous is not None and fingerprint != previous:
+                self._stuck = 0
+                self._stuck_signature = None
             return
         # Só o clique que ABRIU outra coisa (o texto à vista mudou): marcar e
         # desmarcar a mesma alternativa é giro também, mas quem o pega é a régua
@@ -6396,7 +6734,7 @@ class BrowserLocalDriver:
         for t in ainda:
             t.cancel()
 
-    def _guardar_print(self, data: str | None) -> None:
+    def _guardar_print(self, data: str | None, *, tela: str | None = None) -> None:
         """Guarda um print candidato à entrega, mantendo os ÚLTIMOS.
 
         Era "os primeiros N", e numa tarefa de navegador isso é ao contrário do
@@ -6408,8 +6746,16 @@ class BrowserLocalDriver:
         """
         if not data or self.max_screenshots <= 0:
             return
+        tela = tela if tela is not None else self._last_fingerprint
+        # A mesma tela fotografada de novo fica com o print MAIS NOVO.
+        if tela and tela in self._telas_dos_prints:
+            i = self._telas_dos_prints.index(tela)
+            del self.shots[i]
+            del self._telas_dos_prints[i]
         self.shots.append(data)
+        self._telas_dos_prints.append(tela)
         del self.shots[: -self.max_screenshots]
+        del self._telas_dos_prints[: -self.max_screenshots]
 
     async def _fechar_prints(self) -> tuple[list[str], list[str]]:
         """Tira o print do fim e devolve `(imagens, legendas)` da entrega.
@@ -6434,8 +6780,12 @@ class BrowserLocalDriver:
 
         imagens: list[str] = []
         legendas: list[str] = []
+        # Print do caminho da MESMA tela do fim é o fim repetido: sai.
+        tela_final = self._last_fingerprint if self.shot_final else None
         candidatos = [(self.shot_final, "a tela quando terminei")] + [
-            (data, "no caminho") for data in reversed(self.shots)
+            (data, "no caminho")
+            for data, tela in reversed(list(zip(self.shots, self._telas_dos_prints)))
+            if not (tela and tela == tela_final)
         ]
         for data, legenda in candidatos:
             if not data or data in imagens:
@@ -6462,12 +6812,42 @@ class BrowserLocalDriver:
         shot = await self._shot()
         if not shot:
             return f"{_VISAO_SEM_RESPOSTA} — {self._vision_down_reason or 'o print não veio'}"
-        # A imagem que o modelo ESCOLHEU olhar é a melhor candidata a print de
+        # A TELA que o modelo escolheu olhar é a melhor candidata a print de
         # entrega que existe no meio da tarefa: é uma tela sobre a qual alguém
-        # teve uma pergunta. Antes ela era usada pela visão e jogada fora — o
-        # anexo do chat ficava com o que sobrasse dos outros dois caminhos, que
-        # numa tarefa inteira podia ser nada ou podia ser um painel qualquer.
-        self._guardar_print(shot)
+        # teve uma pergunta. Mas a imagem da visão leva os números desenhados,
+        # que são andaime do modelo (o print "duplicado" com caixinhas rosa do
+        # job ef9ea89a). Então a entrega ganha um print LIMPO da mesma tela,
+        # tirado enquanto a visão pensa: ~0,3–0,6 s de ida e volta medidos nos
+        # diários, escondidos atrás dos segundos da chamada de visão.
+        tela = self._last_fingerprint
+        limpo = asyncio.create_task(self._print_limpo_do_caminho(tela))
+        try:
+            return await self._perguntar_a_visao(question, snapshot, shot)
+        finally:
+            try:
+                await asyncio.wait_for(limpo, timeout=_TIMEOUT_PRINT_FINAL)
+            except Exception:  # noqa: BLE001 — print de entrega nunca derruba o passo
+                limpo.cancel()
+
+    async def _print_limpo_do_caminho(self, tela: str | None) -> None:
+        """O print SEM marcação da tela que o `look` olhou, para a entrega.
+
+        Direto no device, e não pelo `_shot`: lá uma falha desliga a visão do job
+        inteiro, e um print de entrega que não veio não pode cegar quem dirige.
+        Também não vai para o diário: a versão marcada da mesma tela já está lá.
+        """
+        if self._shot_broken:
+            return
+        try:
+            shot = await self._call("browser.screenshot", {"marks": False, "quality": 80})
+        except Exception as exc:  # noqa: BLE001
+            logger.info("[BrowserLocal] print limpo do look não veio: %s", exc)
+            return
+        data = (shot.get("data") or "").strip() if isinstance(shot, dict) else ""
+        self._guardar_print(data or None, tela=tela)
+
+    async def _perguntar_a_visao(self, question: str, snapshot: dict, shot: str) -> str:
+        """A metade do `look` que fala com o modelo de visão (o print já está na mão)."""
 
         pergunta = question.strip() or (
             "O que há nesta tela? Se algo estiver cobrindo o conteúdo, diga primeiro."
@@ -6630,8 +7010,25 @@ class BrowserLocalDriver:
 
     # ── decisão ──────────────────────────────────────────────────────────
 
+    def _progresso_na_entrega(self) -> None:
+        """O placar do progresso chega ao livro da entrega ANTES do prompt.
+
+        Sem isto, numa tarefa de ação o livro só sabia do placar no `done`: dizia
+        "registre `confirmacao`" depois de cada "Responder" e "pendente" com a
+        série já fechada (job eb2843da).
+        """
+        if self.delivery.contract.tipo != "acao":
+            return
+        placar = self.progresso.placar()
+        self.delivery.ledger.effect_progress = (
+            {"respondidas": placar[0], "total": placar[1]} if placar and placar[1] else {}
+        )
+        self._efeito_pelo_progresso()
+
     async def _decide(self, task: str, context: str, snapshot: dict) -> dict:
         bloco_do_cofre = await self._bloco_do_cofre(snapshot)
+        if self.delivery.structured and not self._filho:
+            self._progresso_na_entrega()
         recentes = self.steps[-8:]
         history = "\n".join(
             f"{i + 1}. {s.render(curto=i < len(recentes) - 3)}" for i, s in enumerate(recentes)
@@ -6680,16 +7077,21 @@ class BrowserLocalDriver:
                 self._bloco_mensagens(),
                 f"PASSOS JÁ DADOS:\n{history}" if history else "PASSOS JÁ DADOS: nenhum ainda.",
                 self._bloco_conferencia(),
+                str(snapshot.get("ranked_candidate_routes") or ""),
                 stuck,
                 (
-                    "SEU CADERNO ({}):\n{}".format(
+                    self.delivery.state_text(live_tabs={a.rotulo for a in self._vivas()}) if self.delivery.structured else "SEU CADERNO ({}):\n{}".format(
                         len(self.notes),
                         "\n".join(f"- {_nota_no_prompt(n)}" for n in self.notes),
                     )
-                    if self.notes
+                    if self.notes or self.delivery.structured
                     else "SEU CADERNO: vazio — nada coletado ainda."
                 ),
-                self.progresso.para_o_prompt(),
+                # Numa tarefa de AÇÃO o livro da entrega não diz em que questão a
+                # tarefa está nem quais já estão salvas: sem este bloco, o job
+                # eb2843da foi e voltou entre a Q1 e a Q2 quatro vezes.
+                self.progresso.para_o_prompt()
+                if not self.delivery.structured or self.delivery.contract.tipo == "acao" else "",
                 # Fixo, como o caderno: o histórico guarda só os últimos 8
                 # passos, e o resultado do `consultar` sairia dele no meio de
                 # um formulário longo — que é quando ele mais importa.
@@ -6708,7 +7110,7 @@ class BrowserLocalDriver:
                     "Se a tarefa pede coletar/listar/comparar qualquer coisa, o que "
                     "está na tela AGORA que serve? Anote com `note` antes de clicar "
                     "de novo — a próxima ação apaga isto. Se não pede, ignore."
-                    if not self.notes and self._acting_steps >= _NUDGE_CADERNO_VAZIO
+                    if not self.delivery.structured and not self.notes and self._acting_steps >= _NUDGE_CADERNO_VAZIO
                     else ""
                 ),
                 # Parede de login: o modelo não tem a credencial e insistir no
@@ -6733,14 +7135,17 @@ class BrowserLocalDriver:
                     "vai entregar. Se ainda falta algo, o que falta não está por onde "
                     f"você já passou: mude de caminho. Em {_SEM_GANHO_MAX - self._sem_ganho} "
                     "passos assim eu encerro sozinho e entrego o caderno."
-                    if self._sem_ganho >= _SEM_GANHO_AVISO
+                    if not self.delivery.structured and self._sem_ganho >= _SEM_GANHO_AVISO
                     else ""
                 ),
                 self._aviso_de_palpite(task),
                 self._aviso_de_grade(snapshot),
                 self._aviso_de_sugestoes(snapshot),
                 bloco_do_cofre,
-                f"PÁGINA AGORA:\n{self._marcar_vistos(self._render(snapshot, self._panel_verdict))}",
+                "PÁGINA AGORA:\n"
+                + self._sem_documentos(
+                    self._marcar_vistos(self._render(snapshot, self._panel_verdict))
+                ),
                 # Sem olhos, dizer isso UMA vez por passo é mais barato que
                 # deixá-lo gastar um passo pedindo `look` para ouvir "não deu".
                 (
@@ -6770,12 +7175,15 @@ class BrowserLocalDriver:
         provider = self.llm.get_provider_for_model(model)
         from shared.types import Message, MessageRole
 
+        protocol_messages = [Message(role=MessageRole.SYSTEM, content=_SYSTEM + "\n" + self.delivery.instructions()),
+                             Message(role=MessageRole.USER, content=user)]
+        from core.llm.openai_provider import OpenAIProvider
+        protocol_format = {"response_format": {"type": "json_object"}} if isinstance(provider, OpenAIProvider) else {}
+
         async def _chamar(teto: int) -> Any:
             return await provider.complete(
-                messages=[
-                    Message(role=MessageRole.SYSTEM, content=_SYSTEM),
-                    Message(role=MessageRole.USER, content=user),
-                ],
+                messages=list(protocol_messages),
+                **protocol_format,
                 model=model,
                 temperature=0.1,
                 max_tokens=teto,
@@ -6815,19 +7223,30 @@ class BrowserLocalDriver:
             f" · raciocínio {leitura.raciocinio}" if leitura.raciocinio is not None else ""
         )
         raw = response.get_content() or ""
-        try:
-            decision = self._parse(
-                raw,
-                cortado=leitura.cortado,
-                por_raciocinio=_TETO_DECISAO.corte_por_raciocinio(leitura, teto),
-            )
-        except ValueError:
-            # O cru é justamente o que interessa quando o JSON não deu para ler.
-            self._log(
-                "thought", model, elapsed, {"action": "(ilegível)"}, raw[:1500],
-                orcamento=orcamento,
-            )
-            raise
+        for protocol_attempt in range(self.delivery.config.protocolo_max_tentativas):
+            try:
+                decision = self._parse(raw, cortado=leitura.cortado,
+                                       por_raciocinio=_TETO_DECISAO.corte_por_raciocinio(leitura, teto))
+                if "args" in decision and not isinstance(decision["args"], dict):
+                    raise ValueError("JSON: args deve ser objeto")
+                break
+            except ValueError as exc:
+                self._log("thought", model, elapsed, {"action": "(ilegível)"}, raw[:1500], orcamento=orcamento)
+                if leitura.cortado:
+                    # Corte com causa conhecida pertence à escada adaptativa;
+                    # reemitir no mesmo teto não é recuperação de sintaxe.
+                    raise
+                if protocol_attempt + 1 >= self.delivery.config.protocolo_max_tentativas:
+                    from core.entrega.protocolo import ProtocolError
+                    raise ProtocolError("Falha de protocolo: não entendi a resposta do modelo após " +
+                                        str(self.delivery.config.protocolo_max_tentativas) + " tentativas; nenhuma ação executada") from exc
+                protocol_messages.extend([Message(role=MessageRole.ASSISTANT, content=raw),
+                    Message(role=MessageRole.USER, content="Falha de protocolo: " + str(exc) +
+                            ". Nenhuma ação foi executada. Reemita um objeto JSON válido completo com a mesma intenção, "
+                            "thought curto e args objeto. Não repita um efeito que já foi executado.")])
+                response = await _chamar(teto)
+                leitura = ler_resposta(response)
+                raw = response.get_content() or ""
         self._log(
             "thought", model, elapsed, decision, "" if decision.get("action") else raw[:1500],
             orcamento=orcamento,
@@ -6927,12 +7346,26 @@ class BrowserLocalDriver:
             raise ValueError(f"não entendi a resposta do modelo: {exc}") from exc
         if not isinstance(decision, dict):
             raise ValueError("a resposta do modelo não é um objeto")
-        return decision
+        from core.entrega.protocolo import StepDecision
+        return StepDecision.model_validate(decision).model_dump(exclude_unset=True)
 
     def _validate(self, decision: dict, snapshot: dict) -> tuple[str, dict]:
         action = str(decision.get("action") or "").strip()
         args = decision.get("args")
         args = dict(args) if isinstance(args, dict) else {}
+        if action == "note" and self.delivery.structured and isinstance(args.get("item"), dict):
+            item = args["item"]
+            if (not self._delivery_tab_override and args.get("aba") and item.get("aba")
+                    and args["aba"] != item["aba"]):
+                raise ValueError("origem conflitante: aba dos argumentos difere da aba do item")
+            tab = str(self._delivery_tab_override or args.get("aba") or item.get("aba") or self._ativa or "")
+            if self._delivery_tab_override or args.get("aba"):
+                item = {**item, "aba": tab}
+                args["item"] = item
+            if args.get("reading_id"):
+                item["reading_id"] = args["reading_id"]
+            reading = self.delivery.ensure_retryable(item, tab=tab)
+            args["aba"] = reading.tab
 
         if action not in ACTIONS:
             raise ValueError(
@@ -6942,7 +7375,7 @@ class BrowserLocalDriver:
         # fora do `args`. Reencenado no job 9a3223a4, foi assim em 1/6 das vezes
         # sem a dica nova e em 6/6 com ela; recusar custava um passo e uma rodada
         # de LLM para ele reemitir o mesmo conteúdo.
-        for chave in ACTIONS[action]:
+        for chave in ACTIONS[action] + (("chave", "trecho", "chaves") if action == "descartar" else ()):
             if chave not in args and chave in decision:
                 args[chave] = decision[chave]
         # O `answer` só é OBRIGATÓRIO quando o caderno está vazio.
@@ -7504,24 +7937,49 @@ class BrowserLocalDriver:
                 snapshot,
             )
 
+        # O portão do envio ANTES de qualquer conferência: recusado aqui, o
+        # passo não tira print G3, não deixa G4 pendente e não arma a trava de
+        # repetição (D2 de docs/browser-envio-por-item-e-recusas-plan.md).
+        self._portao_do_efeito(action, args, snapshot)
+
         if action == "click":
             recusa = self._recusa_de_clique_que_ja_se_sabe(args, snapshot)
             if recusa is not None:
                 raise recusa
 
-        if self._stuck and self._stuck_signature == self._signature(action, args):
+        assinatura = self._signature(action, args)
+        if self._repetir_para_aceitar and self._repetir_para_aceitar == assinatura:
+            # A página abriu um diálogo nativo e ele foi CANCELADO na 1ª vez; o
+            # recado mandou repetir para aceitar. A tela não mudar é o esperado.
+            self._repetir_para_aceitar = None
+            return action, args
+        if self._stuck and self._stuck_signature == assinatura:
             # Recusar sem dizer o que fazer só empurra o modelo para a mesma
             # escolha na rodada seguinte — foi assim que três recusas seguidas
             # mataram o job 706ff8a8 com o menu ABERTO e "Baixar" na lista.
-            opened = [
+            #
+            # A saída NUNCA inclui o próprio alvo recusado. No job 542b36dc a
+            # recusa do [1] «Responder» do painel dizia "Escolha um item DELE:
+            # [0] …, [1] Responder": o modelo obedeceu quatro vezes e o freio
+            # matou o job.
+            alvo = args.get("ref")
+            no_menu = [item for item in (snapshot.get("elements") or []) if item.get("menu")]
+            dentro = alvo is not None and any(item.get("ref") == alvo for item in no_menu)
+            outros = [
                 f'[{item.get("ref")}] "{item.get("text")}"'
-                for item in (snapshot.get("elements") or [])
-                if item.get("menu")
+                for item in no_menu
+                if alvo is None or item.get("ref") != alvo
             ]
-            if opened:
+            if dentro:
+                saida = (
+                    f"o [{alvo}] é um item do painel aberto e clicar nele não mudou a tela. "
+                    + (f"Outras opções do painel: {', '.join(outros[:10])}. " if outros else "")
+                    + "Leia o painel (`extract` no ref dele) para ver se ele pede outra coisa"
+                )
+            elif outros:
                 saida = (
                     "o menu já está ABERTO — clicar de novo no que o abriu só fecha e "
-                    "reabre. Escolha um item DELE: " + ", ".join(opened[:10])
+                    "reabre. Escolha um item DELE: " + ", ".join(outros[:10])
                 )
             else:
                 saida = (
@@ -7673,6 +8131,11 @@ class BrowserLocalDriver:
                 "pergunte ao Daniel com `perguntar` (sem pedir a senha a ele)"
             )
         await self._barrar_caixa_publica(valor)
+        if valor and self._cofre is not None and "pks:" not in valor.lower():
+            # O usuário de um login guardado para ESTE site já está autorizado
+            # nele — a trava de dado pessoal não é sobre o próprio login.
+            if await self._cofre.e_usuario_do_site(self._host_of(url), valor):
+                return args
         if not valor or "pks:" not in valor.lower():
             # Sem placeholder a defesa INTEIRA ficava para trás: este `return`
             # era o buraco por onde o §24 passou (sessão e0905aae, 2026-10-07).
@@ -7726,19 +8189,27 @@ class BrowserLocalDriver:
     async def _resolver_cofre(
         self, args: dict, snapshot: dict | None, valor: str, url: str
     ) -> dict:
-        """``«senha:nova»`` / ``«cofre:rótulo»`` → a senha, no campo de senha deste site.
+        """``«senha:nova»`` / ``«cofre:rótulo»`` → o valor do cofre, no campo deste site.
 
-        O valor real só existe daqui até o device: o histórico do passo, a
+        No campo de senha entra o segredo; ``«cofre:rótulo»`` em qualquer outro
+        campo é o USUÁRIO daquele login (o código decide pelo tipo do campo). O
+        valor real só existe daqui até o device: o histórico do passo, a
         conferência e o diário guardam o marcador (`escrito`, em `_executar`).
         """
         tipo, rotulo = _cofre.marca_do_valor(valor) or ("", "")
         host = self._host_of(url)
         if not host:
             raise RuntimeError("não sei em que site esta aba está — a senha só sai para o site certo")
-        if not self._campo_de_senha(snapshot, args.get("ref")):
+        de_senha = self._campo_de_senha(snapshot, args.get("ref"))
+        if not de_senha and tipo == "nova":
             raise RuntimeError(
-                "`«senha:nova»` / `«cofre:…»` só vão em campo de SENHA (os de bolinha). "
+                "`«senha:nova»` só vai em campo de SENHA (os de bolinha). "
                 "E-mail e usuário se escrevem normalmente"
+            )
+        if not de_senha and self._parece_senha_a_vista(snapshot, args.get("ref")):
+            raise RuntimeError(
+                "este campo é de senha, mas está mostrando o texto: volte a escondê-lo antes "
+                "de pôr o `«cofre:…»`"
             )
         if self._cofre is None:
             raise RuntimeError(
@@ -7758,10 +8229,31 @@ class BrowserLocalDriver:
                     )
                 except Exception as exc:  # noqa: BLE001 — o aviso não segura o cadastro
                     logger.warning("[cofre] aviso no chat falhou: %s", exc)
-        else:
+        elif de_senha:
             senha = await self._cofre.senha_guardada(rotulo, host)
             self._log("note", "cofre", f"senha de «{rotulo[:60]}» → {host}")
+        else:
+            usuario = await self._cofre.usuario_guardado(rotulo, host)
+            self._log("note", "cofre", f"usuário de «{rotulo[:60]}» → {host}")
+            return {**args, "value": usuario}
         return {**args, "value": senha}
+
+    @staticmethod
+    def _parece_senha_a_vista(snapshot: dict | None, ref: Any) -> bool:
+        """O rótulo diz senha (e não diz login) num campo que não é de bolinha."""
+        try:
+            from core.release.sensitive import rotulos_do_campo
+
+            texto = " ".join(rotulos_do_campo(snapshot, ref))
+        except Exception:  # noqa: BLE001 — sem rótulo, não há como saber
+            return False
+        return bool(_ROTULO_DE_SENHA.search(texto)) and not _ROTULO_DE_LOGIN.search(texto)
+
+    def _sem_documentos(self, texto: str) -> str:
+        """A página como volta ao modelo: sem o usuário-documento que o cofre digitou."""
+        if self._cofre is None:
+            return texto
+        return ocultar_logins(texto, self._cofre.documentos_usados(), _LOGIN_OCULTO)
 
     async def _barrar_caixa_publica(self, valor: str) -> None:
         """E-mail de caixa PÚBLICA não entra, quando o cofre tem o do Neo.
@@ -7780,14 +8272,32 @@ class BrowserLocalDriver:
                 f"da conta. Use o e-mail do Neo, {emails[0]}"
             )
 
+    @staticmethod
+    def _campo_de_login(snapshot: dict | None, ref: Any) -> bool:
+        """O rótulo do campo `ref` diz que é onde se identifica a conta?"""
+        try:
+            from core.release.sensitive import rotulos_do_campo
+
+            texto = " ".join(rotulos_do_campo(snapshot, ref))
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(_ROTULO_DE_LOGIN.search(texto))
+
     async def _bloco_do_cofre(self, snapshot: dict | None) -> str:
-        """O bloco COFRE do prompt — só em página com campo de senha."""
+        """O bloco COFRE do prompt — em página que pede senha ou o usuário do login."""
         self._entra_pelo_cofre = False
         if self._cofre is None:
             return ""
         elementos = (snapshot or {}).get("elements") or []
-        if not any(
+        tem_senha = any(
             isinstance(e, dict) and str(e.get("type") or "").lower() == "password"
+            for e in elementos
+        )
+        # Login em dois passos: a primeira tela só pede o usuário.
+        if not tem_senha and not any(
+            isinstance(e, dict)
+            and str(e.get("tag") or "").lower() == "input"
+            and self._campo_de_login(snapshot, e.get("ref"))
             for e in elementos
         ):
             return ""
@@ -7795,7 +8305,7 @@ class BrowserLocalDriver:
         if not host:
             return ""
         try:
-            bloco = await self._cofre.bloco_do_prompt(host)
+            bloco = await self._cofre.bloco_do_prompt(host, so_login=not tem_senha)
             self._entra_pelo_cofre = "«cofre:" in bloco
             return bloco
         except Exception as exc:  # noqa: BLE001 — sem bloco, a trava do fill segura
@@ -7955,6 +8465,14 @@ class BrowserLocalDriver:
             return args
 
         nome = humano(campo)
+        if self._cofre is not None:
+            logins = await self._cofre.logins_do_site(self._host_of(url))
+            if logins and self._campo_de_login(snapshot, ref):
+                marcas = " ou ".join(f"`«cofre:{i.label}»`" for i in logins[:4])
+                raise RuntimeError(
+                    f"há login guardado para {self._host_of(url)}: não escreva o valor. Ponha "
+                    f"{marcas} neste campo — eu digito o usuário certo"
+                )
         # O que o Daniel já decidiu AO VIVO para este campo (F8a) vale até o fim.
         if campo in self._campos_inventar:
             return args
@@ -8168,8 +8686,15 @@ class BrowserLocalDriver:
         ):
             self._log("note", "não anotei", f"diz que baixou, sem arquivo novo: {texto[:120]}")
             return "sem_prova"
+        # Com contador na página ("Questão N de M"), o número da questão no
+        # começo da nota é identidade, como um código de produto. No job
+        # 542b36dc a Q1 foi anotada duas vezes com palavras diferentes (70% em
+        # comum) e a entrega listou as duas.
+        questao = numero_da_nota(texto) if self.progresso.series else None
         for i, antiga in enumerate(self.notes):
-            if _mesma_nota(antiga, texto):
+            mesma_questao = (questao is not None and numero_da_nota(antiga) == questao
+                             and _sobreposicao(antiga, texto) >= 0.6)
+            if mesma_questao or _mesma_nota(antiga, texto):
                 if len(texto) > len(antiga):
                     if len(_fichas(texto) - _fichas(antiga)) >= _NOTA_CRESCEU_MIN:
                         self._nota_cresceu = True
@@ -8211,7 +8736,29 @@ class BrowserLocalDriver:
         agora a tarefa está nela) vale para qualquer ação, e entra aqui, uma vez.
         """
         self._aviso_aba = ""
-        detalhe = await self._executar(action, args, snapshot)
+        self._aviso_dialogo = ""
+        before_effect = None
+        # O mesmo portão do `_validate`, de novo aqui: `_perform` também é
+        # chamado de fora do laço principal (troca de aba), e o portão não pode
+        # depender de quem chama.
+        final_click, chave = self._portao_do_efeito(action, args, snapshot)
+        if self.delivery.contract.tipo == "acao" and final_click:
+            region = (snapshot or {}).get("effect_region")
+            if region and region.get("form_present") and region.get("fields"):
+                before_effect = {**region, "tab": self._ativa}
+        self._delivery_pending_final = self.delivery.contract.tipo == "acao" and bool(final_click)
+        self._delivery_pending_key = chave
+        try:
+            detalhe = await self._executar(action, args, snapshot)
+        finally:
+            self._delivery_pending_final = False
+            self._delivery_pending_key = None
+        if self.delivery.contract.tipo == "acao" and final_click:
+            self._delivery_final_executed = True
+            self.delivery.ledger.effect = {"clicked": True, "attempted": True, "operation_id": self.delivery.operation_id,
+                                           "fields": (before_effect or {}).get("fields", [])}
+        if before_effect is not None:
+            self._delivery_effect_before = before_effect
         if action in _ACOES_DE_ABA or self._aviso_aba:
             # Abrir, ler, visitar e fechar abas é progresso que NÃO muda a tela da
             # lista — e voltar a ela depois de fechar um anúncio contava como
@@ -8220,11 +8767,213 @@ class BrowserLocalDriver:
             self._telas_vistas.clear()
         if self._aviso_aba:
             detalhe = f"{detalhe} — {self._aviso_aba}" if detalhe else self._aviso_aba
+        if self._aviso_dialogo:
+            detalhe = f"{detalhe} — {self._aviso_dialogo}" if detalhe else self._aviso_dialogo
         return detalhe
+
+    def _absorver_dialogos(self, action: str, args: dict, dialogos: Any) -> str:
+        """O recado dos diálogos nativos que o desktop respondeu durante a ação.
+
+        A decisão já foi tomada no desktop (`decidir_dialogo`): `alert` aceito;
+        `confirm`/`beforeunload` cancelados na 1ª vez e aceitos quando a MESMA
+        ação os abre de novo. Aqui só se conta ao modelo o que houve, e a ação
+        que precisa ser repetida fica isenta da trava de repetição uma vez.
+        """
+        avisos: list[str] = []
+        for d in (dialogos if isinstance(dialogos, list) else [])[:3]:
+            if not isinstance(d, dict):
+                continue
+            tipo = str(d.get("tipo") or "alert")
+            msg = " ".join(str(d.get("mensagem") or "").split())[:200]
+            aceito = bool(d.get("aceito"))
+            self._log("note", "diálogo do navegador", f"{tipo}: {'aceitei' if aceito else 'cancelei'}")
+            dito = f": «{msg}»" if msg else ""
+            if tipo == "alert":
+                avisos.append(f"a página mostrou um alerta do navegador{dito} (fechei com OK)")
+            elif tipo == "beforeunload":
+                avisos.append(
+                    "a página avisou que há alteração NÃO SALVA: aceitei sair, e o que não foi salvo se perdeu"
+                    if aceito else
+                    "a página avisou que há alteração NÃO SALVA e eu FIQUEI nela. Salve antes (o botão de "
+                    "enviar/responder do item); repetir esta mesma ação DESCARTA o que não foi salvo"
+                )
+            else:
+                avisos.append(
+                    f"a página pediu confirmação ({tipo}){dito}: ACEITEI, porque você repetiu a ação"
+                    if aceito else
+                    f"a página pediu confirmação ({tipo}){dito}: CANCELEI, nada foi confirmado. Se é isso "
+                    "mesmo, repita esta mesma ação e na 2ª vez eu aceito"
+                )
+            if not aceito:
+                self._repetir_para_aceitar = self._signature(action, args)
+                # Cancelado, o envio NÃO aconteceu: a chave sai, senão o portão
+                # barraria justamente a repetição que aceita.
+                if self._delivery_pending_key:
+                    self._efeitos_feitos.pop(self._delivery_pending_key, None)
+        return " · ".join(avisos)
+
+    def _efeito_pelo_progresso(self) -> bool:
+        """Questionário com envio por item: a série completa no contador da página É o efeito.
+
+        A prova de `acao` só aceitava `note` com `confirmacao`, e no job 8aae58ee
+        (10 de 10 respondidas, cada uma com o contador avançando) o portão
+        recusou o `done` três vezes. A entrega disse "Não consegui confirmar a
+        ação" com o placar 10/10 logo abaixo. O contador só dá ✓ com prova da
+        página (`Progresso.placar`), então a série completa confirma o efeito
+        aqui, em código. Série incompleta não confirma nada.
+
+        Roda a cada passo, antes do prompt, e não só no `done`: no job eb2843da
+        a Q10 ficou salva e o livro seguiu "pendente" até o `done`, e o modelo
+        gastou duas notas de `confirmacao` recusadas. Por rodar a cada passo, a
+        prova é REVERSÍVEL: se a série deixa de estar completa (uma alternativa
+        trocada sem envio), a confirmação que veio do progresso cai.
+        """
+        if self.delivery.contract.tipo != "acao":
+            return False
+        efeito = self.delivery.ledger.effect
+        placar = self.progresso.placar()
+        completo = bool(placar and placar[1] and placar[0] >= placar[1])
+        if efeito.get("fonte") == "progresso":
+            if completo:
+                return False
+            self.delivery.ledger.effect = {k: v for k, v in efeito.items()
+                                           if k not in ("confirmed", "excerpt", "fields", "fonte", "ja_estava")}
+            self._log("note", "efeito do progresso desfeito", f"{placar[0]} de {placar[1]}" if placar else "sem placar")
+            return False
+        if efeito.get("confirmed") or not completo:
+            return False
+        respondidas, total = placar
+        itens = [linha[2:] for linha in self.progresso.linhas() if linha.startswith("- ") and "✓" in linha]
+        # O trecho que a PÁGINA escreve ("Avaliação 100% concluída") é prova
+        # melhor do que a frase montada aqui, e é o que a entrega cita.
+        pagina = self.progresso.conclusao_da_pagina()
+        self.delivery.ledger.effect = {
+            **self.delivery.ledger.effect,
+            "confirmed": True,
+            "excerpt": pagina or f"o contador da página mostra {respondidas} de {total} respondidas",
+            "operation_id": self.delivery.operation_id,
+            "fields": itens or [f"{respondidas} de {total} respondidas"],
+            "fonte": "progresso",
+            # Já estava cumprido quando a tarefa chegou: ela não marcou nem
+            # enviou nada (job ad9db2e9). A entrega diz isso, em vez de "a
+            # página confirmou a ação" como se a ação fosse desta tarefa.
+            "ja_estava": self.progresso.nada_marcado_nesta_tarefa()
+            and not (self.delivery.ledger.effect.get("clicked") or self.delivery.ledger.effect.get("attempted")),
+        }
+        self._log("note", "efeito confirmado pelo progresso", f"{respondidas} de {total}")
+        return True
+
+    def _pendencias_de_acao(self, pending: list[str]) -> list[str]:
+        """O que o portão do `done` pede numa tarefa de ação ainda sem prova.
+
+        Ele NUNCA pode pedir um envio só para produzir prova. No job b6e4f89b
+        as 10 questões já estavam salvas. O portão mandou "registre a
+        `confirmacao`", a nota foi recusada por falta de clique final, e o
+        modelo tentou clicar em "Responder" para ter um antes/depois. O
+        "Finalizar" estava habilitado na mesma tela.
+        - Contador com questões não vistas: passar por elas é o que prova, sem
+          enviar nada (cada uma mostra se já está salva).
+        - Nada foi enviado nesta tarefa: avisa UMA vez, e o `done` seguinte
+          passa. O desfecho diz "nada foi enviado", sem fingir confirmação.
+        """
+        if self.delivery.ledger.effect.get("confirmed"):
+            return pending
+        detalhe = self.progresso.placar_detalhado()
+        # Orçamento PRÓPRIO, fora do prazo do `Gate`. No job 2b4028ad o prazo
+        # começou numa recusa anterior (o `done` falso na tela de login) e venceu
+        # antes do `done` do fim. Esta recusa nunca saiu, e a entrega foi
+        # "conferi 2 de 10".
+        if (detalhe and detalhe["nao_vistas"]
+                and self._recusas_nao_vistas < self.delivery.config.portao_nao_vistas_max):
+            self._recusas_nao_vistas += 1
+            return [
+                f"o contador da página tem {detalhe['total']} e esta tarefa só viu {detalhe['vistas']}: "
+                f"passe pelas não vistas ({detalhe['nao_vistas_faixas']}); cada uma mostra se já "
+                "está respondida. Não reenvie o que já está salvo e não finalize"
+            ]
+        if not pending:
+            return []
+        efeito = self.delivery.ledger.effect
+        if efeito.get("clicked") or efeito.get("attempted"):
+            return pending
+        if self._acao_sem_envio_avisada:
+            return []
+        self._acao_sem_envio_avisada = True
+        return [
+            "nada foi enviado nesta tarefa, então não há confirmação de envio a provar. Se o "
+            "pedido manda enviar algo que ainda falta, envie. Se a página já mostra o pedido "
+            "cumprido, repita o `done` dizendo o que ela mostra. Não clique em enviar ou "
+            "finalizar só para produzir prova"
+        ]
+
+    def _clique_final(self, action: str, args: dict, snapshot: dict | None) -> tuple[bool, str]:
+        """``(é envio?, rótulo)``: o clique (ou Enter) que entrega um formulário."""
+        if action == "press":
+            enter = str(args.get("key") or "").casefold() == "enter"
+            return enter, "enter" if enter else ""
+        if action not in ("click", "click_text"):
+            return False, ""
+        rotulo = str(args.get("texto") or next((e.get("text") for e in (snapshot or {}).get("elements", [])
+                                               if e.get("ref") == args.get("ref")), "") or "")
+        envio = bool(_ENVIO.search(rotulo)) and not _eh_alternancia(snapshot, args.get("ref"), rotulo)
+        return envio, rotulo
+
+    def _portao_do_efeito(self, action: str, args: dict, snapshot: dict | None) -> tuple[bool, str | None]:
+        """O envio pode ir ao device? Devolve ``(é envio, chave)`` ou levanta `RecusaDoPortao`.
+
+        Só vale para contrato `acao`. Recusa o MESMO envio (`chave_do_efeito`)
+        que já foi mandado neste job. Envio de outro item, ou o botão de um
+        painel que o envio abriu, é outro efeito e passa.
+        """
+        final_click, rotulo = self._clique_final(action, args, snapshot)
+        if self.delivery.contract.tipo != "acao":
+            return final_click, None
+        if args.get("entrega_final") is True and not final_click:
+            raise RecusaDoPortao("entrega_final só acompanha o clique/Enter final já autorizado")
+        if not final_click:
+            return False, None
+        chave = chave_do_efeito(action, rotulo, snapshot, self.progresso.atual)
+        if chave in self._efeitos_feitos:
+            raise RecusaDoPortao(
+                f"esse mesmo envio («{rotulo[:60]}», neste item, com estes campos e nesta tela) "
+                "já foi mandado neste job: repetir pode duplicar o efeito. Leia NA TELA "
+                "AGORA o que a página respondeu. Se ela pediu correção, mude o campo antes de "
+                "enviar de novo; se o envio já valeu, siga para o próximo item"
+            )
+        return True, chave
 
     async def _executar(self, action: str, args: dict, snapshot: dict | None = None) -> str:
         """O corpo do `_perform`."""
+        if action == "descartar":
+            return self.delivery.discard(args, tab=str(self._delivery_tab_override or args.get("aba") or self._ativa or ""))
         if action == "note":
+            if self.delivery.contract.tipo == "acao" and args.get("confirmacao"):
+                from core.entrega.termino import confirm_effect
+
+                before = self._delivery_effect_before or {}
+                after = (snapshot or {}).get("effect_region") or {}
+                efeito = self.delivery.ledger.effect
+                if not before and not (efeito.get("clicked") or efeito.get("attempted")):
+                    # Nada foi enviado. "Falta a leitura antes e depois do clique
+                    # final" levou o modelo do job b6e4f89b a procurar um botão de
+                    # envio para clicar só para ter essa leitura.
+                    return ("Confirmação recusada: nada foi enviado nesta tarefa, então não há confirmação "
+                            "de envio a registrar. Não envie nem finalize só para produzir prova")
+                if not before or before.get("tab") != self._ativa or not after:
+                    return "Confirmação recusada: falta leitura da região do formulário antes e depois do clique final."
+                effect = confirm_effect(before=str(before.get("text") or ""), after=str(after.get("text") or ""),
+                                        excerpt=str(args["confirmacao"]), clicked=True, operation_id=self.delivery.operation_id,
+                                        fields=list(before.get("fields") or []))
+                self.delivery.ledger.effect = effect
+                return "Confirmação nova registrada." if effect["confirmed"] else "Confirmação recusada: o texto não é novo na região lida."
+            if self.delivery.structured and isinstance(args.get("item"), dict):
+                errors = self.delivery.observe({**args["item"], **({"aba": self._delivery_tab_override} if self._delivery_tab_override else {})}, tab=str(self._delivery_tab_override or args.get("aba") or args["item"].get("aba") or self._ativa or ""))
+                if self.delivery.last_progress and not self.delivery.ranked:
+                    self._acting_no_ganho = self._acting_steps
+                    self._ganhos += 1
+                # Recibo campo a campo: só começa com "Evidência recusada:" (passo
+                # falho) quando nada entrou no livro.
+                return self.delivery.receipt(args["item"], errors, tab=str(self._delivery_tab_override or args.get("aba") or self._ativa or ""))
             texto = _nota_cortada(str(args.get("texto") or ""))
             estado = self._guardar_nota(texto)
             if estado == "sem_prova":
@@ -8326,6 +9075,16 @@ class BrowserLocalDriver:
         if action in ("click", "click_text", "dblclick"):
             payload = {**args, **self._trava()}
         try:
+            if getattr(self, "_delivery_pending_final", False):
+                # As guardas de autorização já passaram. A partir do transporte
+                # um timeout pode esconder um efeito que aconteceu no site.
+                self._delivery_final_executed = True
+                self.delivery.ledger.effect["attempted"] = True
+                # A chave entra AQUI, e não no `_perform`: uma parada para
+                # conferência (`_check_revisao`) antes do transporte não pode
+                # gastar o envio que o Daniel vai autorizar.
+                if self._delivery_pending_key:
+                    self._efeitos_feitos[self._delivery_pending_key] = len(self.steps) + 1
             result = await self._agir_no_device(action, payload)
         except StopRequested:
             raise
@@ -8339,7 +9098,15 @@ class BrowserLocalDriver:
                 raise NeedsConfirmation(texto[len("SENSIVEL:"):].strip()[:120]) from None
             if texto.startswith("PARE:"):
                 raise StopRequested() from None
+            if _DIALOGO_CANCELADO.search(texto):
+                # O `navigate` que o `beforeunload` cancelado segurou: repetir é
+                # o caminho de aceitar, e a trava de repetição não pode barrá-lo.
+                self._repetir_para_aceitar = self._signature(action, args)
+                if self._delivery_pending_key:
+                    self._efeitos_feitos.pop(self._delivery_pending_key, None)
             raise
+        if isinstance(result, dict) and result.get("dialogos"):
+            self._aviso_dialogo = self._absorver_dialogos(action, args, result.pop("dialogos"))
         if escrito is not None:
             self._registrar_preenchimento(escrito, snapshot)
             login = str(escrito.get("value") or "").strip()
@@ -8369,8 +9136,30 @@ class BrowserLocalDriver:
                 self._allowed_hosts.add(host)
             self._navegou = True
             return str(result.get("url") or args.get("url", ""))
+        if action == "wait_for" and isinstance(result, dict) and result.get("mudou"):
+            # O desktop para de esperar quando a página TROCA de endereço e
+            # assenta. Nos jobs 542b36dc e 8aae58ee o `wait_for` pelo nome da
+            # atividade gastou 10 s inteiros na tela "Verificando sua
+            # credencial", que já tinha ido para outra página no meio da espera.
+            return (
+                f"a página trocou para {str(result.get('url') or '')[:160]} antes de "
+                f"«{str(args.get('text') or '')[:60]}» aparecer, e parei de esperar. Leia NA TELA "
+                "AGORA: o que você esperava pode estar mais adiante, atrás de um aviso, ou não existir aqui"
+            )
         if action == "extract":
-            texto = (result.get("text") or "")[:_EXTRACT_CHARS]
+            rid = None
+            if result.get("evidence_links"):
+                rid, nova = self.delivery.read(
+                    {**result, "url": result.get("url") or (snapshot or {}).get("url")},
+                    tab=str(self._delivery_tab_override or self._ativa or ""),
+                    step=len(self.steps) + 1, with_novelty=True,
+                )
+                if self.delivery.ranked and rid and not nova:
+                    return self._mesma_leitura([rid])
+            has_proof = self.delivery.structured and result.get("evidence_links")
+            texto = (result.get("evidence_text") or "") if has_proof else str(result.get("text") or "")[:_EXTRACT_CHARS]
+            if has_proof and not result.get("campo"):
+                texto = self._rotular_leitura(result, rid, texto)
             if "busca" in args:
                 termo = str(args["busca"])[:60]
                 achados = int(result.get("achados") or 0)
@@ -8491,7 +9280,13 @@ class BrowserLocalDriver:
             sufixo = ""
             # O controle SAIU da página no clique: não há estado para ler, e é
             # prova de que a página reagiu (job f9370b43, ver `fimDoClique`).
-            if result.get("saiu"):
+            if result.get("saiu") and _eh_fechar(label):
+                # Fechar um aviso some com o botão, e isso NÃO é a página
+                # avançar: no job 542b36dc o "× Fechar" do banner virou
+                # "avançou ou trocou de etapa", e o modelo achou que a questão
+                # tinha mudado.
+                sufixo = " → o aviso fechou (o botão sumiu junto com ele); o resto da página continua onde estava"
+            elif result.get("saiu"):
                 sufixo = (
                     " → e o elemento SAIU da tela logo depois: a página reagiu ao clique "
                     "(avançou ou trocou de etapa). Leia NA TELA AGORA antes de agir de novo"
@@ -8555,6 +9350,36 @@ class BrowserLocalDriver:
             return label + sufixo
         return ""
 
+    async def _encerrar_se_cumprido(self, motivo: str, last_url: str) -> DriverResult | None:
+        """Termina como `done` quando o livro já cumpre o contrato.
+
+        Freio de recusas e limite de passos existem para parar quem não avança.
+        Com o contrato cumprido, o que faltava era só o modelo dizer `done`:
+        no cd34a86c os três itens estavam conferidos desde o passo 22 e o job
+        terminou `failed`, com a entrega rebaixada a parcial e a mensagem "não
+        consegui concluir". O desfecho vem do livro, não do jeito que o laço parou.
+        """
+        if not self.delivery.structured or self._filho:
+            return None
+        from core.entrega.termino import gaps
+
+        if gaps(self.delivery.ledger):
+            return None
+        detalhe = f"o contrato já estava cumprido no livro; encerrei como done ({motivo})"
+        self.steps.append(Step("done", {}, True, detalhe))
+        self._log("note", "done pelo livro", detalhe)
+        await self._banner("terminei", kind="fim", detail=self._fecho_do_caderno())
+        entrega, legendas = await self._fechar_prints()
+        return DriverResult(
+            tab_ref=self._tab_ref,
+            status="completed",
+            summary=self._honest(self._fecho_do_caderno()),
+            url=last_url,
+            steps=self.steps,
+            screenshots=entrega,
+            screenshot_captions=legendas,
+        )
+
     def _fecho_do_caderno(self) -> str:
         """Linha de fecho quando o `done` chegou sem texto — ou cortado.
 
@@ -8614,9 +9439,33 @@ class BrowserLocalDriver:
         started = time.monotonic()
         outcome: DriverResult | None = None
         try:
-            outcome = await self._run(
-                task, context=context, start_url=start_url, reabrir_url=reabrir_url
-            )
+            try:
+                outcome = await self._run(
+                    task, context=context, start_url=start_url, reabrir_url=reabrir_url
+                )
+            except Exception as exc:
+                logger.exception("[BrowserLocal] execução interrompida por erro interno")
+                failure = {"code": "reader_incompatible"} if str(exc).startswith("READER_INCOMPATIBLE") else {"code": "internal_error"}
+                outcome = DriverResult(status="failed", summary="A execução parou por um erro interno.", steps=self.steps, failure=failure)
+            if outcome.status != "completed" and self._na_parede_de_login():
+                self.delivery.ledger.blocker = "a página exige login"
+            from core.entrega.arquivo import verified_downloads
+            self.delivery.ledger.downloads = verified_downloads(self.downloaded)
+            self.delivery.failure = outcome.failure
+            # Antes do `finish`: a série completa no contador é a prova do efeito
+            # também quando o job para por outro caminho (freio, limite).
+            self._efeito_pelo_progresso()
+            outcome.delivery_result = self.delivery.finish("done" if outcome.status == "completed" else outcome.status)
+            # A entrega sabe em que navegador rodou: "Posso tentar pelo seu
+            # navegador local?" saía em job que já era do navegador local.
+            outcome.delivery_result["navegador"] = "local"
+            if self.progresso:
+                # O placar da página vai para a entrega (`redacao.fallback`): o
+                # chat do job 542b36dc saiu sem dizer quantas questões ficaram.
+                outcome.delivery_result["progresso"] = self.progresso.linhas()
+                placar = self.progresso.placar_detalhado()
+                if placar:
+                    outcome.delivery_result["progresso_placar"] = placar
             # A linha de fecho é guardada ANTES da cola: é ela, e só ela, que vai
             # ao redator da entrega. O `summary` continua carregando tudo, porque
             # é o que o cérebro lê e o que vai para o caderno do servidor.
@@ -8853,7 +9702,9 @@ class BrowserLocalDriver:
             "note",
             "acompanhar o download até o fim?",
             "sim — o pedido pede isso" if self.follow_download
-            else "não — o pedido é só baixar; quem espera é o job de vigia",
+            # Texto neutro: a linha sai em TODA tarefa, e "o pedido é só baixar"
+            # aparecia no diário de quem nunca pediu download (job 542b36dc).
+            else "não — nada no pedido manda esperar um download terminar",
         )
         self._downloads_before = await self._downloads_snapshot("antes da tarefa")
         try:
@@ -8884,12 +9735,22 @@ class BrowserLocalDriver:
                     snapshot = await self._aba_perdida(exc, last_url)
                 assento = {}
                 last_url = snapshot.get("url") or last_url
+                snapshot["show_evidence"] = self.delivery.structured
+                snapshot.setdefault("evidence_region", "snapshot")
+                snapshot["reading_id"] = self.delivery.read(snapshot, tab=str(self._delivery_tab_override or self._ativa or ""), step=len(self.steps) + 1)
                 self._last_seen_url = last_url or self._last_seen_url
+                routes = self._rotas_de_candidatos(snapshot)
+                snapshot["ranked_candidate_routes"] = routes
                 self._log("step_open", step_number + 1, self._teto_de_passos())
                 self._note_change(snapshot)
                 await self._visao_depois(snapshot)
-                self._contabilizar_producao(snapshot)
+                self._ranked_round = rodadas - 1
+                # O progresso lê o snapshot ANTES da régua de improdutividade,
+                # que conta o que ele provou neste passo.
                 self.progresso.ver(snapshot)
+                self._contabilizar_producao(snapshot)
+                if self.delivery.ranked and self._ranked_round:
+                    self._log("note", f"ganho do livro na rodada {self._ranked_round}", "sim" if self._sem_ganho == 0 else "não")
                 await self._publicar_progresso()
                 # O que o Daniel escreveu (painel ou chat) desde a última rodada.
                 # Antes da régua de improdutividade: mensagem nova é trabalho novo.
@@ -8899,9 +9760,19 @@ class BrowserLocalDriver:
                 # ANTES de gastar uma decisão: parar cedo custa um snapshot, não
                 # mais uma chamada ao modelo. E é aqui que o caderno já reflete o
                 # passo anterior, que é o que a régua mede.
+                if self.delivery.ranked:
+                    cumprido = await self._encerrar_se_cumprido("contrato cumprido", last_url)
+                    if cumprido is not None:
+                        return cumprido
                 motivo = self._motivo_para_parar()
                 if motivo:
-                    self._log("note", "parei por falta de retorno", motivo)
+                    reading = self.delivery.readings.get(str(self._ativa or ""))
+                    if (self._ranked_stop and reading is not None
+                            and await self._retomar_em_aba_lida(snapshot, source_url=reading.url)):
+                        step_number += 1
+                        self._acting_steps += 1
+                        continue
+                    self._log("note", "sem_avanco" if self._ranked_stop else "parei por falta de retorno", motivo)
                     logger.info("[BrowserLocal] parada por improdutividade: %s", motivo)
                     await self._banner("parei por falta de retorno", kind="parado", detail=motivo)
                     entrega, legendas = await self._fechar_prints()
@@ -8913,6 +9784,7 @@ class BrowserLocalDriver:
                         # é a diferença entre parar cedo e perder o trabalho.
                         status="failed",
                         summary=motivo,
+                        failure={"code": "sem_avanco"} if self._ranked_stop else {},
                         url=last_url,
                         steps=self.steps,
                         screenshots=entrega,
@@ -8922,7 +9794,11 @@ class BrowserLocalDriver:
                 # cabeçalho do painel no prompt, e sem ele o render voltaria a
                 # descrever o painel como obstáculo.
                 await self._triage_panel(snapshot)
-                self._log("saw", self._render(snapshot, self._panel_verdict), snapshot)
+                self._log(
+                    "saw",
+                    self._sem_documentos(self._render(snapshot, self._panel_verdict)),
+                    snapshot,
+                )
                 await self._socorrer_clique_morto(snapshot)
                 await self._auto_look_if_stuck(snapshot)
 
@@ -8956,6 +9832,8 @@ class BrowserLocalDriver:
                     self.steps.append(Step(tentada, {"conferir": exc.description}, True, detalhe))
                     continue
                 except ValueError as exc:
+                    from core.entrega.livro import EvidenceExhausted
+
                     # Passo inválido NÃO toca na página: vira histórico para o
                     # modelo se corrigir na rodada seguinte.
                     # A ação TENTADA vai no histórico. Gravar "(inválido)" apagava
@@ -8968,24 +9846,79 @@ class BrowserLocalDriver:
                     await self._banner(
                         f"recusei o passo ({tentada})", kind="erro", detail=str(exc)
                     )
-                    if sum(1 for s in self.steps[-4:] if not s.ok) >= 4:
+                    if (isinstance(exc, EvidenceExhausted)
+                            and await self._retomar_em_aba_lida(snapshot, source_url=exc.reading.url)):
+                        step_number += 1
+                        self._acting_steps += 1
+                        continue
+                    if getattr(exc, "code", "") == "protocol_error" or sum(1 for s in self.steps[-4:] if not s.ok) >= 4:
+                        cumprido = await self._encerrar_se_cumprido(f"freio de recusas: {str(exc)[:180]}", last_url)
+                        if cumprido is not None:
+                            return cumprido
                         # O motivo importa: "me embananei" esconde se o problema
                         # foi ref inventada, repetição barrada ou ação que não
                         # existe — e é isso que diz onde consertar.
                         entrega, legendas = await self._fechar_prints()
+                        attempts = self.delivery.config.protocolo_max_tentativas if getattr(exc, "code", "") == "protocol_error" else sum(not s.ok for s in self.steps[-4:])
+                        # O motivo RAIZ é o primeiro da sequência: no job
+                        # 542b36dc a trava do envio abriu a série e a trava de
+                        # repetição a escondeu ("a última foi…").
+                        motivos = [s.detail for s in self.steps[-4:] if not s.ok and s.detail]
+                        raiz = _motivo_curto(motivos[0] if motivos else str(exc))
+                        ultima = _motivo_curto(str(exc))
                         return DriverResult(
                             tab_ref=self._tab_ref,
                             status="failed",
-                            summary=(
-                                "Travei: quatro tentativas seguidas foram recusadas antes de "
-                                f"chegar na página. A última foi: {str(exc)[:180]}"
-                            ),
+                            failure={"code": "evidence_exhausted" if "EVIDENCE_EXHAUSTED" in str(exc) else "protocol_error" if "resposta do modelo" in str(exc) or "JSON" in str(exc) else "validation_error",
+                                     "attempts": attempts, "motivo": raiz},
+                            summary=(f"Travei após {attempts} tentativas recusadas antes de tocar na página. "
+                                     f"O motivo que abriu a série: {raiz}."
+                                     + (f" A última: {ultima}." if ultima != raiz else "")),
                             url=last_url,
                             steps=self.steps,
                             screenshots=entrega,
                             screenshot_captions=legendas,
                         )
                     continue
+
+                # Terminar numa página SEM NENHUM elemento, logo depois de uma ação
+                # nossa que trocou a tela, é concluir sobre uma tela em trânsito. No
+                # job 2b4028ad, "#!/access/login" com 0 elementos e "Obtendo suas
+                # configurações…" um passo depois do `navigate` virou "o site
+                # pediu login" (a visão tinha dito: sem bloqueio). No passo seguinte
+                # a página estava logada.
+                # - Recusa UMA vez e pede o snapshot seguinte com espera.
+                # - Repetir é a decisão informada (página de texto puro, PDF).
+                # - O `give_up` da busca ranqueada tem a retomada própria
+                #   (`_retomar_desistencia`).
+                ultimo = self.steps[-1] if self.steps else None
+                acabou_de_trocar = bool(ultimo and ultimo.ok and ultimo.action in _ACTUATING)
+                if (action in ("done", "give_up") and not (snapshot.get("elements") or [])
+                        and acabou_de_trocar and not (action == "give_up" and self.delivery.ranked)
+                        and not self._fim_em_pagina_vazia_avisado):
+                    self._fim_em_pagina_vazia_avisado = True
+                    texto = next((l.strip() for l in reversed(str(snapshot.get("text") or "").splitlines())
+                                  if l.strip()), "")
+                    detail = (
+                        "a página ainda não tem NENHUM elemento: está carregando ou trocando de tela"
+                        + (f" (o que aparece: «{texto[:80]}»)" if texto else "")
+                        + ". Não conclua sobre ela: espere ela assentar (`wait_for` com um texto que "
+                        "deve aparecer, ou olhe de novo) e decida depois. Parede de login de verdade "
+                        "tem campo de senha. Se já leu o que precisava, repita"
+                    )
+                    self.steps.append(Step(action, {}, False, detail))
+                    self._log("note", "fim adiado: página vazia", detail)
+                    assento = {"assentar_ms": _ASSENTAR_MS}
+                    continue
+
+                if action == "give_up":
+                    detail, retry_snapshot = self._retomar_desistencia(snapshot, routes)
+                    if detail:
+                        self.steps.append(Step("give_up", {}, False, detail))
+                        self._log("note", "desistência adiada", detail)
+                        await self._banner("vou conferir o que ainda está disponível", kind="passo", detail=detail)
+                        assento = retry_snapshot
+                        continue
 
                 # Passo só é cobrado quando NÃO é olhada: ver não avança a
                 # tarefa, então também não pode encurtá-la.
@@ -8996,6 +9929,21 @@ class BrowserLocalDriver:
                 thought = str(decision.get("thought") or "").strip()
 
                 if action == "done":
+                    if self.delivery.structured and not self._filho:
+                        self._efeito_pelo_progresso()
+                        pending = self.delivery.gate.check(self.delivery.ledger, len(self.steps) + 1)
+                        if self.delivery.contract.tipo == "acao":
+                            # Também com o `Gate` liberando: as não vistas têm
+                            # orçamento próprio (`_pendencias_de_acao`).
+                            pending = self._pendencias_de_acao(pending)
+                        if pending:
+                            if not self._delivery_gate_ceiling:
+                                self._delivery_gate_ceiling = min(self._teto_de_passos() + self.delivery.config.portao_passos_extras,
+                                                                  max(self._teto_de_passos(), _conversa_ajustes().passos_teto))
+                            detail = "Falta conferir antes de terminar: " + "; ".join(pending)
+                            self.steps.append(Step("done", {}, False, detail))
+                            self._log("note", "portão de entrega", detail)
+                            continue
                     answer = str(args.get("answer") or "").strip()
                     if len(answer) > _ANSWER_MAX_CHARS * 2:
                         # Não trava nada: marca no diário que o modelo recopiou o
@@ -9026,6 +9974,8 @@ class BrowserLocalDriver:
                     )
                 if action == "give_up":
                     reason = str(args.get("reason") or "").strip()
+                    if routes and "candidatos" in self._ranked_give_up_recoveries:
+                        reason = "a busca terminou com candidatos que ainda precisavam de conferência."
                     self.steps.append(Step("give_up", {}, True, reason))
                     self._log("note", "give_up", reason)
                     await self._banner("desisti", kind="erro", detail=reason)
@@ -9089,8 +10039,19 @@ class BrowserLocalDriver:
                         if "stale" not in str(exc).lower() or "ref" not in args:
                             raise
                         detail = await self._retry_stale(action, args, alvo)
-                    self.steps.append(Step(action, args, True, detail))
-                    self._log("acted", action, args, True, detail, (time.monotonic() - started) * 1000)
+                    evidence_failed = (
+                        (action == "note" and str(detail).startswith("Evidência recusada:"))
+                        or (self.delivery.ranked and action in {"extract", "ler_abas"}
+                            and str(detail).startswith("mesma leitura de antes"))
+                    )
+                    self.steps.append(Step(action, args, not evidence_failed, detail))
+                    self._log("acted", action, args, not evidence_failed, detail, (time.monotonic() - started) * 1000)
+                    if self.delivery.ranked and action in {"note", "descartar", "extract", "ler_abas"}:
+                        self._contar_ganho_ranqueado(rodadas)
+                        cumprido = await self._encerrar_se_cumprido("contrato cumprido", last_url)
+                        if cumprido is not None:
+                            self._log("note", f"ganho do livro na rodada {rodadas}", "sim" if self._ranked_last_gain == rodadas else "não")
+                            return cumprido
                     await self._visao_logo_depois(detail)
                     self._interagiu = action in _INTERAGE
                     assento = self._pedido_de_assento(action, args, snapshot)
@@ -9104,7 +10065,7 @@ class BrowserLocalDriver:
                     # fazia o painel repetir a primeira linha logo abaixo dela
                     # mesma.
                     resto = retorno[len(cabeca):].strip()
-                    await self._banner(cabeca, kind="ok", detail=resto)
+                    await self._banner(cabeca, kind="erro" if evidence_failed else "ok", detail=resto)
                     # A CAUSA do que vier a aparecer no próximo snapshot. É o que
                     # deixa o driver dizer "este painel abriu porque VOCÊ clicou
                     # aqui" em vez de tratar todo painel como intruso.
@@ -9121,6 +10082,16 @@ class BrowserLocalDriver:
                         self._pending_signature = self._signature(action, args)
                 except (StopRequested, NeedsConfirmation, NeedsRelease, EsperaEsgotada):
                     raise
+                except RecusaDoPortao as exc:
+                    # Recusada antes do device: não é ação que rodou. Nada de
+                    # trava de repetição, de G4 pendente ou de `_last_act` —
+                    # quem consome isso só pode ver o que chegou na página (D3).
+                    self.steps.append(Step(action, {"recusado": True}, False, str(exc)))
+                    self._log("refused", str(exc))
+                    logger.info("[BrowserLocal] passo %d recusado no portão: %s", step_number, exc)
+                    self._visao.pendente = None
+                    self._pending_signature = None
+                    await self._banner(f"recusei o passo ({action})", kind="erro", detail=str(exc))
                 except Exception as exc:  # noqa: BLE001 — falha do passo é dado, não crash
                     self.steps.append(Step(action, args, False, str(exc)))
                     self._log("acted", action, args, False, str(exc), (time.monotonic() - started) * 1000)
@@ -9142,14 +10113,18 @@ class BrowserLocalDriver:
                         self._stuck_signature = self._signature(action, args)
                         self._pending_signature = None
 
+            cumprido = await self._encerrar_se_cumprido(
+                f"limite de {'ações' if step_number >= self._teto_de_passos() else 'rodadas'}", last_url)
+            if cumprido is not None:
+                return cumprido
             entrega, legendas = await self._fechar_prints()
             return DriverResult(
                 tab_ref=self._tab_ref,
                 status="failed",
-                summary=(
-                    f"Dei os {self._teto_de_passos()} passos que eu tinha e não cheguei "
-                    f"ao fim. Parei em {last_url}."
-                ),
+                failure={"code": "action_limit" if step_number >= self._teto_de_passos() else "round_limit",
+                         "actions": step_number, "action_limit": self._teto_de_passos(), "rounds": rodadas},
+                summary=(f"Atingi o limite de {'ações' if step_number >= self._teto_de_passos() else 'rodadas'}: "
+                         f"{step_number} ações, {rodadas} rodadas. A consulta ficou incompleta. Parei em {last_url}."),
                 url=last_url,
                 steps=self.steps,
                 screenshots=entrega,

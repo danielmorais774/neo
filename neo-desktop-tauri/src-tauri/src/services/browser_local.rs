@@ -44,6 +44,12 @@ const SESSION_ID: &str = "neo-browser-local";
 /// Teto de uma chamada ao backend. O passo inteiro tem timeout do lado do core;
 /// este aqui só impede que uma chamada pendurada segure a conexão para sempre.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Teto de uma chamada de MELHOR ESFORÇO, cujo erro ninguém usa: a faixa, o
+/// painel em volta do print, trazer a aba para a frente, soltar a aba. Com o
+/// teto das ações, uma dessas sem resposta segurava a conexão (que é exclusiva)
+/// por 30 s, e com ela o fim do job e o próximo comando de qualquer tarefa
+/// (job eb2843da: o `browser.release` levou os 30 s inteiros).
+const MELHOR_ESFORCO_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// PARE apertado na faixa da página. A extensão manda a notificação `neo.stop`
 /// pelo socket; guardamos aqui para o próximo `snapshot` responder na hora.
@@ -216,6 +222,109 @@ fn seletor_desde(tab: i64, desde: Instant) -> Option<i64> {
         .map(|(node, _)| node)
 }
 
+/// Diálogo NATIVO da página (`alert`, `confirm`, `prompt`, `beforeunload`) que o
+/// Neo respondeu sozinho. Com um deles aberto, o JS da página para: a leitura
+/// seguinte ficava presa até estourar o tempo, sem dizer por quê. O
+/// `Page.javascriptDialogOpening` chegava e ninguém respondia
+/// (neo-core/docs/browser-envio-por-item-e-recusas-plan.md, E5).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DialogoVisto {
+    pub tipo: String,
+    pub mensagem: String,
+    pub aceito: bool,
+}
+
+static DIALOGOS: OnceLock<std::sync::Mutex<HashMap<i64, Vec<DialogoVisto>>>> = OnceLock::new();
+
+fn dialogos() -> &'static std::sync::Mutex<HashMap<i64, Vec<DialogoVisto>>> {
+    DIALOGOS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// O diálogo CANCELADO e quando, por aba: o mesmo de novo dentro da janela é a
+/// decisão informada de aceitar.
+static DIALOGOS_CANCELADOS: OnceLock<std::sync::Mutex<HashMap<(i64, String), Instant>>> =
+    OnceLock::new();
+
+fn dialogos_cancelados() -> &'static std::sync::Mutex<HashMap<(i64, String), Instant>> {
+    DIALOGOS_CANCELADOS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Quanto tempo o "repita para aceitar" vale.
+const DIALOGO_REPETIDO_JANELA: Duration = Duration::from_secs(600);
+
+/// Decide o diálogo da aba `tab` e anota para o resultado da ação. `true` = aceitar.
+///
+/// - `alert`: aceito. Não há escolha, só o OK.
+/// - `confirm`, `prompt` e `beforeunload`: na 1ª vez, CANCELO. Sair da página
+///   com alteração não salva, ou confirmar o "Tem certeza?" de um Finalizar,
+///   não é decisão para o código tomar calado.
+/// - O MESMO diálogo, na mesma aba, dentro de `DIALOGO_REPETIDO_JANELA`: aceito.
+///   O agente leu o recado ("repita a mesma ação para aceitar") e repetiu.
+pub(crate) fn decidir_dialogo(tab: i64, tipo: &str, mensagem: &str) -> bool {
+    let aceitar = if tipo == "alert" {
+        true
+    } else {
+        let chave = (tab, format!("{}|{}", tipo, mensagem));
+        match dialogos_cancelados().lock() {
+            Ok(mut mapa) => {
+                mapa.retain(|_, quando| quando.elapsed() <= DIALOGO_REPETIDO_JANELA);
+                if mapa.remove(&chave).is_some() {
+                    true
+                } else {
+                    mapa.insert(chave, Instant::now());
+                    false
+                }
+            }
+            Err(_) => false,
+        }
+    };
+    info!(
+        "[BrowserLocal] a aba {} abriu um diálogo {} ({} caracteres): {}",
+        tab,
+        tipo,
+        mensagem.chars().count(),
+        if aceitar { "aceito" } else { "cancelado" }
+    );
+    if let Ok(mut mapa) = dialogos().lock() {
+        let fila = mapa.entry(tab).or_default();
+        fila.push(DialogoVisto {
+            tipo: tipo.to_string(),
+            mensagem: mensagem.chars().take(300).collect(),
+            aceito: aceitar,
+        });
+        if fila.len() > 8 {
+            fila.remove(0);
+        }
+    }
+    aceitar
+}
+
+/// Os diálogos da aba desde a última ação (e os esquece).
+fn tomar_dialogos(tab: i64) -> Vec<DialogoVisto> {
+    dialogos()
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(&tab))
+        .unwrap_or_default()
+}
+
+/// Uma linha para a ação que FALHOU com diálogo no meio (o `navigate` que o
+/// `beforeunload` cancelado segurou, por exemplo).
+fn resumo_dos_dialogos(lista: &[DialogoVisto]) -> String {
+    lista
+        .iter()
+        .map(|d| {
+            format!(
+                "a página abriu um diálogo do navegador ({}){} e eu {}",
+                d.tipo,
+                if d.mensagem.is_empty() { String::new() } else { format!(": «{}»", d.mensagem) },
+                if d.aceito { "ACEITEI" } else { "CANCELEI; repita a mesma ação para aceitar" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 static CONN: OnceLock<Mutex<Option<Conn>>> = OnceLock::new();
 
 fn conn_slot() -> &'static Mutex<Option<Conn>> {
@@ -226,6 +335,11 @@ struct Conn {
     stream: UnixStream,
     next_id: u64,
     turn_id: String,
+    /// O que já chegou do socket e ainda não fecha um quadro. Fica aqui, e não
+    /// numa variável da leitura, para o prazo poder vencer no meio de um quadro
+    /// sem perder bytes: com `read_exact` dentro do `timeout`, o corte deixava
+    /// o fluxo desalinhado, e o quadro seguinte era lido a partir do meio.
+    buf: Vec<u8>,
 }
 
 /// Onde está o socket do host nativo — pelo registro, e, se ele sumiu, pelo
@@ -321,11 +435,16 @@ impl Conn {
                 e
             )
         })?;
-        Ok(Conn {
+        Ok(Conn::sobre(stream))
+    }
+
+    fn sobre(stream: UnixStream) -> Self {
+        Conn {
             stream,
             next_id: 1,
             turn_id: format!("turn-{}", uuid::Uuid::new_v4()),
-        })
+            buf: Vec::new(),
+        }
     }
 
     async fn write_frame(&mut self, value: &Value) -> Result<(), String> {
@@ -343,28 +462,76 @@ impl Conn {
         Ok(())
     }
 
+    /// Um quadro inteiro. Pode ser cancelada a qualquer momento (o `timeout`
+    /// do `request` faz isso): `read_buf` não perde o que leu, e o resto do
+    /// quadro é completado na chamada seguinte.
     async fn read_frame(&mut self) -> Result<Value, String> {
-        let mut header = [0u8; 4];
-        self.stream
-            .read_exact(&mut header)
-            .await
-            .map_err(|e| format!("socket do navegador fechou: {}", e))?;
-        let len = u32::from_ne_bytes(header) as usize;
+        loop {
+            if let Some(frame) = self.quadro_pronto()? {
+                return Ok(frame);
+            }
+            self.buf.reserve(64 * 1024);
+            let lidos = self
+                .stream
+                .read_buf(&mut self.buf)
+                .await
+                .map_err(|e| format!("socket do navegador fechou: {}", e))?;
+            if lidos == 0 {
+                return Err("socket do navegador fechou: fim do fluxo".to_string());
+            }
+        }
+    }
+
+    /// Os três passos de soltar a aba, com `prazo` cada. Devolve `false` se o
+    /// socket caiu (a conexão tem de ser refeita).
+    async fn soltar(&mut self, id: i64, prazo: Duration) -> bool {
+        let faixa = json!({
+            "target": { "tabId": id },
+            "method": "Runtime.evaluate",
+            "commandParams": {
+                "expression": js_banner("", false, false, "fim", ""),
+                "returnByValue": true,
+                "awaitPromise": true,
+            },
+        });
+        let passos = [
+            ("a faixa de fim", "executeCdp", faixa),
+            ("o detach", "detach", json!({ "tabId": id })),
+            ("o turnEnded", "turnEnded", json!({})),
+        ];
+        for (rotulo, metodo, params) in passos {
+            if let Err(e) = self.request(metodo, params, prazo).await {
+                warn!("[BrowserLocal] soltar a aba {}: {} falhou (melhor esforço): {}", id, rotulo, e);
+                if erro_de_transporte(&e) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Tira do buffer o próximo quadro completo, se já chegou inteiro.
+    fn quadro_pronto(&mut self) -> Result<Option<Value>, String> {
+        if self.buf.len() < 4 {
+            return Ok(None);
+        }
+        let len = u32::from_ne_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
         // Um snapshot grande passa fácil de 100KB; 8MB é teto de sanidade.
         if len > 8 * 1024 * 1024 {
             return Err(format!("frame absurdo do navegador: {} bytes", len));
         }
-        let mut payload = vec![0u8; len];
-        self.stream
-            .read_exact(&mut payload)
-            .await
-            .map_err(|e| format!("socket do navegador fechou: {}", e))?;
-        serde_json::from_slice(&payload).map_err(|e| format!("resposta ilegível: {}", e))
+        if self.buf.len() < 4 + len {
+            return Ok(None);
+        }
+        let quadro: Vec<u8> = self.buf.drain(..4 + len).skip(4).collect();
+        serde_json::from_slice(&quadro)
+            .map(Some)
+            .map_err(|e| format!("resposta ilegível: {}", e))
     }
 
     /// Uma chamada JSON-RPC. Notificações que chegarem no meio são consumidas
     /// (e `neo.stop` vira o flag do PARE) até a resposta com o nosso id.
-    async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    async fn request(&mut self, method: &str, params: Value, prazo: Duration) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -377,7 +544,7 @@ impl Conn {
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": merged });
         self.write_frame(&request).await?;
 
-        let deadline = Instant::now() + CALL_TIMEOUT;
+        let deadline = Instant::now() + prazo;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -432,6 +599,36 @@ impl Conn {
                                 );
                             }
                         }
+                        if p.get("method").and_then(|v| v.as_str()) == Some("Page.javascriptDialogOpening") {
+                            if let Some(tab) = p.pointer("/source/tabId").and_then(|v| v.as_i64()) {
+                                let ev = p.get("params").cloned().unwrap_or(Value::Null);
+                                let aceitar = decidir_dialogo(
+                                    tab,
+                                    ev.get("type").and_then(|v| v.as_str()).unwrap_or("alert"),
+                                    ev.get("message").and_then(|v| v.as_str()).unwrap_or(""),
+                                );
+                                // Responde SEM esperar: a chamada em curso (o clique,
+                                // o snapshot) está presa atrás do diálogo. A resposta
+                                // desta vem com outro id e é descartada abaixo.
+                                let extra = self.next_id;
+                                self.next_id += 1;
+                                let pedido = json!({
+                                    "jsonrpc": "2.0",
+                                    "id": extra,
+                                    "method": "executeCdp",
+                                    "params": {
+                                        "session_id": SESSION_ID,
+                                        "turn_id": self.turn_id,
+                                        "target": { "tabId": tab },
+                                        "method": "Page.handleJavaScriptDialog",
+                                        "commandParams": { "accept": aceitar },
+                                    },
+                                });
+                                if let Err(e) = self.write_frame(&pedido).await {
+                                    warn!("[BrowserLocal] não consegui responder o diálogo da aba {}: {}", tab, e);
+                                }
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -455,6 +652,15 @@ impl Conn {
 /// Chamada com reconexão: se o socket morreu (navegador fechou e reabriu),
 /// tenta UMA vez de novo com conexão nova antes de desistir.
 async fn call(method: &str, params: Value) -> Result<Value, String> {
+    call_com_prazo(method, params, CALL_TIMEOUT).await
+}
+
+/// Erro de transporte derruba a conexão; erro de aplicação (e prazo vencido) não.
+fn erro_de_transporte(erro: &str) -> bool {
+    erro.contains("socket") || erro.contains("fechou")
+}
+
+async fn call_com_prazo(method: &str, params: Value, prazo: Duration) -> Result<Value, String> {
     let slot = conn_slot();
     let mut guard = slot.lock().await;
 
@@ -463,12 +669,10 @@ async fn call(method: &str, params: Value) -> Result<Value, String> {
             *guard = Some(Conn::open().await?);
         }
         let conn = guard.as_mut().expect("conexão recém-aberta");
-        match conn.request(method, params.clone()).await {
+        match conn.request(method, params.clone(), prazo).await {
             Ok(value) => return Ok(value),
             Err(e) => {
-                // Erro de transporte derruba a conexão; erro de aplicação não.
-                let transport = e.contains("socket") || e.contains("fechou");
-                if transport {
+                if erro_de_transporte(&e) {
                     *guard = None;
                     if attempt == 0 {
                         warn!("[BrowserLocal] reconectando ao navegador: {}", e);
@@ -480,6 +684,62 @@ async fn call(method: &str, params: Value) -> Result<Value, String> {
         }
     }
     Err("não consegui falar com o navegador local".to_string())
+}
+
+/// Chamada cujo erro a tarefa ignora: prazo curto, e o erro vai para o log.
+/// O `let _ = call(..)` de antes esperava 30 s e engolia QUAL chamada travou.
+async fn melhor_esforco(rotulo: &str, method: &str, params: Value) {
+    if let Err(e) = call_com_prazo(method, params, MELHOR_ESFORCO_TIMEOUT).await {
+        warn!("[BrowserLocal] {} falhou (melhor esforço): {}", rotulo, e);
+    }
+}
+
+/// CDP de melhor esforço numa aba do usuário (a extensão). O headless tem
+/// conexão própria e não passa por aqui.
+async fn cdp_melhor_esforco(tab_id: i64, rotulo: &str, method: &str, params: Value) {
+    melhor_esforco(
+        rotulo,
+        "executeCdp",
+        json!({ "target": { "tabId": tab_id }, "method": method, "commandParams": params }),
+    )
+    .await
+}
+
+async fn eval_melhor_esforco(tab_id: i64, rotulo: &str, expression: &str) {
+    cdp_melhor_esforco(
+        tab_id,
+        rotulo,
+        "Runtime.evaluate",
+        json!({ "expression": expression, "returnByValue": true, "awaitPromise": true }),
+    )
+    .await
+}
+
+/// Soltar a aba: faixa de fim, `detach` e `turnEnded`, numa VEZ SÓ da conexão.
+///
+/// Com uma trava por chamada, o `claim` do job seguinte podia entrar entre o
+/// `detach` e o `turnEnded` quando um deles demorava, e o `turnEnded`, que
+/// solta TODAS as abas da sessão, caía em cima da aba do job novo. Cada passo
+/// tem o prazo curto do melhor esforço: aba que não responde não segura o fim
+/// do job (eb2843da: 30 s).
+async fn soltar_aba(id: i64) {
+    let mut guard = conn_slot().lock().await;
+    if guard.is_none() {
+        match Conn::open().await {
+            Ok(conn) => *guard = Some(conn),
+            Err(e) => {
+                warn!("[BrowserLocal] soltar a aba {}: {}", id, e);
+                return;
+            }
+        }
+    }
+    let caiu = match guard.as_mut() {
+        Some(conn) => !conn.soltar(id, MELHOR_ESFORCO_TIMEOUT).await,
+        None => false,
+    };
+    if caiu {
+        *guard = None;
+    }
 }
 
 // ─── CDP ────────────────────────────────────────────────────────────────────
@@ -918,7 +1178,7 @@ const JS_HELPERS: &str = r#"
   // `{ recorte: true }` respeita o texto que o CSS esconde sem tirar do DOM:
   // caixa de altura fixa com `overflow: hidden`, `line-clamp`, reticências,
   // caixa com rolagem. Sem isto a caixa estar na janela bastava para TODO o
-  // texto dela contar como tela. No job 21c563c1 (Portal) a lista lateral
+  // texto dela contar como tela. No job 21c563c1 a lista lateral
   // mostrava duas linhas de cada uma das 10 questões e despejava os 10
   // enunciados inteiros: 11 mil caracteres, o teto estourava em todo passo, e
   // o que vinha depois no DOM (a questão atual, o aviso de finalizar) caía
@@ -1556,9 +1816,13 @@ const JS_HELPERS: &str = r#"
 })()
 "#;
 
+// A mesma fonte é montada no navegador do servidor e usada pela extensão gerada.
+const JS_EVIDENCE: &str = include_str!("../../../../neo-core/core/entrega/reader.js");
+
 fn js_snapshot(max_elements: usize, text_chars: usize) -> String {
     format!(
         r#"{helpers};
+{evidence_reader};
 (() => {{
   const NEO = window.__neo;
   // Vocabulário CANÔNICO. É a primeira passada, não a única: allowlist de tag e
@@ -2069,6 +2333,8 @@ fn js_snapshot(max_elements: usize, text_chars: usize) -> String {
     // viraria um parágrafo. O conteúdo tem lugar próprio (`item.texto`).
     const row = el.matches(CONTAINER) || rolaveis.has(el);
     const item = {{ ref, tag: el.tagName.toLowerCase(), text: row ? NEO.shortLabel(el) : NEO.nomeDe(el) }};
+    item.search_control = !!el.closest('form[role=search],[role=search],[aria-label*="filtro" i],[aria-label*="filter" i],aside') ||
+      el.getAttribute('type') === 'search' || el.getAttribute('role') === 'searchbox' || /^(ordenar|sort)\b/i.test(item.text);
     const type = el.getAttribute('type') || el.getAttribute('role');
     if (type) item.type = type;
 
@@ -2450,7 +2716,7 @@ fn js_snapshot(max_elements: usize, text_chars: usize) -> String {
   // Toast, snackbar, a faixa "lembre-se de finalizar": a página fala com quem
   // está usando por uma camada por cima, e essa camada costuma ser o ÚLTIMO
   // filho do <body>, ou seja, o último texto da leitura e o primeiro a cair no
-  // teto. No job 21c563c1 (Portal) "Você respondeu todas as questões, lembre-se
+  // teto. No job 21c563c1 "Você respondeu todas as questões, lembre-se
   // de Finalizar o questionário" ficou na tela por oito passos sem chegar ao
   // modelo, que repetiu a questão 10 até o PARE. Por isso o aviso sai do texto
   // corrido e ganha seção própria.
@@ -2593,6 +2859,11 @@ fn js_snapshot(max_elements: usize, text_chars: usize) -> String {
     // voltava DUPLICADA. A subtração continua morando num lugar só — o driver,
     // que já a fazia e já tem o histórico dela.
     text: corpoLimpo.slice(0, {chars}),
+    ...globalThis.__neoEvidencePayload(NEO.modal && NEO.modal.isConnected ? NEO.modal : document.body, {chars},
+      {{region: NEO.modal && NEO.modal.isConnected ? "modal" : "document"}}),
+    evidence_catalog: globalThis.__neoReadCatalog(document.body, {chars}),
+    evidence_version: 2,
+    effect_region: globalThis.__neoReadEffect(principal ? principal.el : document.body, {chars}),
     // Houve corte? O driver precisa saber para não afirmar ao modelo que o
     // snapshot traz a página inteira — foi essa afirmação falsa que realimentou
     // o giro do job 29c739d4, cinco vezes.
@@ -2626,6 +2897,7 @@ fn js_snapshot(max_elements: usize, text_chars: usize) -> String {
   }};
 }})()"#,
         helpers = JS_HELPERS,
+        evidence_reader = JS_EVIDENCE,
         max = max_elements,
         chars = text_chars
     )
@@ -3955,6 +4227,7 @@ fn js_scroll(delta: i64, reference: i64) -> String {
 fn js_extract(reference: i64, chars: usize) -> String {
     format!(
         r#"{helpers};
+{evidence_reader};
 (() => {{
   const el = window.__neo.el({reference});
   if (!el) return {{ ok: false, error: 'stale' }};
@@ -3995,10 +4268,17 @@ fn js_extract(reference: i64, chars: usize) -> String {
     // era calculado por elemento no inventário; faltava chegar aqui.
     moldura: !!(el.closest && window.__neo.CHROME && el.closest(window.__neo.CHROME)),
     cortado: bruto.length > {chars},
-    text: bruto.slice(0, {chars})
+    text: bruto.slice(0, {chars}),
+    url: location.href,
+    evidence_text: globalThis.__neoReadEvidence(el, {chars}),
+    evidence_region: "element:" + {reference},
+    evidence_links: true,
+    evidence_version: 2,
+    evidence_images: globalThis.__neoReadImages(el, {chars})
   }};
 }})()"#,
         helpers = JS_HELPERS,
+        evidence_reader = JS_EVIDENCE,
         reference = reference,
         chars = chars
     )
@@ -4056,6 +4336,7 @@ fn js_alvo_do_print(reference: i64, abaixo: f64) -> String {
 fn js_ler_pagina(de: usize, chars: usize) -> String {
     format!(
         r#"{helpers};
+{evidence_reader};
 (() => {{
   const NEO = window.__neo;
   const fora = NEO.foraDaLeitura || ((el) => !!NEO.subir(el, NEO.CHROME));
@@ -4073,10 +4354,17 @@ fn js_ler_pagina(de: usize, chars: usize) -> String {
     total: tudo.length,
     proximo: fim < tudo.length ? fim : null,
     cortado: fim < tudo.length,
-    text: tudo.slice({de}, fim)
+    text: tudo.slice({de}, fim),
+    url: location.href,
+    // Um recorte que começa no meio de link não prova quem é o dono.
+    ...globalThis.__neoEvidencePayload(NEO.modal && NEO.modal.isConnected ? NEO.modal : document.body, {chars},
+      {{region: NEO.modal && NEO.modal.isConnected ? "modal" : "document"}}),
+    ...( {de} === 0 ? {{}} : {{evidence_links: false}}),
+    evidence_catalog: globalThis.__neoReadCatalog(document.body, {chars})
   }};
 }})()"#,
         helpers = JS_HELPERS,
+        evidence_reader = JS_EVIDENCE,
         de = de,
         chars = chars
     )
@@ -4094,6 +4382,7 @@ fn js_buscar(termo: &str, chars: usize) -> String {
     let encoded = serde_json::to_string(termo).unwrap_or_else(|_| "\"\"".to_string());
     format!(
         r#"{helpers};
+{evidence_reader};
 (() => {{
   const NEO = window.__neo;
   const alvo = NEO.normaliza({termo});
@@ -4153,10 +4442,14 @@ fn js_buscar(termo: &str, chars: usize) -> String {
     moldura: false,
     achados,
     total: linhas.reduce((n, t) => n + t.length, 0),
-    text: trechos.join('\n---\n').slice(0, {chars})
+    text: trechos.join('\n---\n').slice(0, {chars}),
+    url: location.href,
+    ...globalThis.__neoEvidencePayload(NEO.modal && NEO.modal.isConnected ? NEO.modal : document.body, {chars},
+      {{region: NEO.modal && NEO.modal.isConnected ? 'modal' : 'document', term: {termo}}})
   }};
 }})()"#,
         helpers = JS_HELPERS,
+        evidence_reader = JS_EVIDENCE,
         termo = encoded,
         chars = chars
     )
@@ -4282,7 +4575,46 @@ pub fn available() -> bool {
 }
 
 /// Executa uma ação `browser.*` do canal de controle.
+///
+/// O diálogo nativo que a página abriu durante a ação (`decidir_dialogo`) volta
+/// junto, em `dialogos`. Se a ação falhou, ele vai no texto do erro. É por
+/// aí que o core sabe que a página pediu confirmação ou avisou que havia
+/// alteração não salva.
 pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
+    let resultado = executar_acao(action, args).await;
+    let Some(tab) = args
+        .get("tab_ref")
+        .or_else(|| args.get("tab_id"))
+        .and_then(|v| v.as_i64())
+    else {
+        return resultado;
+    };
+    let vistos = tomar_dialogos(tab);
+    if vistos.is_empty() {
+        return resultado;
+    }
+    com_dialogos(resultado, &vistos)
+}
+
+/// Põe os diálogos vistos no resultado (ou no erro) de uma ação.
+fn com_dialogos(resultado: Result<Value, String>, vistos: &[DialogoVisto]) -> Result<Value, String> {
+    let lista: Vec<Value> = vistos
+        .iter()
+        .map(|d| json!({ "tipo": d.tipo, "mensagem": d.mensagem, "aceito": d.aceito }))
+        .collect();
+    match resultado {
+        Ok(Value::Object(mut obj)) => {
+            obj.insert("dialogos".to_string(), Value::Array(lista));
+            Ok(Value::Object(obj))
+        }
+        // Resultado que não é objeto fica como está: mudar a forma dele quebraria
+        // quem o lê. O diálogo já foi respondido; só o recado se perde.
+        Ok(outro) => Ok(outro),
+        Err(e) => Err(format!("{} — {}", e, resumo_dos_dialogos(vistos))),
+    }
+}
+
+async fn executar_acao(action: &str, args: &Value) -> Result<Value, String> {
     if ATUA.contains(&action) {
         let id = tab_id(args)?;
         if parado(id).await {
@@ -4292,7 +4624,7 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
         // página (neo-core/docs/browser-conversa-plan.md §9.3).
         esperar_quem_digita(id).await?;
         if !is_headless(id) {
-            let _ = eval(id, JS_AGINDO).await;
+            eval_melhor_esforco(id, "a faixa de \"agindo\"", JS_AGINDO).await;
         }
     }
     match action {
@@ -4378,11 +4710,11 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
             // escondido). Aqui é o contrário: a razão de existir deste modo é o
             // usuário VER. Page.bringToFront traz a aba para a frente sem
             // precisar de método novo na extensão.
-            let _ = cdp(id, "Page.bringToFront", json!({})).await;
+            cdp_melhor_esforco(id, "trazer a aba para a frente", "Page.bringToFront", json!({})).await;
             if !url.is_empty() {
                 navigate(id, url).await?;
             }
-            let _ = call("nameSession", json!({ "name": "Neo — automação" })).await;
+            melhor_esforco("o nome da sessão", "nameSession", json!({ "name": "Neo — automação" })).await;
             info!("[BrowserLocal] aba {} reivindicada (url={})", id, url);
             Ok(json!({ "tab_ref": id }))
         }
@@ -4581,7 +4913,7 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
                     }
                 }
             } else if perguntas().lock().map(|mut a| a.remove(&id)).unwrap_or(false) {
-                let _ = call("neoPergunta", json!({ "tabId": id, "texto": "" })).await;
+                melhor_esforco("limpar a pergunta do painel", "neoPergunta", json!({ "tabId": id, "texto": "" })).await;
             }
             Ok(json!({ "ok": true }))
         }
@@ -4668,7 +5000,7 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
             let esconder = !is_headless(id);
             let t = Instant::now();
             if esconder {
-                let _ = eval(id, JS_PAINEL_OCULTAR).await;
+                eval_melhor_esforco(id, "esconder o painel", JS_PAINEL_OCULTAR).await;
             }
             let esconder_ms = ms(t);
             let t = Instant::now();
@@ -4676,7 +5008,7 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
             let captura_ms = ms(t);
             let t = Instant::now();
             if esconder {
-                let _ = eval(id, JS_PAINEL_MOSTRAR).await;
+                eval_melhor_esforco(id, "mostrar o painel", JS_PAINEL_MOSTRAR).await;
             }
             let mostrar_ms = ms(t);
             let shot = shot?;
@@ -4819,9 +5151,7 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
             }
             // Melhor esforço: a aba pode já ter sido fechada pelo usuário, e
             // nesse caso "soltar" já está feito.
-            let _ = eval(id, &js_banner("", false, false, "fim", "")).await;
-            let _ = call("detach", json!({ "tabId": id })).await;
-            let _ = call("turnEnded", json!({})).await;
+            soltar_aba(id).await;
             STOP_REQUESTED.store(false, Ordering::SeqCst);
             info!("[BrowserLocal] aba {} liberada", id);
             Ok(json!({ "ok": true }))
@@ -5050,17 +5380,63 @@ async fn assentar(id: i64, teto_ms: u64, url_antes: Option<&str>) {
     }
 }
 
+/// Leituras seguidas no endereço NOVO, com a página pronta, para dar a troca por
+/// assentada (~1,2 s com o intervalo de 400 ms). Uma leitura só pegaria o meio
+/// de um redirecionamento em cadeia, ou a página nova antes do conteúdo chegar.
+const ESPERA_TROCA_LEITURAS: u32 = 3;
+
+/// O `wait_for` também acaba quando a página TROCA de endereço e assenta.
+///
+/// Ele esperava só o texto. Nos jobs 542b36dc e 8aae58ee o agente pediu o nome
+/// do item na tela "Verificando sua credencial…", que foi para outra
+/// página no meio da espera, e os 10 s correram inteiros (o texto pedido não
+/// estava na página nova também).
+#[derive(Default)]
+struct VigiaDeTroca {
+    inicial: Option<String>,
+    nova: Option<String>,
+    seguidas: u32,
+}
+
+impl VigiaDeTroca {
+    /// Uma leitura. `true` = a página trocou e assentou: hora de parar de esperar.
+    fn ver(&mut self, url: &str, pronta: bool) -> bool {
+        let Some(inicial) = self.inicial.as_deref() else {
+            self.inicial = Some(url.to_string());
+            return false;
+        };
+        if url == inicial || url.is_empty() {
+            self.nova = None;
+            self.seguidas = 0;
+            return false;
+        }
+        if self.nova.as_deref() == Some(url) {
+            self.seguidas += 1;
+        } else {
+            self.nova = Some(url.to_string());
+            self.seguidas = 1;
+        }
+        pronta && self.seguidas >= ESPERA_TROCA_LEITURAS
+    }
+}
+
 async fn wait_for(id: i64, text: &str, timeout_ms: u64) -> Result<Value, String> {
     let needle = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
     let expression = format!(
-        "(() => {{ const t = {}; return {{ ok: !t || (document.body ? document.body.innerText : '').toLowerCase().includes(String(t).toLowerCase()) }}; }})()",
+        "(() => {{ const t = {}; return {{ ok: !t || (document.body ? document.body.innerText : '').toLowerCase().includes(String(t).toLowerCase()), url: location.href, pronta: document.readyState === 'complete' }}; }})()",
         needle
     );
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(60_000));
+    let mut vigia = VigiaDeTroca::default();
     loop {
         if let Ok(value) = eval(id, &expression).await {
             if value.get("ok").and_then(|v| v.as_bool()) == Some(true) {
                 return Ok(json!({ "ok": true }));
+            }
+            let url = value.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            let pronta = value.get("pronta").and_then(|v| v.as_bool()).unwrap_or(false);
+            if vigia.ver(url, pronta) {
+                return Ok(json!({ "ok": false, "mudou": true, "url": url }));
             }
         }
         if Instant::now() >= deadline {
@@ -5286,6 +5662,63 @@ mod tests_headless {
         assert_eq!(janelas_de(-9002).len(), 8);
         assert_eq!(janelas_de(-9002)[0].url, "u12");
         esquecer_janelas(-9002);
+    }
+
+    #[test]
+    fn dialogo_nativo_cancela_na_primeira_e_aceita_quando_repete() {
+        let tab = -9101;
+        let _ = tomar_dialogos(tab);
+        // alert: só tem OK.
+        assert!(decidir_dialogo(tab, "alert", "Salvo"));
+        // beforeunload: a 1ª vez fica na página; repetir é a decisão de sair.
+        assert!(!decidir_dialogo(tab, "beforeunload", ""));
+        assert!(decidir_dialogo(tab, "beforeunload", ""));
+        // E volta a cancelar na vez seguinte: a aceitação não fica valendo para sempre.
+        assert!(!decidir_dialogo(tab, "beforeunload", ""));
+        // confirm diferente é outra pergunta.
+        assert!(!decidir_dialogo(tab, "confirm", "Finalizar a prova?"));
+        assert!(!decidir_dialogo(tab, "confirm", "Apagar a resposta?"));
+        assert!(decidir_dialogo(tab, "confirm", "Finalizar a prova?"));
+        // Outra aba não herda a repetição.
+        assert!(!decidir_dialogo(-9102, "confirm", "Apagar a resposta?"));
+        let vistos = tomar_dialogos(tab);
+        assert_eq!(vistos.len(), 7);
+        assert_eq!(vistos[0], DialogoVisto { tipo: "alert".into(), mensagem: "Salvo".into(), aceito: true });
+        assert!(tomar_dialogos(tab).is_empty(), "tomar esquece");
+        let _ = tomar_dialogos(-9102);
+    }
+
+    #[test]
+    fn wait_for_para_quando_a_pagina_troca_e_assenta() {
+        let mut v = VigiaDeTroca::default();
+        let login = "https://portal/#!/access/login";
+        let regras = "https://portal/#!/access/rules";
+        assert!(!v.ver(login, false), "a 1ª leitura só marca onde começou");
+        assert!(!v.ver(login, true), "mesma página: continua esperando o texto");
+        // Redirecionamento em cadeia: endereço que não para não encerra a espera.
+        assert!(!v.ver("https://portal/#!/access/check", true));
+        assert!(!v.ver(regras, true));
+        assert!(!v.ver(regras, false), "ainda carregando não vale");
+        assert!(v.ver(regras, true), "três leituras no endereço novo, pronta");
+        // Voltar ao endereço inicial zera a contagem.
+        let mut w = VigiaDeTroca::default();
+        w.ver(login, true);
+        w.ver(regras, true);
+        w.ver(regras, true);
+        assert!(!w.ver(login, true));
+        assert!(!w.ver(regras, true));
+    }
+
+    #[test]
+    fn dialogo_vai_no_resultado_ou_no_erro_da_acao() {
+        let visto = vec![DialogoVisto { tipo: "beforeunload".into(), mensagem: String::new(), aceito: false }];
+        let ok = com_dialogos(Ok(json!({ "ok": true })), &visto).unwrap();
+        assert_eq!(ok["dialogos"][0]["tipo"], "beforeunload");
+        assert_eq!(ok["dialogos"][0]["aceito"], false);
+        let erro = com_dialogos(Err("o navegador não respondeu".into()), &visto).unwrap_err();
+        assert!(erro.contains("diálogo do navegador (beforeunload)") && erro.contains("CANCELEI"));
+        // Resultado que não é objeto não muda de forma.
+        assert_eq!(com_dialogos(Ok(json!([1, 2])), &visto).unwrap(), json!([1, 2]));
     }
 
     /// Servidor HTTP de uma página só, local: `open_tab` só aceita http(s), e o
@@ -5912,7 +6345,123 @@ mod tests_upload {
     }
 
     #[test]
+    fn leitura_em_lote_inclui_reconhecimento_de_produto_e_preco() {
+        let script = js_ler_pagina(0, 6000);
+        assert!(script.contains("solidRegion(root, '#productTitle')"));
+        assert!(script.contains("evidence_item_page: Boolean(amazonPage"));
+        assert!(script.contains(".a-price-fraction") && script.contains(".a-offscreen"));
+    }
+
+    #[test]
     fn upload_e_acao_que_atua() {
         assert!(ATUA.contains(&"browser.upload"));
+    }
+}
+
+#[cfg(test)]
+mod tests_conexao {
+    //! A conexão com a extensão sob prazo (job eb2843da: o `browser.release`
+    //! segurou a conexão 30 s). A outra ponta do par de sockets faz o papel da
+    //! extensão.
+    use super::*;
+    use std::sync::Arc;
+
+    async fn ler(lado: &mut UnixStream) -> Value {
+        let mut cabeca = [0u8; 4];
+        lado.read_exact(&mut cabeca).await.unwrap();
+        let mut corpo = vec![0u8; u32::from_ne_bytes(cabeca) as usize];
+        lado.read_exact(&mut corpo).await.unwrap();
+        serde_json::from_slice(&corpo).unwrap()
+    }
+
+    fn quadro(valor: &Value) -> Vec<u8> {
+        let corpo = serde_json::to_vec(valor).unwrap();
+        let mut saida = (corpo.len() as u32).to_ne_bytes().to_vec();
+        saida.extend(corpo);
+        saida
+    }
+
+    #[tokio::test]
+    async fn quadro_cortado_pelo_prazo_nao_desalinha_o_fluxo() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let mut conn = Conn::sobre(a);
+        let extensao = tokio::spawn(async move {
+            let primeiro = ler(&mut b).await;
+            let resposta = quadro(&json!({ "jsonrpc": "2.0", "id": primeiro["id"], "result": { "ok": "tarde" } }));
+            // Metade do quadro antes do prazo vencer, o resto depois.
+            b.write_all(&resposta[..7]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            b.write_all(&resposta[7..]).await.unwrap();
+            let segundo = ler(&mut b).await;
+            b.write_all(&quadro(&json!({ "jsonrpc": "2.0", "id": segundo["id"], "result": { "ok": "certo" } })))
+                .await
+                .unwrap();
+        });
+
+        let erro = conn.request("lento", json!({}), Duration::from_millis(100)).await.unwrap_err();
+        assert!(erro.contains("a tempo"), "{erro}");
+        assert!(!erro_de_transporte(&erro), "prazo vencido não derruba a conexão");
+        // A resposta atrasada da primeira chega inteira e é descartada pelo id.
+        let valor = conn.request("seguinte", json!({}), Duration::from_secs(2)).await.unwrap();
+        assert_eq!(valor, json!({ "ok": "certo" }));
+        extensao.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn soltar_faz_os_tres_passos_e_nao_espera_alem_do_prazo_de_cada_um() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let mut conn = Conn::sobre(a);
+        let extensao = tokio::spawn(async move {
+            let mut metodos = vec![];
+            for _ in 0..3 {
+                let pedido = ler(&mut b).await;
+                let metodo = pedido["method"].as_str().unwrap_or_default().to_string();
+                // O `detach` não responde nunca; os outros respondem na hora.
+                if metodo != "detach" {
+                    b.write_all(&quadro(&json!({ "jsonrpc": "2.0", "id": pedido["id"], "result": {} })))
+                        .await
+                        .unwrap();
+                }
+                metodos.push(metodo);
+            }
+            metodos
+        });
+
+        let inicio = Instant::now();
+        assert!(conn.soltar(7, Duration::from_millis(150)).await, "a conexão segue de pé");
+        assert!(inicio.elapsed() < Duration::from_secs(1), "{:?}", inicio.elapsed());
+        assert_eq!(extensao.await.unwrap(), vec!["executeCdp", "detach", "turnEnded"]);
+    }
+
+    #[tokio::test]
+    async fn claim_de_outra_tarefa_nao_entra_no_meio_do_release() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        *conn_slot().lock().await = Some(Conn::sobre(a));
+        let ordem = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let anotadas = ordem.clone();
+        let extensao = tokio::spawn(async move {
+            for _ in 0..4 {
+                let pedido = ler(&mut b).await;
+                let metodo = pedido["method"].as_str().unwrap_or_default().to_string();
+                anotadas.lock().unwrap().push(metodo.clone());
+                // O `detach` demora: é a janela em que o `claim` entrava antes
+                // do `turnEnded`, que então soltava a aba do job novo.
+                if metodo == "detach" {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                b.write_all(&quadro(&json!({ "jsonrpc": "2.0", "id": pedido["id"], "result": {} })))
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let release = tokio::spawn(soltar_aba(9));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        call("claimUserTab", json!({ "tabId": 10 })).await.expect("claim");
+        release.await.unwrap();
+        extensao.await.unwrap();
+        *conn_slot().lock().await = None;
+
+        assert_eq!(*ordem.lock().unwrap(), vec!["executeCdp", "detach", "turnEnded", "claimUserTab"]);
     }
 }

@@ -1,0 +1,71 @@
+name: neo-development
+
+services:
+  neo-core-dev:
+    image: ${NEO_DEV_IMAGE:-neo-neo-core:latest}
+    pull_policy: never
+    container_name: neo-core-dev
+    command: /usr/local/bin/entrypoint-dev.sh
+    restart: unless-stopped
+    cpus: 1.5
+    mem_limit: 1800m
+    env_file:
+      - core.env
+    environment:
+      PYTHONPATH: /app
+      NEO_ENVIRONMENT: development
+      NEO_CREW_OWNER_USERNAME: neo-dev
+      DATABASE_POOL_SIZE: 3
+      DATABASE_MAX_OVERFLOW: 3
+      MONGO_URL: mongodb://neo-mongo:27017
+      MONGO_DB: neo_observability_dev
+      WORKBENCH_ENABLED: "false"
+      BROWSER_AGENT_ENABLED: "false"
+      BROWSER_LOCAL_ENABLED: "false"
+      NEO_SCHEDULER_ENABLED: "false"
+      NOTICIAS_ENABLED: "false"
+      NEO_GATEWAY_ENABLED: "false"
+      NEO_EMAIL_SEND_ENABLED: "false"
+      NEO_DEVICE_CONTROL_ENABLED: "false"
+      WHATSAPP_COORDINATION_ENABLED: "false"
+      WHATSAPP_REPLY_AUTOPILOT_ENABLED: "false"
+      WHATSAPP_GATEWAY_URL: http://127.0.0.1:3030
+      NEO_DATASETS_ENABLED: "true"
+      NEO_FILES_ENABLED: "true"
+      NEO_FILES_ROOT: /data/files
+    ports:
+      - "127.0.0.1:8001:8000"
+      - "127.0.0.1:50052:50051"
+      - "${NEO_DEV_WIREGUARD_IP:-198.51.100.1}:8001:8000"
+      - "${NEO_DEV_WIREGUARD_IP:-198.51.100.1}:50052:50051"
+    networks:
+      - dev-data
+      - zion
+    volumes:
+      - ${NEO_DEV_SOURCE:?configure o checkout sincronizado}:/app
+      - logs:/app/logs
+      - files:/data/files
+      - workspace:/workspace:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5))['environment'] == 'development'
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 60s
+
+networks:
+  dev-data:
+    external: true
+    name: neo_dev_data
+  zion:
+    external: true
+    name: neo_zion-net
+
+volumes:
+  logs:
+  files:
+  workspace:

@@ -51,3 +51,25 @@ def handoff_defers_final(handoffs: "list[object]") -> bool:
     0 ms depois de começar — enquanto o cérebro anunciava sucesso.
     """
     return bool(handoffs)
+
+
+def adiar_final(resp: "object") -> "object":
+    """Tira o ``is_final`` da resposta de um passo que AINDA TEM passos atrás dele.
+
+    Mesma razão de ``handoff_defers_final``, agora para a cascata declarada pelo
+    classificador: o desktop dá ``break`` no primeiro ``is_final`` e derruba o
+    stream, e o servidor vê "ExecuteTask cancelled by client" com o passo
+    seguinte já em voo. Todo handler de passo fecha com um ``is_final`` próprio
+    (o do SERVER_TOOL, por exemplo, é incondicional), então em cascata o PRIMEIRO
+    passo fechava o turno e os outros morriam (fai_20261206_erjf, sessão
+    cf8eec41: ``email_inbox`` → ``email_anexo`` → ``save_generated_file``, o
+    cancelamento veio 0 ms depois de abrir o passo 2).
+
+    A fala continua sendo uma mensagem real: ``persist_reply`` faz o desktop
+    renderizá-la como bolha própria, não como "pensando" transitório. O terminador
+    do turno é o último passo (ou o fechamento forçado, se a cadeia parar antes).
+    """
+    if getattr(resp, "is_final", False):
+        resp.is_final = False
+        resp.metadata = {**(getattr(resp, "metadata", None) or {}), "persist_reply": True}
+    return resp

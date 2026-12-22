@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -35,6 +35,8 @@ from core.authority.risk import classes_of, FONTE_EXTERNA
 logger = logging.getLogger(__name__)
 
 PRINCIPAL_ADMIN = "admin"
+#: Prefixo das fontes de contaminação que voltaram pelo índice de contexto.
+FONTE_INDICE = "indice"
 PRINCIPAL_EXTERNO = "externo"
 PRINCIPAL_AGENDA = "agenda"
 
@@ -74,6 +76,36 @@ def canonical_url(url: str) -> str:
     return f"{canonica}/{cauda}" if cauda else canonica
 
 
+#: Domínio solto no texto ("portwatch-vi.xyz", "g1.globo.com"). E-mail fica de fora pelo "@".
+_HOST_RE = re.compile(
+    r"(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?![\w-])", re.IGNORECASE,
+)
+
+
+def host_of(url: str) -> str:
+    """O host de uma URL (ou de um domínio solto), minúsculo e sem "www."."""
+    bruta = (url or "").strip().rstrip(_TRAILING)
+    if "://" in bruta:
+        bruta = bruta.split("://", 1)[1]
+    host = bruta.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split("@")[-1].split(":", 1)[0]
+    host = host.lower().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def cited_hosts(text: str) -> set[str]:
+    """Os sites que um texto cita: hosts das URLs e domínios soltos."""
+    texto = _as_text(text)
+    hosts = {host_of(u) for u in _URL_RE.findall(texto)}
+    sem_urls = _URL_RE.sub(" ", texto)
+    hosts |= {host_of(m.group(1)) for m in _HOST_RE.finditer(sem_urls)}
+    return {h for h in hosts if "." in h}
+
+
+def same_site(host: str, cited: str) -> bool:
+    """``host`` é o site citado ou um subdomínio dele (``data.x.com`` × ``x.com``)."""
+    return bool(host) and (host == cited or host.endswith("." + cited))
+
+
 def _as_text(value: Any) -> str:
     if isinstance(value, str):
         return value[:_MAX_SCAN_CHARS]
@@ -93,6 +125,9 @@ class TurnAuthority:
     #: Dono do turno. É por ele que o portão acha as liberações aprovadas — e
     #: vem do turno, nunca de argumento escrito pelo modelo.
     user_id: Any = None
+    #: A conversa deste turno. Uma liberação só cobre chamadas da conversa onde foi
+    #: pedida (fai_20261121_rmr5: uma de 03/10 cobriu um e-mail de outra conversa).
+    session_id: Any = None
     tainted: bool = False
     #: De onde veio a contaminação, em ordem ("web_fetch:loja.com.br").
     taint_sources: list[str] = field(default_factory=list)
@@ -108,6 +143,15 @@ class TurnAuthority:
     #: vale quando o lote fecha.
     em_lote: bool = False
     contaminacao_do_lote: list[str] = field(default_factory=list)
+    #: O que ELE escreveu neste turno (a mensagem, ou o texto da tarefa agendada).
+    #: Quem lê: a trava de comando no texto da tarefa (`core/scheduler/executor.py`).
+    user_text: str = ""
+    #: Sites que ele citou (de URL ou domínio solto, "portwatch-vi.xyz"), sem "www.".
+    cited_hosts: set[str] = field(default_factory=set)
+    #: Sites cuja página o turno já pediu ao `web_fetch` (deu certo ou não).
+    pages_read: set[str] = field(default_factory=set)
+    #: Sites em que o "leia a página primeiro" já foi dito (uma vez só por turno).
+    page_first_warned: set[str] = field(default_factory=set)
 
     # ── escrita (só código, nunca o modelo) ──────────────────────────────
 
@@ -144,8 +188,15 @@ class TurnAuthority:
         texto = _as_text(result)
         if FONTE_EXTERNA in classes_of(tool_name):
             self.taint(tool_name)
-        if not texto:
-            return
+        self._note_urls(texto)
+
+    def note_recalled(self, origem: str, texto: str) -> None:
+        """Texto de terceiro que o índice devolveu ao prompt, tratado como o resultado
+        da tool que o trouxe: contamina o turno e dá procedência às URLs dele."""
+        self.taint(f"{FONTE_INDICE}:{origem}")
+        self._note_urls(_as_text(texto))
+
+    def _note_urls(self, texto: str) -> None:
         for bruta in _URL_RE.findall(texto):
             if len(self.seen_urls) >= _MAX_URLS:
                 return
@@ -154,13 +205,38 @@ class TurnAuthority:
                 self.seen_urls.add(canonica)
 
     def note_user_text(self, text: str) -> None:
-        """URL que VOCÊ escreveu tem procedência — é um pedido seu."""
-        for bruta in _URL_RE.findall(_as_text(text)):
+        """URL que VOCÊ escreveu tem procedência — é um pedido seu.
+
+        Guarda também o texto e os sites citados (docs/leitura-de-pagina-render-plan.md §11).
+        """
+        texto = _as_text(text)
+        if texto:
+            self.user_text = f"{self.user_text}\n{texto}".strip()[:_MAX_SCAN_CHARS]
+            novos = cited_hosts(texto)
+            self.cited_hosts |= novos
+            # Site citado como domínio solto ("no PortWatch (portwatch-vi.xyz)"): a página
+            # INICIAL dele tem procedência, como a URL escrita. Só a raiz, sem caminho nem
+            # query, então nada sai dentro da URL. Sem isto o `web_fetch` da tarefa agendada
+            # (sessão 94ed4321, 26/11) era barrado e o turno pedia aprovação ao Daniel.
+            for host in sorted(novos):
+                if len(self.seen_urls) >= _MAX_URLS:
+                    break
+                self.seen_urls.update(
+                    canonical_url(f"{esquema}://{pre}{host}")
+                    for esquema in ("https", "http") for pre in ("", "www.")
+                )
+        for bruta in _URL_RE.findall(texto):
             if len(self.seen_urls) >= _MAX_URLS:
                 return
             canonica = canonical_url(bruta)
             if canonica:
                 self.seen_urls.add(canonica)
+
+    def note_page_read(self, url: str) -> None:
+        """O turno pediu esta página ao `web_fetch`."""
+        host = host_of(url)
+        if host:
+            self.pages_read.add(host)
 
     # ── leitura ──────────────────────────────────────────────────────────
 
@@ -317,6 +393,37 @@ def lote_de_chamadas() -> Iterator[None]:
         yield
     finally:
         autoridade.fechar_lote()
+
+
+def note_recalled_content(trechos: Iterable[tuple[str, str]]) -> None:
+    """Texto de terceiro que o índice pôs no prompt, como ``(origem, texto)``.
+
+    A tool que o leu (``file_read``, ``deep_read``, a tarefa do navegador) contaminou o
+    turno em que rodou e deu procedência às URLs do resultado. Sem isto, o mesmo texto
+    voltava limpo num turno seguinte: o portão não sabia que o turno leu texto de
+    terceiro e o aprendizado automático (PKS, preferências) gravava como se fosse dele.
+    """
+    authority = _current.get()
+    if authority is None:
+        return
+    for origem, texto in trechos:
+        authority.note_recalled(origem, texto)
+
+
+def recalled_content_in_turn() -> bool:
+    """O índice pôs texto de terceiro no prompt deste turno?"""
+    authority = _current.get()
+    return authority is not None and any(
+        str(fonte).split(":", 1)[0] == FONTE_INDICE for fonte in authority.taint_sources
+    )
+
+
+def contamination_sources() -> str:
+    """Fontes de terceiro do turno em curso, ou "" quando ele é limpo ou não há turno."""
+    authority = _current.get()
+    if authority is None or not authority.tainted:
+        return ""
+    return ", ".join(authority.taint_sources[:3]) or "conteúdo externo"
 
 
 def note_tool_result(tool_name: str, result: Any) -> None:

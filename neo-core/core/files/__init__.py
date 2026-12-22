@@ -35,7 +35,9 @@ def build_file_store(*, db: Any, settings: Any, sandbox: Any = None) -> FileStor
     stagers: dict[str, Any] = {}
     if sandbox is not None:
         stagers["workbench"] = WorkbenchStager(
-            sandbox, store_mount=settings.neo_files_sandbox_mount
+            sandbox,
+            store_mount=settings.neo_files_sandbox_mount,
+            fuso=getattr(settings, "scheduler_timezone", None),
         )
     return FileStore(
         db=db,

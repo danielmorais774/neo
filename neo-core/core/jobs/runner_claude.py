@@ -164,7 +164,13 @@ def build_claude_runner(
         device_id = str(spec.get("device_id") or "").strip()
         if not device_id:
             return {"status": "failed", "result_summary": "Tarefa do Claude sem o Mac de destino."}
-        corpo = CorpoLocal(get_device_control_broadcaster(), device_id, modo_permissao=modo_permissao)
+        # O papel (coder do chamado) fixa o modo: `acceptEdits` com ferramentas
+        # explícitas, em vez do `auto` do Mac, que julga risco e não lugar.
+        corpo = CorpoLocal(
+            get_device_control_broadcaster(),
+            device_id,
+            modo_permissao=str(spec.get("modo_permissao") or modo_permissao),
+        )
 
         tarefa = Tarefa(
             objetivo=str(spec.get("objetivo") or job.title or ""),
@@ -177,6 +183,9 @@ def build_claude_runner(
             max_turnos=max_turnos,
             instrucao_inicial=str(spec.get("instrucao_inicial") or ""),
             liberadas=[str(r) for r in spec.get("liberadas") or [] if str(r).strip()],
+            negadas=[str(r) for r in spec.get("negadas") or [] if str(r).strip()],
+            papel=str(spec.get("papel") or ""),
+            resumo_da_confirmacao=str(spec.get("resumo_da_confirmacao") or ""),
             titulo=job.title,
         )
         estado: dict[str, Any] = dict(spec.get("claude") or {})
@@ -275,6 +284,11 @@ def build_claude_runner(
         # banco agora, senão as mensagens que o Daniel mandou durante a tarefa somem.
         fresco = await db.get_agent_job(job.id)
         meta = dict((fresco.extra_metadata if fresco else None) or job.extra_metadata or {})
+        # Tarefa de um chamado de suporte: o chamado precisa saber como terminou.
+        if spec.get("chamado_id"):
+            from core.suporte.ciclo import registrar_resultado_do_coder
+
+            await registrar_resultado_do_coder(db, str(spec["chamado_id"]), job, desfecho)
         return _terminal(job, spec, device_id, desfecho, arquivos, meta)
 
     async def _recolher(corpo: Any, job: AgentJob, desfecho: Any) -> list[dict]:
@@ -353,7 +367,11 @@ def _terminal(
     """Traduz o desfecho para o estado terminal do job + a entrega em duas metades."""
     from core.claude_code import regra_de_permissao
 
+    # Camadas (docs/resposta-final-e-bastidores-plan.md): o que ele precisa ver
+    # (recusa, pergunta, PR, arquivos) é FATO, no balão; o comando do terminal é
+    # bastidor (fica no ⓘ). O relatório vai inteiro no cartão de resultado (D3).
     itens: list[str] = []
+    bastidores: list[str] = []
     if desfecho.status == "waiting" and desfecho.recusas:
         for recusa in desfecho.recusas:
             liberavel = regra_de_permissao(recusa) is not None
@@ -362,10 +380,12 @@ def _terminal(
             )
     if desfecho.pergunta:
         itens.append(f"Pergunta do Claude: {desfecho.pergunta}")
+    if getattr(desfecho, "pr_url", ""):
+        itens.append(f"Pull request: {desfecho.pr_url}")
     if desfecho.arquivos:
         itens.append("Arquivos: " + ", ".join(f"`{a}`" for a in desfecho.arquivos[:20]))
     if desfecho.session_id and desfecho.cwd:
-        itens.append(f"Para abrir no terminal: `cd {desfecho.cwd} && claude --resume {desfecho.session_id}`")
+        bastidores.append(f"Para abrir no terminal: `cd {desfecho.cwd} && claude --resume {desfecho.session_id}`")
 
     custo = f"{desfecho.rodadas} rodada(s)" if desfecho.rodadas else "nenhuma rodada chegou a rodar"
     if desfecho.cota is not None and desfecho.cota.janela_5h is not None:
@@ -423,7 +443,14 @@ def _terminal(
     fecho = desfecho.resumo
     if desfecho.status == "completed":
         fecho = f"O Claude terminou. O relatório dele:\n\n{desfecho.resumo}"
-    meta["entrega"] = {"fecho": fecho, "itens": itens, "literal": True}
+    meta["entrega"] = {
+        "fecho": fecho, "itens": [], "fatos": itens, "bastidores": bastidores, "literal": True,
+    }
+    if desfecho.status == "completed":
+        # O balão abre com uma linha; o relatório, LITERAL, vem no cartão aberto.
+        titulo = str(job.title or "").strip().rstrip(".")
+        meta["entrega"]["conclusao"] = f"O Claude terminou: {titulo}." if titulo else "O Claude terminou."
+        meta["entrega"]["relatorio"] = desfecho.resumo
     return {
         "status": desfecho.status,
         "result_summary": resumo[:6000],

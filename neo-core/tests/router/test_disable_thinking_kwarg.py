@@ -14,6 +14,7 @@ todo turno e pagava o raciocínio inteiro em silêncio (medido 2026-08-01 no
 
 import pytest
 
+from core.llm.compatible_provider import OpenAICompatibleProvider
 from core.llm.deepseek_provider import _THINKING_DISABLED, DeepSeekProvider
 from core.llm.openai_provider import OpenAIProvider
 from core.llm.openrouter_provider import _REASONING_DISABLED, OpenRouterProvider
@@ -50,11 +51,15 @@ def _client_that_captures():
     return _Client()
 
 
-async def _params_for(provider, **kwargs) -> dict:
+async def _params_for(provider, *, stream=False, **kwargs) -> dict:
     provider.client = _client_that_captures()
     messages = [Message(role=MessageRole.USER, content="oi")]
     try:
-        await provider.complete(messages=messages, tools=None, model="m", **kwargs)
+        if stream:
+            async for _ in provider.stream_complete(messages=messages, tools=None, model="m", **kwargs):
+                pass
+        else:
+            await provider.complete(messages=messages, tools=None, model="m", **kwargs)
     except Exception as e:  # noqa: BLE001 — cada provider embrulha o erro do de baixo
         seen = e
         while seen is not None:
@@ -79,6 +84,16 @@ async def test_openai_swallows_the_flag():
 
     assert "disable_thinking" not in params, "iria no corpo e viraria 400"
     assert "extra_body" not in params
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disable_thinking", [True, False])
+async def test_openai_compatible_stream_swallows_the_flag(disable_thinking):
+    provider = OpenAICompatibleProvider(base_url="http://localhost:8000/v1")
+    params = await _params_for(provider, stream=True, disable_thinking=disable_thinking)
+
+    assert params["stream"] is True
+    assert "disable_thinking" not in params
 
 
 @pytest.mark.asyncio

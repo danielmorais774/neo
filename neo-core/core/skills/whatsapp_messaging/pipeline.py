@@ -267,33 +267,15 @@ class WhatsAppMessagingPipeline(SkillPipeline):
             "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
         }
 
-        try:
-            await self.broker.publish(
-                user_id,
-                notification,
-            )
-        except Exception as e:
-            logger.warning("Broker publish failed kind=%s err=%s", kind, e)
+        # Portão de atenção (core/notifications/delivery.py): broker + aparelhos, como
+        # sempre. confirm_reply espera o Daniel; mission_completed é resultado.
+        from core.notifications.delivery import deliver
 
-        try:
-            from core.notifications.device_notif_broadcaster import get_device_notif_broadcaster
-
-            broadcaster = get_device_notif_broadcaster()
-            devices = await self.db.get_connected_devices(user_id)
-            sent_to: set[str] = set()
-            for device in devices:
-                for key in (device.device_id, device.ws_connection_id):
-                    if key and key not in sent_to:
-                        if await broadcaster.send_notification(key, notification):
-                            sent_to.add(key)
-            if sent_to:
-                logger.info(
-                    "Device websocket notification sent kind=%s devices=%s",
-                    kind,
-                    ",".join(sorted(sent_to)),
-                )
-        except Exception as e:
-            logger.warning("Device websocket publish failed kind=%s err=%s", kind, e)
+        cls = {"confirm_reply": "awaits_owner", "mission_completed": "result"}.get(kind, "message")
+        d = await deliver(self.db, user_id, notification, notification_class=cls,
+                          broker=self.broker, devices=True)
+        if d.sent:
+            logger.info("Device websocket notification sent kind=%s devices=%d", kind, d.sent)
 
     async def run(
         self,

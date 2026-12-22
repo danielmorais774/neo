@@ -1,4 +1,4 @@
-"""ResearchTask model — pesquisa profunda em background (deep_research).
+"""ResearchTask model — pesquisa em segundo plano (web_pesquisa).
 
 1:1 com um ``agent_job`` de ``kind="research"``: o job é a fonte da verdade do
 CICLO DE VIDA (claim/timeout/cancel/dispatcher); esta tabela guarda a FASE fina

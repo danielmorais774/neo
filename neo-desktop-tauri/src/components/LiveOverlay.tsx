@@ -1,6 +1,7 @@
 import './LiveOverlay.css';
 import { useTheme } from '../themes/useTheme';
 import LiveOverlayCyberpunk from './LiveOverlayCyberpunk';
+import NeoMark from './NeoMark';
 import type { LiveState } from '../hooks/useLiveMode';
 
 interface LiveOverlayProps {
@@ -9,6 +10,8 @@ interface LiveOverlayProps {
   spokenText: string;
   micLevel: number;
   onClose: () => void;
+  /** Live de canal (canais-plan §7): a fala vai para este canal, não para a conversa. */
+  channel?: string | null;
 }
 
 const STATUS: Record<LiveState, string> = {
@@ -29,11 +32,12 @@ export default function LiveOverlay({
   spokenText,
   micLevel,
   onClose,
+  channel = null,
 }: LiveOverlayProps) {
   const { theme } = useTheme();
 
   // No tema Cyberpunk o Modo Live vira um HUD dedicado (vermelho neon, grid,
-  // scanline, núcleo em losango). Os demais temas usam o orbe padrão abaixo.
+  // scanline, anéis de mira). Os demais temas usam o orbe abaixo.
   if (theme === 'glassdark') {
     return (
       <LiveOverlayCyberpunk
@@ -56,7 +60,7 @@ export default function LiveOverlay({
   return (
     <div className={`live-overlay live-${liveState}`}>
       <div className="live-overlay-header">
-        <span className="live-overlay-title">Modo Live</span>
+        <span className="live-overlay-title">Modo Live{channel ? ` · # ${channel}` : ''}</span>
       </div>
 
       <div className="live-overlay-center">
@@ -64,7 +68,9 @@ export default function LiveOverlay({
           <span className="live-orb-ring ring1" />
           <span className="live-orb-ring ring2" />
           <span className="live-orb-ring ring3" />
-          <span className="live-orb" style={{ transform: `scale(${scale})` }} />
+          <div className="live-orb" style={{ transform: `scale(${scale})` }}>
+            <NeoMark size={72} />
+          </div>
         </div>
 
         <div className="live-overlay-status">{STATUS[liveState]}</div>

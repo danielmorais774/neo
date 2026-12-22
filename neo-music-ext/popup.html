@@ -160,6 +160,20 @@
         0%, 100% { opacity: 1; }
         50% { opacity: 0.25; }
       }
+      .pl-box {
+        background: #13161f;
+        border: 1px solid #1e2235;
+        border-radius: 8px;
+        padding: 8px 9px;
+        margin-bottom: 8px;
+      }
+      .pl-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+      .pl-nome { font-weight: 600; color: #e5e7eb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .pl-estado { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: #64748b; }
+      .pl-estado.ativa { color: #c4b5fd; }
+      .pl-head .pulse { flex-shrink: 0; align-self: center; }
+      .pl-box:not(.ativa) .pulse { animation: none; background: #64748b; }
+      .pl-dica { margin: 6px 0 8px; font-size: 11px; color: #64748b; }
     </style>
   </head>
   <body>
@@ -185,6 +199,20 @@
         <strong>Controlado pelo neo-core</strong>
       </div>
       <div id="controlledSub" class="controlled-sub"></div>
+    </div>
+
+    <!-- Playlist autônoma: a lista e os controles moram no CHIP flutuante da guia
+         dela, não aqui. O popup só avisa que existe e leva até a guia. -->
+    <div id="plSec" class="section" hidden>
+      <div class="pl-box">
+        <div class="pl-head">
+          <span class="pulse"></span>
+          <span id="plNome" class="pl-nome"></span>
+          <span id="plEstado" class="pl-estado"></span>
+        </div>
+        <div class="pl-dica">A lista e os controles ficam no chip, na guia da playlist.</div>
+        <button id="plIr" class="test-btn">Ir para a guia da playlist</button>
+      </div>
     </div>
 
     <div class="section">
@@ -226,6 +254,8 @@
       <h4>Diagnóstico</h4>
       <button id="test" class="test-btn">▶ Testar play na aba (sem o Neo)</button>
       <div id="testResult" class="test-result"></div>
+      <button id="plTeste" class="test-btn">▶ Testar playlist (3 vídeos, sem o Neo)</button>
+      <div id="plResult" class="test-result"></div>
     </div>
 
     <div class="footer">

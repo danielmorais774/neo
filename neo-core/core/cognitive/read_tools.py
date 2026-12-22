@@ -18,11 +18,13 @@ from uuid import UUID
 
 from core.authority import gate_tool_call, note_tool_result
 from core.files.tools import FILE_TOOLS
+from core.tools.executor import ToolExecutor
 from modules.config.tools import CONFIG_TOOLS
 from modules.conversation_recall import (
     CONVERSATION_RECALL_TOOL_NAMES,
     CONVERSATION_RECALL_TOOLS,
 )
+from core.memory.consulta_anterior import ConsultaAnterior
 from modules.devices.tools import DEVICE_CONTROL_TOOLS, DEVICES_TOOLS
 from modules.finance import FINANCE_TOOL_NAMES
 from modules.location.tools import LOCATION_TOOLS
@@ -33,6 +35,7 @@ from modules.services.tools import SERVICE_TOOLS
 from modules.skills_library.tools import SKILLS_LIBRARY_TOOLS
 from modules.datasets.tools import DATA_DEFINE_TOOL_NAMES, DATA_TOOL_NAMES
 from modules.events.tools import EVENT_TOOL_NAMES
+from modules.attention.tools import ATTENTION_TOOL_NAMES
 from modules.tool_index.tools import TOOL_INDEX_TOOL_NAMES
 
 #: data_* + data_define — todas user-scoped (os cadastros são de um dono).
@@ -142,6 +145,9 @@ _USER_SCOPED = frozenset(
     | DATASET_TOOL_NAMES
     | EVENT_TOOL_NAMES
     | RELEASE_TOOL_NAMES
+    # Política de contato e fila de atenção (presence-attention F2): a política
+    # e os lembretes são de um dono. Gated pela skill `contato`.
+    | ATTENTION_TOOL_NAMES
     # Não precisam do usuário para rodar, mas o que leem é dele: turno sem dono
     # identificado não abre a memória de trabalho.
     | ZION_TOOL_NAMES
@@ -275,6 +281,9 @@ class CognitiveReadExecutor:
         dataset_registry: Any = None,
         event_router: Any = None,
         media_context: dict[str, Any] | None = None,
+        indice_de_contexto: Any = None,
+        recall_history_ids: list[str] | None = None,
+        consulta_anterior: ConsultaAnterior | None = None,
     ) -> None:
         self._global = global_executor
         self._user_id = user_id
@@ -289,7 +298,9 @@ class CognitiveReadExecutor:
         self._pks_write: Any = None
         self._release: Any = None
         self._recall: Any = None
+        self._consulta_anterior = consulta_anterior
         self._working_memory: Any = None
+        self._attention: Any = None
         # Voice reads (voice_list/voice_get) work with or without a user — a fresh,
         # user-scoped executor avoids mutating the shared global one (no race).
         from modules.voice import VoiceExecutor
@@ -307,13 +318,10 @@ class CognitiveReadExecutor:
             from modules.finance import FinanceExecutor
             from modules.pks_search import PKSSearchExecutor
 
-            # Recall de conversas: só precisa do banco (a busca é SQL). O
-            # session_id serve para CORTAR a busca no turno de agora (senão a
-            # própria pergunta casa com a busca) e para guardar o cursor do
-            # "foi antes ainda". Os turnos anteriores desta mesma sessão FICAM
-            # pesquisáveis — ver docs/context-recall-fixes.md §3.
-            self._recall = ConversationRecallExecutor(db=db, embeddings=embeddings)
-            self._recall.set_context(user_id, session_id)
+            # Exclui o que o cérebro já recebeu; omissões e turnos antigos
+            # da sessão continuam pesquisáveis.
+            self._recall = ConversationRecallExecutor(db=db, embeddings=embeddings, indice=indice_de_contexto)
+            self._recall.set_context(user_id, session_id, recall_history_ids)
 
             self._devices = DevicesExecutor(db=db)
             # `current_device_id` é o que faz "abaixa o volume" (sem citar
@@ -324,6 +332,11 @@ class CognitiveReadExecutor:
             from modules.working_memory import WorkingMemoryExecutor
 
             self._working_memory = WorkingMemoryExecutor(db=db)
+            # Contato e fila de atenção (presence-attention F2): dono + sessão.
+            from modules.attention import AttentionToolExecutor
+
+            self._attention = AttentionToolExecutor(db=db)
+            self._attention.set_context(user_id, session_id)
 
             # Liberação: o serviço só precisa do banco, então o executor nasce
             # aqui em vez de atravessar o AIService inteiro por parâmetro.
@@ -421,7 +434,14 @@ class CognitiveReadExecutor:
             elif name == "get_user_location" and self._location is not None:
                 result = await self._location.execute(name, tool_call.arguments)
             elif name in CONVERSATION_RECALL_TOOL_NAMES and self._recall is not None:
-                result = await self._recall.execute(name, tool_call.arguments)
+                if self._consulta_anterior:
+                    result = {
+                        "resumo": "O escopo deste pedido é a própria sessão. Use o recorte já conferido em Visto nesta conversa.",
+                        "encontrou": bool(self._consulta_anterior.ancora),
+                        "trilho": "sessao_atual",
+                    }
+                else:
+                    result = await self._recall.execute(name, tool_call.arguments)
             elif name in ("voice_list", "voice_get"):
                 result = await self._voice.execute(name, tool_call.arguments)
             elif name in ("config_get", "config_list"):
@@ -440,16 +460,27 @@ class CognitiveReadExecutor:
                 result = await self._working_memory.execute(name, tool_call.arguments)
             elif name in RELEASE_TOOL_NAMES and self._release is not None:
                 result = await self._release.execute(name, tool_call.arguments)
+            elif name in ATTENTION_TOOL_NAMES and self._attention is not None:
+                result = await self._attention.execute(name, tool_call.arguments)
             else:
-                # Read-only globals (e.g. get_weather) go through the global executor.
+                # A retomada do desktop roda fora do contexto original do turno.
+                # O catálogo precisa do dono para ler a foto, inclusive na retomada.
+                if name == "file_olhar" and self._user_id is not None:
+                    from core.authority.turn import turno_de_fundo
+
+                    with turno_de_fundo(user_id=self._user_id):
+                        return await self._global.execute_tool_call(tool_call)
                 return await self._global.execute_tool_call(tool_call)
             note_tool_result(name, result)
-            return ToolResult(
+            retorno = ToolResult(
                 tool_call_id=tool_call.id,
                 name=name,
                 result=result,
                 execution_time=asyncio.get_event_loop().time() - start,
             )
+            if isinstance(self._global, ToolExecutor):
+                return await self._global.preparar_envio(retorno)
+            return retorno
         except Exception as e:
             logger.warning("Cognitive read tool '%s' failed: %s", name, e)
             return ToolResult(

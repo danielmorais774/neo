@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prévia do Neo por voz</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #151719; color: #edf0ee; }
+  body { max-width: 42rem; margin: clamp(2rem, 9vh, 6rem) auto; padding: 0 1.25rem; }
+  h1 { margin: 0 0 .35rem; font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.08; letter-spacing: -.055em; }
+  header p, #status { color: #bec8c2; }
+  a { color: #bbedcd; }
+  .controls, form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.25rem; }
+  button, input, textarea { font: inherit; }
+  button { border: 1px solid #59665e; border-radius: .65rem; background: #242a26; color: inherit; padding: .65rem 1rem; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  #mic { background: #bbedcd; color: #131f17; border-color: transparent; font-weight: 660; }
+  #text { flex: 1; min-width: 13rem; padding: .65rem .85rem; border-radius: .65rem; border: 1px solid #59665e; color: inherit; background: #1c211e; resize: vertical; }
+  #turns { display: grid; gap: .8rem; padding: 0; list-style: none; }
+  #turns li { padding: .8rem 1rem; border-radius: .65rem; background: #222723; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #turns b { color: #bbedcd; display: block; }
+  #turns button { display: block; margin-top: .55rem; padding: .25rem .65rem; font-size: .9rem; }
+</style>
+<main>
+  <header>
+    <h1>Prévia do Neo por voz</h1>
+    <p>Qwen para transcrever, Gemini para conversar. A prévia usa o histórico desta aba e não executa tarefas. O texto vai ao Gemini via OpenRouter.</p>
+  </header>
+  <div class="controls">
+    <button type="button" id="mic" aria-pressed="false">Ativar microfone</button>
+    <button type="button" id="pause" hidden>Pausar leitura</button>
+    <button type="button" id="interrupt" hidden>Parar resposta</button>
+    <label><input type="checkbox" id="speak" checked> Ler respostas em voz alta</label>
+    <button type="button" id="clear">Limpar conversa</button>
+    <label><input type="checkbox" id="overlap"> Interromper por voz com fones (experimental)</label>
+  </div>
+  <form id="composer">
+    <textarea id="text" aria-label="Mensagem de texto" placeholder="Ou digite uma mensagem" rows="2" required></textarea>
+    <button type="submit" id="send">Enviar</button>
+  </form>
+  <p id="status" role="status">Ative o microfone para conversar por voz.</p>
+  <div class="controls">
+    <a href="/diagnostico" id="diagnostics-link" target="_blank" rel="noopener">Abrir diagnóstico</a>
+    <label><input type="checkbox" id="trace-text"> Incluir trechos de texto nos logs locais</label>
+  </div>
+  <ol id="turns" aria-label="Conversa"></ol>
+</main>
+<script src="/diagnostics/client.js"></script>
+<script>
+  const trace = window.previewTrace;
+  const status = document.querySelector('#status');
+  const mic = document.querySelector('#mic');
+  const clear = document.querySelector('#clear');
+  const send = document.querySelector('#send');
+  const field = document.querySelector('#text');
+  const speak = document.querySelector('#speak');
+  const overlap = document.querySelector('#overlap');
+  const pause = document.querySelector('#pause');
+  const interrupt = document.querySelector('#interrupt');
+  const turns = document.querySelector('#turns');
+  const history = [];
+  let active;
+  let busy = false;
+  let requestController;
+  let activeTurn;
+  let nextTurn;
+  let playback;
+  let lastReply;
+  let lastSpoken = '';
+  let echoUntil = 0;
+  const generationErrors = {
+    capacity: 'A prévia está ocupada ou atingiu o limite de chamadas.',
+    input_budget: 'A mensagem ficou grande demais para o contexto disponível. Divida o texto e envie em partes.',
+    output_limit: 'A resposta atingiu o limite de tamanho. Você pode pedir a continuação.',
+    timeout: 'O modelo demorou para responder. Você pode tentar novamente.',
+  };
+
+  const sampleRate = 16000;
+  const voiceSocket = 'ws://127.0.0.1:5002/ws/panel?transcribe_only=1';
+  const worklet = URL.createObjectURL(new Blob([`
+    class NeoVoiceCapture extends AudioWorkletProcessor {
+      constructor() {
+        super();
+        this.buffer = new Int16Array(1600);
+        this.length = 0;
+      }
+      process(inputs) {
+        for (const sample of inputs[0]?.[0] || []) {
+          const clipped = Math.min(1, Math.max(-1, sample));
+          this.buffer[this.length++] = clipped < 0 ? clipped * 32768 : clipped * 32767;
+          if (this.length === this.buffer.length) {
+            this.port.postMessage(this.buffer.buffer);
+            this.length = 0;
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor('neo-voice-capture', NeoVoiceCapture);
+  `], {type: 'text/javascript'}));
+
+  function controls() {
+    mic.textContent = active ? 'Desativar microfone' : 'Ativar microfone';
+    mic.setAttribute('aria-pressed', String(Boolean(active)));
+    send.disabled = clear.disabled = busy;
+    pause.hidden = interrupt.hidden = !busy && !hasPendingSpeech();
+    pause.textContent = playback?.held ? 'Retomar leitura' : 'Pausar leitura';
+  }
+
+  function add(author, text) {
+    const row = document.createElement('li');
+    const label = document.createElement('b');
+    label.textContent = author === 'user' ? 'Você' : 'Neo';
+    const content = document.createTextNode(text);
+    row.append(label, content);
+    turns.append(row);
+    return {row, content};
+  }
+
+  function addListen({row, content}) {
+    if (!window.speechSynthesis) return;
+    const listen = document.createElement('button');
+    listen.type = 'button';
+    listen.textContent = 'Ouvir';
+    listen.addEventListener('click', () => readAloud(content.data));
+    row.append(listen);
+  }
+
+  function remember(author, text) {
+    history.push({id: crypto.randomUUID(), author, text: Array.from(text).slice(0, 12000).join('')});
+    if (history.length > 6) history.shift();
+  }
+
+  function hasPendingSpeech() {
+    return Boolean(playback && playback.index < playback.chunks.length);
+  }
+
+  function endUtterance(current) {
+    if (!current?.utterance) return;
+    lastSpoken = current.utterance.text;
+    echoUntil = performance.now() + 450;
+    current.utterance = undefined;
+  }
+
+  function discardPlayback(reason = 'substituída') {
+    if (hasPendingSpeech()) {
+      trace.record('voz.descartada', playback.turn, {reason, chunk: playback.index, offset: playback.offset});
+    }
+    endUtterance(playback);
+    playback = undefined;
+    window.speechSynthesis?.cancel();
+    controls();
+  }
+
+  function playNext() {
+    const current = playback;
+    if (!hasPendingSpeech() || current.held || current.utterance || !window.speechSynthesis) return;
+    const start = current.offset;
+    const utterance = new SpeechSynthesisUtterance(current.chunks[current.index].slice(start));
+    current.utterance = utterance;
+    utterance.lang = 'pt-BR';
+    const localVoice = speechSynthesis.getVoices().find(voice => voice.localService && /^pt[-_]br$/i.test(voice.lang));
+    if (localVoice) utterance.voice = localVoice;
+    const sentAt = performance.now();
+    trace.record('voz.enviada', current.turn, {chunk: current.index, offset: start, chars: utterance.text.length});
+    utterance.onstart = () => {
+      if (current.utterance !== utterance) return;
+      trace.record('voz.inicio', current.turn, {
+        chunk: current.index, offset: start, queue_ms: trace.elapsed(sentAt),
+        since_turn_ms: trace.elapsed(current.turn.start),
+        since_final_ms: current.turn.finalAt ? trace.elapsed(current.turn.finalAt) : undefined,
+      });
+    };
+    utterance.onboundary = event => {
+      if (current.utterance === utterance && event.name === 'word') current.offset = start + event.charIndex;
+    };
+    utterance.onend = () => {
+      if (current.utterance !== utterance) return;
+      trace.record('voz.fim', current.turn, {chunk: current.index, elapsed_ms: trace.elapsed(sentAt)});
+      endUtterance(current);
+      current.index += 1;
+      current.offset = 0;
+      if (!hasPendingSpeech() && !busy) status.textContent = active ? 'Microfone ativo.' : 'Leitura concluída.';
+      controls();
+      playNext();
+    };
+    utterance.onerror = event => {
+      if (current.utterance !== utterance) return;
+      trace.record('voz.erro', current.turn, {chunk: current.index, error: event.error, elapsed_ms: trace.elapsed(sentAt)});
+      endUtterance(current);
+      current.held = true;
+      status.textContent = 'A voz do navegador falhou. Você pode retomar a leitura.';
+      controls();
+    };
+    speechSynthesis.speak(utterance);
+    controls();
+  }
+
+  function queueSpeech(text, turn) {
+    playback ??= {chunks: [], index: 0, offset: 0, held: false, turn};
+    trace.record('voz.fila', playback.turn, {chunk: playback.chunks.length, chars: text.length});
+    playback.chunks.push(text);
+    playNext();
+  }
+
+  function readAloud(text, turn = trace.newTurn()) {
+    if (busy || !window.speechSynthesis) return;
+    discardPlayback('releitura');
+    trace.record('voz.releitura', turn, {chars: text.length});
+    const sentences = new Intl.Segmenter('pt-BR', {granularity: 'sentence'}).segment(text);
+    for (const {segment} of sentences) queueSpeech(segment, turn);
+  }
+
+  function holdPlayback(command = trace.newTurn()) {
+    if (!busy && !hasPendingSpeech()) {
+      trace.record('voz.pausa_recusada', command, {reason: 'sem_leitura'});
+      status.textContent = 'Nenhuma leitura em andamento.';
+      return;
+    }
+    playback ??= {chunks: [], index: 0, offset: 0, held: false, turn: activeTurn || command};
+    trace.record('voz.pausa', playback.turn, {command_id: command.id, chunk: playback.index, offset: playback.offset});
+    playback.held = true;
+    endUtterance(playback);
+    window.speechSynthesis?.cancel();
+    status.textContent = 'Leitura pausada. Diga “continua” para retomar.';
+    controls();
+  }
+
+  function resumePlayback(command = trace.newTurn()) {
+    if (!playback?.held || (!hasPendingSpeech() && !busy)) {
+      trace.record('voz.retomada_recusada', command, {reason: 'sem_pausa', playback_id: playback?.turn.id});
+      status.textContent = lastReply ? 'A leitura chegou ao fim. Você pode pedir para repetir.' : 'Nenhuma leitura para retomar.';
+      return;
+    }
+    playback.held = false;
+    trace.record('voz.retomada', playback.turn, {command_id: command.id, chunk: playback.index, offset: playback.offset});
+    status.textContent = 'Retomando a leitura…';
+    playNext();
+    controls();
+  }
+
+  const pauseCommands = new Set(['pare', 'para', 'pera', 'pera ai', 'pare ai', 'pare ai por um momento', 'pause', 'espera', 'pausa']);
+  const resumeCommands = new Set(['continua', 'continue', 'pode continuar', 'retoma', 'retome']);
+  const repeatCommands = new Set(['repita', 'repete', 'repita de novo', 'repete de novo', 'repita a resposta']);
+  function normalizedSpeech(text) {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  }
+
+  function handleSpeech(text, fromMicrophone = false, turn = trace.newTurn()) {
+    const words = normalizedSpeech(text);
+    trace.record('turno.entrada', turn, {
+      input: fromMicrophone ? 'microfone' : 'texto', chars: text.length,
+      playing: Boolean(playback?.utterance), paused: Boolean(playback?.held),
+      playback_id: playback?.turn.id, ...trace.snippets({text}),
+    });
+    if (fromMicrophone) {
+      const speaking = playback?.utterance?.text;
+      const echo = speaking || (performance.now() < echoUntil && lastSpoken);
+      const reference = echo && normalizedSpeech(echo);
+      if (reference && ((' ' + reference + ' ').includes(' ' + words + ' ')
+          || (reference.includes(' ') && (' ' + words + ' ').includes(' ' + reference + ' ')))) {
+        trace.record('turno.eco_descartado', turn, {playback_id: playback?.turn.id});
+        return;
+      }
+    }
+    if (pauseCommands.has(words)) {
+      add('user', text);
+      holdPlayback(turn);
+      return true;
+    }
+    if (resumeCommands.has(words)) {
+      add('user', text);
+      resumePlayback(turn);
+      return true;
+    }
+    if (repeatCommands.has(words) && lastReply && !busy) {
+      add('user', text);
+      readAloud(lastReply, turn);
+      return true;
+    }
+    if (fromMicrophone && busy) {
+      if (nextTurn) trace.record('turno.substituido', nextTurn.turn, {replacement_id: turn.id});
+      nextTurn = {text, turn};
+      trace.record('turno.interrupcao', turn, {interrupted_id: activeTurn?.id});
+      requestController.abort();
+      discardPlayback('nova_fala');
+      return;
+    }
+    return submit(text, turn);
+  }
+
+  async function submit(text, turn) {
+    text = text.trim();
+    if (busy || !text) return;
+    busy = true;
+    activeTurn = turn;
+    requestController = new AbortController();
+    const requestAt = performance.now();
+    trace.record('turno.enviado', turn, {history: history.length, since_turn_ms: trace.elapsed(turn.start)});
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      requestController.abort();
+    }, 45000);
+    discardPlayback();
+    controls();
+    add('user', text);
+    status.textContent = 'Neo está pensando…';
+    let reply;
+    try {
+      const response = await fetch('/turn/stream', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text, history, trace: trace.link(turn)}),
+        signal: requestController.signal,
+      });
+      trace.record('turno.http', turn, {status: response.status, elapsed_ms: trace.elapsed(requestAt)});
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        const tooLong = Array.isArray(error.detail) && error.detail.find(item =>
+          item.type === 'string_too_long' && item.loc.join('.') === 'body.text');
+        if (tooLong) throw new Error(`A mensagem excede ${tooLong.ctx.max_length.toLocaleString('pt-BR')} caracteres.`);
+        throw new Error(typeof error.detail === 'string' ? error.detail : 'Pedido inválido.');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let result;
+      let spoke = false;
+      while (true) {
+        const chunk = await reader.read();
+        buffer += decoder.decode(chunk.value || new Uint8Array(), {stream: !chunk.done});
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.type === 'sentence') {
+            if (!reply) {
+              reply = add('assistant', event.text);
+              trace.record('turno.primeira_frase', turn, {elapsed_ms: trace.elapsed(requestAt), ...trace.snippets({text: event.text})});
+            } else reply.content.appendData(' ' + event.text);
+            if (speak.checked) {
+              queueSpeech(event.text, turn);
+              spoke = true;
+            }
+            if (!playback?.held) status.textContent = 'Neo está respondendo…';
+          } else if (event.type === 'done') {
+            result = event;
+          }
+        }
+        if (chunk.done) break;
+      }
+      if (!result) throw new Error('A conexão terminou antes da resposta.');
+      trace.record('turno.fim', turn, {
+        status: result.status, route: result.decision?.route, work: result.decision?.work,
+        elapsed_ms: trace.elapsed(requestAt), chars: result.reply?.length,
+        repeated_reply: Boolean(result.reply && result.reply === lastReply), ...trace.snippets({text: result.reply}),
+      });
+      if (result.status !== 'ok') {
+        throw new Error(generationErrors[result.status] || 'O modelo não devolveu uma resposta válida. Tente de novo.');
+      }
+      remember('user', text);
+      if (result.reply) {
+        lastReply = result.reply;
+        if (!reply) reply = add('assistant', result.reply);
+        else reply.content.data = result.reply;
+        addListen(reply);
+        remember('assistant', result.reply);
+        if (speak.checked && !spoke) queueSpeech(result.reply, turn);
+        if (!playback?.held) status.textContent = active ? 'Microfone ativo.' : 'Pronto para a próxima fala.';
+      } else if (result.decision.route === 'delegate') {
+        status.textContent = 'O bot encaminharia este pedido ao Core na versão integrada.';
+      } else {
+        status.textContent = 'O bot escolheu ficar em silêncio.';
+      }
+      return true;
+    } catch (error) {
+      trace.record('turno.erro', turn, {error: timedOut ? 'timeout' : error.name, elapsed_ms: trace.elapsed(requestAt)});
+      discardPlayback('falha_turno');
+      if (reply) {
+        remember('user', text);
+        remember('assistant', reply.content.data);
+        addListen(reply);
+      }
+      status.textContent = timedOut ? generationErrors.timeout
+        : error.name === 'AbortError' ? 'Resposta interrompida.' : error.message;
+    } finally {
+      window.clearTimeout(timer);
+      requestController.abort();
+      requestController = undefined;
+      activeTurn = undefined;
+      busy = false;
+      controls();
+      if (nextTurn) {
+        const {text, turn} = nextTurn;
+        nextTurn = undefined;
+        void submit(text, turn);
+      }
+    }
+  }
+
+  function stop(capture) {
+    if (active !== capture) return false;
+    trace.record('microfone.fim', capture.pendingTurn, {
+      sent_frames: capture.sentFrames, gated_frames: capture.gatedFrames,
+    });
+    active = undefined;
+    window.clearTimeout(capture.timer);
+    capture.stream?.getTracks().forEach(track => track.stop());
+    capture.socket?.close();
+    if (capture.context?.state !== 'closed') capture.context?.close().catch(() => {});
+    controls();
+    return true;
+  }
+
+  function fail(capture, message) {
+    if (stop(capture)) status.textContent = message;
+  }
+
+  async function start() {
+    const capture = {sentFrames: 0, gatedFrames: 0};
+    const startAt = performance.now();
+    active = capture;
+    trace.record('microfone.ativacao', undefined, {overlap: overlap.checked});
+    fetch('/diagnostics/voice').then(response => response.json())
+      .then(data => trace.record('voice.rota_anunciada', undefined, data))
+      .catch(() => trace.record('voice.health_erro'));
+    controls();
+    status.textContent = 'Abrindo o microfone…';
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microfone indisponível neste navegador.');
+      const ctx = capture.context = new AudioContext({sampleRate});
+      await ctx.resume();
+      if (active !== capture) return;
+      if (ctx.sampleRate !== sampleRate) throw new Error('O navegador não abriu áudio a 16 kHz.');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true},
+      });
+      if (active !== capture) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      capture.stream = stream;
+      const settings = stream.getAudioTracks()[0]?.getSettings();
+      trace.record('microfone.pronto', undefined, {
+        elapsed_ms: trace.elapsed(startAt), sample_rate: ctx.sampleRate,
+        aec: settings?.echoCancellation, noise_suppression: settings?.noiseSuppression,
+      });
+      await ctx.audioWorklet.addModule(worklet);
+      if (active !== capture) return;
+      const socket = capture.socket = new WebSocket(voiceSocket);
+      const disconnected = () => fail(capture, 'A conexão com o Voice local caiu. Confira o túnel na porta 5002.');
+      capture.timer = window.setTimeout(() => {
+        trace.record('voice.ws_timeout', undefined, {elapsed_ms: trace.elapsed(startAt)});
+        disconnected();
+      }, 8000);
+      socket.onerror = () => {
+        trace.record('voice.ws_erro');
+        disconnected();
+      };
+      socket.onclose = event => {
+        trace.record('voice.ws_fechado', undefined, {code: event.code, clean: event.wasClean});
+        disconnected();
+      };
+      socket.onopen = () => {
+        if (active !== capture) return;
+        window.clearTimeout(capture.timer);
+        trace.record('voice.ws_aberto', undefined, {elapsed_ms: trace.elapsed(startAt)});
+        const node = capture.node = new AudioWorkletNode(ctx, 'neo-voice-capture');
+        node.port.onmessage = ({data}) => {
+          if (active !== capture || socket.readyState !== WebSocket.OPEN) return;
+          const gated = !overlap.checked && Boolean(playback?.utterance || performance.now() < echoUntil);
+          if (gated !== Boolean(capture.gated)) {
+            capture.gated = gated;
+            trace.record('microfone.filtro_reproducao', playback?.turn, {gated, overlap: overlap.checked});
+          }
+          if (gated) {
+            capture.gatedFrames += 1;
+            return;
+          }
+          if (!capture.sentFrames) trace.record('voice.primeiro_pcm', undefined, {elapsed_ms: trace.elapsed(startAt)});
+          capture.sentFrames += 1;
+          socket.send(data);
+        };
+        ctx.createMediaStreamSource(stream).connect(node);
+        node.connect(ctx.destination);
+        status.textContent = 'Microfone ativo.';
+        controls();
+      };
+      socket.onmessage = ({data}) => {
+        if (active !== capture) return;
+        let event;
+        try {
+          event = JSON.parse(data);
+        } catch {
+          trace.record('voice.ws_evento_invalido');
+          return;
+        }
+        if (event.type === 'partial' && !capture.pendingTurn) {
+          const turn = capture.pendingTurn = trace.newTurn();
+          turn.partialAt = performance.now();
+          trace.record('stt.primeira_parcial', turn, {chars: event.text?.length});
+        }
+        if (event.type === 'endpoint') {
+          const turn = capture.pendingTurn ??= trace.newTurn();
+          turn.endpointAt = performance.now();
+          trace.record('stt.fechamento', turn, {reason: event.reason, smart_turn_ms: event.smart_turn_ms});
+        }
+        if (event.type === 'final' || event.type === 'stt_error') {
+          const turn = capture.pendingTurn || trace.newTurn();
+          turn.finalAt = performance.now();
+          capture.pendingTurn = undefined;
+          trace.record(event.type === 'final' ? 'stt.final' : 'stt.erro', turn, {
+            asr: event.asr_engine, model: event.asr_model, voice_id: event.utterance_id,
+            reason: event.end_reason, dropped: event.dropped, stt_ms: event.stt_ms,
+            infer_ms: event.infer_ms, correction_ms: event.correction_ms, audio_s: event.audio_seconds,
+            partial_to_final_ms: turn.partialAt ? trace.elapsed(turn.partialAt) : undefined,
+            endpoint_to_final_ms: turn.endpointAt ? trace.elapsed(turn.endpointAt) : undefined,
+            chars: event.text?.length, ...trace.snippets({text: event.text, raw: event.raw_text}),
+          });
+          if (event.type === 'final' && event.text) void handleSpeech(event.text, true, turn);
+          if (event.type === 'stt_error') status.textContent = event.message || 'A transcrição falhou. Tente falar novamente.';
+        }
+      };
+    } catch (error) {
+      trace.record('microfone.erro', undefined, {error: error.name, elapsed_ms: trace.elapsed(startAt)});
+      fail(capture, error.message);
+    }
+  }
+
+  mic.addEventListener('click', () => {
+    if (!active) {
+      void start();
+      return;
+    }
+    stop(active);
+    status.textContent = 'Microfone desativado.';
+  });
+  const composer = document.querySelector('#composer');
+  composer.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = field.value;
+    if (await handleSpeech(text) && field.value === text) field.value = '';
+  });
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      composer.requestSubmit();
+    }
+  });
+  clear.addEventListener('click', () => {
+    trace.record('sessao.conversa_limpa');
+    discardPlayback('limpar_conversa');
+    lastReply = undefined;
+    history.length = 0;
+    turns.replaceChildren();
+    status.textContent = 'Conversa limpa.';
+  });
+  speak.addEventListener('change', () => {
+    trace.record('sessao.leitura', undefined, {enabled: speak.checked});
+    if (!speak.checked) discardPlayback('voz_desativada');
+  });
+  overlap.addEventListener('change', () => {
+    trace.record('sessao.sobreposicao', undefined, {enabled: overlap.checked});
+  });
+  pause.addEventListener('click', () => {
+    if (playback?.held) resumePlayback();
+    else holdPlayback();
+  });
+  interrupt.addEventListener('click', () => {
+    trace.record('turno.parada_manual', activeTurn || playback?.turn);
+    requestController?.abort();
+    discardPlayback('parada_manual');
+    status.textContent = 'Resposta interrompida.';
+  });
+  window.addEventListener('pagehide', () => {
+    nextTurn = undefined;
+    requestController?.abort();
+    if (active) stop(active);
+    discardPlayback('sair_pagina');
+    trace.close();
+  });
+</script>
+</html>

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import './ui/neo-ui.css';
 import LoginScreen from './LoginScreen';
 import {
+  IS_DEV_PANEL,
   LEGACY_PANEL_TOKEN,
   fetchAuthMode,
   isAuthenticated,
@@ -17,10 +18,12 @@ import LogsScreen from './screens/LogsScreen';
 import DebugPanel from './DebugPanel';
 import ResearchPanel from './ResearchPanel';
 import AgendaPanel from './AgendaPanel';
+import PresencePanel from './PresencePanel';
 import AffectPanel from './AffectPanel';
 import SettingsPanel from './SettingsPanel';
 import SkillsPanel from './SkillsPanel';
 import ServicesPanel from './ServicesPanel';
+import IntegrationsPanel from './IntegrationsPanel';
 import WakeTrainingPanel from './WakeTrainingPanel';
 import FilesPanel from './FilesPanel';
 import SpotifyPanel from './SpotifyPanel';
@@ -29,6 +32,13 @@ import DadosPanel from './DadosPanel';
 import LiberacoesPanel from './LiberacoesPanel';
 import Sidebar from './Sidebar';
 import { ToastContainer, useToast } from './ToastNotification';
+
+function ServicesRoute() {
+  const { hash } = useLocation();
+  if (hash === '#google-drive') return <Navigate to="/integracoes?app=google-drive" replace />;
+  if (hash.startsWith('#argus-client=')) return <Navigate to={`/integracoes${hash}`} replace />;
+  return <ServicesPanel />;
+}
 
 function App() {
   const { toasts, removeToast } = useToast();
@@ -98,20 +108,26 @@ function App() {
             <Route path="/musica" element={<SpotifyPanel />} />
             <Route path="/pesquisas" element={<ResearchPanel />} />
             <Route path="/agenda" element={<AgendaPanel />} />
-            <Route path="/servicos" element={<ServicesPanel />} />
+            <Route path="/presenca" element={<PresencePanel />} />
+            <Route path="/servicos" element={<ServicesRoute />} />
+            <Route path="/integracoes" element={<IntegrationsPanel />} />
             <Route path="/liberacoes" element={<LiberacoesPanel />} />
             <Route path="/arquivos" element={<FilesPanel />} />
             {/* Cadastros generativos: a MESMA tela serve todos os cadastros —
                 o :slug escolhe qual schema renderizar. */}
             <Route path="/dados" element={<DadosPanel />} />
             <Route path="/dados/:slug" element={<DadosPanel />} />
-            <Route path="/sirene" element={<SirenePanel />} />
+            <Route path="/sirene" element={IS_DEV_PANEL
+              ? <p className="neo-card">A sirene local está disponível no Panel de Produção.</p>
+              : <SirenePanel />} />
 
             <Route path="/memoria" element={<MemoriaScreen />} />
             <Route path="/emocoes" element={<AffectPanel />} />
             <Route path="/skills" element={<SkillsPanel />} />
 
-            <Route path="/visao" element={<VisaoScreen />} />
+            <Route path="/visao" element={IS_DEV_PANEL
+              ? <p className="neo-card">O Neo Vision local está disponível no Panel de Produção.</p>
+              : <VisaoScreen />} />
 
             <Route path="/sessoes" element={<DebugPanel />} />
             <Route path="/logs" element={<LogsScreen />} />

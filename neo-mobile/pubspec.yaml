@@ -4,20 +4,30 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.7.2
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
 
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
   fixnum: ^1.1.0
-  grpc: ^4.0.1
-  protobuf: ^3.1.0
-  provider: ^6.1.2
+  flutter_localizations:
+    sdk: flutter
+  grpc: ^5.0.0
+  protobuf: ^6.0.0
   uuid: ^4.5.1
   shared_preferences: ^2.3.4
   flutter_markdown: ^0.7.6
-  google_fonts: ^6.2.1
+  flutter_secure_storage: ^11.2.0
+  flutter_svg: ^2.5.1
+  image_picker: ^1.2.4
+  file_picker: ^13.4.1
+  record: ^7.2.0
+  audioplayers: ^6.8.1
+  mime: ^2.1.0
+  http: ^1.6.0
+  http_parser: ^4.1.2
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -26,23 +36,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-
-  # To add custom fonts to your application, add a fonts section here,
-  # in this "flutter" section. Each entry in this list should have a
-  # "family" key with the font family name, and a "fonts" key with a
-  # list giving the asset and other descriptors for the font. For
-  # example:
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
-  #       - asset: fonts/Schyler-Italic.ttf
-  #         style: italic
-  #   - family: Trajan Pro
-  #     fonts:
-  #       - asset: fonts/TrajanPro.ttf
-  #       - asset: fonts/TrajanPro_Bold.ttf
-  #         weight: 700
-  #
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/to/font-from-package
+  assets:
+    - assets/figma/

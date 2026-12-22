@@ -139,7 +139,11 @@ def _confere_dono_do_arquivo(entry: Any, principal: Principal, request: Request)
     Mesma escolha das sessões antigas: a coluna é anulável e há linha anterior à
     auth. Endurecer isso sem backfill esconderia anexo do próprio dono.
     """
+    from core.composition.publication import operation_of
+
     dono = getattr(entry, "user_id", None)
+    if operation_of(entry) and (dono is None or dono != principal.user_id):
+        raise HTTPException(status_code=403, detail="esta composição não é sua")
     if dono is None or principal.user_id is None or dono == principal.user_id:
         return
 

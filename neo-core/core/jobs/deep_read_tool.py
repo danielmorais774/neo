@@ -294,6 +294,9 @@ class DeepReadEnqueuer:
         then = str(args.get("then") or "").strip()
         if then:
             spec["then"] = then[:4000]
+            from core.jobs.manager import guardar_pedido_da_continuacao
+
+            guardar_pedido_da_continuacao(spec, self.user_message)
 
         rotulo = "Leitura (ampliada)" if base is not None else "Leitura"
         job = await self.db.create_agent_job(

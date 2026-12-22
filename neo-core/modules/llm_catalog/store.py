@@ -167,7 +167,7 @@ def _missing_table(exc: Exception) -> bool:
     return "does not exist" in text and ("llm_provider" in text or "llm_model" in text)
 
 
-async def refresh(db: Any, router: Any | None) -> Catalog:
+async def refresh(db: Any, router: Any | None, *, seed_if_empty: bool = True) -> Catalog:
     """Relê o banco, instala o catálogo e remonta os providers do router.
 
     Nunca levanta: falha de leitura mantém o catálogo atual (a semente, na
@@ -178,9 +178,11 @@ async def refresh(db: Any, router: Any | None) -> Catalog:
         return catalog.current()
     try:
         providers, models = await _read(db)
-        if not providers:
+        if not providers and seed_if_empty:
             await _seed(db)
             providers, models = await _read(db)
+        if not providers:
+            return catalog.current()
     except Exception as e:
         _last_error = (
             "as tabelas llm_provider/llm_model não existem — rode `alembic upgrade head` "
@@ -202,6 +204,31 @@ async def refresh(db: Any, router: Any | None) -> Catalog:
     if router is not None:
         router.rebuild(keys)
     return cat
+
+
+async def roteador_como_o_servidor() -> tuple[Any, str]:
+    """O ``LLMRouter`` com o catálogo e as chaves do banco, como na subida do servidor.
+
+    Script avulso que só faz ``LLMRouter()`` fica com a semente e a chave do ``.env``,
+    que podem não ser as do painel: o resultado sai de outra conta sem aviso. Devolve
+    também a origem do catálogo (``"db"`` ou ``"seed"``) para quem precisar exigir o banco.
+    """
+    from core.llm.router import LLMRouter
+    from db import AsyncPostgresClient
+    from shared import get_settings
+
+    router = LLMRouter()
+    db = AsyncPostgresClient(get_settings().database_url)
+    try:
+        cat = await refresh(db, router)
+    finally:
+        await db.dispose()
+    if cat.source != "db":
+        logger.warning(
+            "[llm-catalog] catálogo do banco indisponível (%s): seguindo com a semente e as chaves do .env",
+            _last_error,
+        )
+    return router, cat.source
 
 
 # ---------------------------------------------------------------------------
@@ -502,11 +529,83 @@ def _check_model_id(value: str | None) -> str:
     return model_id
 
 
+def _vai_pelo_openrouter(provider_row: Any) -> bool:
+    return "openrouter" in (
+        str(getattr(provider_row, "adapter", "") or ""),
+        str(getattr(provider_row, "name", "") or ""),
+    )
+
+
+async def _lista_do_gateway() -> dict[str, list[str]]:
+    from modules.llm_catalog.gateway import modalidades
+    from shared.ajustes import ajustes
+
+    cfg = ajustes().catalogo
+    if not cfg.sincronizar_visao:
+        return {}
+    return await modalidades(max_idade_s=cfg.sincronizar_a_cada_h * 3600)
+
+
+async def sincronizar_visao(db: Any, router: Any) -> list[str]:
+    """Marca como "lê imagem" o que o OpenRouter diz que lê. Devolve os ids corrigidos.
+
+    Nunca levanta: sem o gateway, ou sem banco, o catálogo fica como está.
+    """
+    from modules.llm_catalog.gateway import correcoes
+
+    if db is None:
+        return []
+    try:
+        lista = await _lista_do_gateway()
+        if not lista:
+            return []
+        async with db.get_session() as session:
+            provs = (await session.execute(select(LLMProvider))).scalars().all()
+            pelo_gateway = {p.name for p in provs if _vai_pelo_openrouter(p)}
+            linhas = [
+                m for m in (await session.execute(select(LLMModel))).scalars().all()
+                if m.provider in pelo_gateway
+            ]
+            marcar, avisos = correcoes(linhas, lista)
+            # Banco certo e memória velha (corrigido por outro processo): relê também.
+            memoria_velha = any(
+                m.vision and catalog.supports_vision(str(m.model_id)) is False for m in linhas
+            )
+            for linha in marcar:
+                linha.vision = True
+                linha.updated_at = datetime.utcnow()
+                session.add(linha)
+            if marcar:
+                await session.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[llm-catalog] não sincronizei a visão com o OpenRouter: %s", exc)
+        return []
+    if avisos:
+        logger.warning(
+            "[llm-catalog] marcados como 'lê imagem', mas o OpenRouter diz que não: %s",
+            ", ".join(avisos),
+        )
+    if not marcar:
+        if memoria_velha:
+            await refresh(db, router)
+        return []
+    ids = [str(m.model_id) for m in marcar]
+    logger.info("[llm-catalog] visão corrigida pelo OpenRouter: %s", ", ".join(ids))
+    await refresh(db, router)
+    return ids
+
+
 async def create_model(db: Any, router: Any, provider: str, data: dict[str, Any]) -> None:
     _require_db()
     model_id = _check_model_id(data.get("model_id"))
+    from modules.llm_catalog.gateway import le_imagem
     async with db.get_session() as session:
-        await _get_provider_row(session, provider)
+        provider_row = await _get_provider_row(session, provider)
+        if _vai_pelo_openrouter(provider_row):
+            # O checkbox do formulário nasce desmarcado: quem diz se o modelo lê
+            # imagem é o gateway, quando ele lista o id.
+            if le_imagem(model_id, await _lista_do_gateway()) is True:
+                data = {**data, "vision": True}
         owner = await _model_owner(session, model_id)
         if owner is not None:
             raise CatalogError(

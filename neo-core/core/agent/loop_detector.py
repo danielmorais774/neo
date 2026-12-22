@@ -72,6 +72,13 @@ class LoopDetector:
         self._call_counts: Counter[str] = Counter()  # contagem por fingerprint
         self._total_calls: int = 0
         self._result_hashes: list[str] = []          # hash dos resultados
+        # Onde o aviso de laço foi dado (``acknowledge``): a detecção seguinte só
+        # conta o que veio DEPOIS dele. Sem isto, a contagem que disparou o aviso
+        # continuaria acima do limite e a próxima volta acusaria o mesmo laço de
+        # novo, antes de o modelo ter tido a chance de mudar.
+        self._ack_history = 0
+        self._ack_counts: Counter[str] = Counter()
+        self._ack_hashes = 0
 
     # ------------------------------------------------------------------
     # API pública
@@ -83,6 +90,18 @@ class LoopDetector:
         self._call_counts.clear()
         self._total_calls = 0
         self._result_hashes.clear()
+        self._ack_history = 0
+        self._ack_counts = Counter()
+        self._ack_hashes = 0
+
+    def acknowledge(self) -> None:
+        """O aviso deste laço já foi dado: a próxima detecção conta só o que vier depois.
+
+        O teto global (``circuit_breaker``) não recomeça: ele mede o turno inteiro.
+        """
+        self._ack_history = len(self._call_history)
+        self._ack_counts = Counter(self._call_counts)
+        self._ack_hashes = len(self._result_hashes)
 
     def record_step(self, step: AgentStep) -> None:
         """Registra um step para análise.
@@ -130,13 +149,14 @@ class LoopDetector:
     def _detect_generic_repeat(self) -> LoopType | None:
         """Detecta se a mesma tool call (name + args) foi repetida demais."""
         for fp, count in self._call_counts.items():
-            if count >= self._max_identical:
+            # Depois do aviso, só vale a chamada feita DE NOVO depois dele.
+            if count >= self._max_identical and count > self._ack_counts.get(fp, 0):
                 return LoopType.GENERIC_REPEAT
         return None
 
     def _detect_ping_pong(self) -> LoopType | None:
         """Detecta alternância A→B→A→B nas últimas 4 calls."""
-        if len(self._call_history) < 4:
+        if len(self._call_history) - self._ack_history < 4:
             return None
         last_four = self._call_history[-4:]
         # Padrão: A B A B (posições 0==2 e 1==3, mas 0!=1)
@@ -150,7 +170,7 @@ class LoopDetector:
 
     def _detect_no_progress(self) -> LoopType | None:
         """Detecta N iterações consecutivas com resultados idênticos."""
-        if len(self._result_hashes) < self._max_no_progress:
+        if len(self._result_hashes) - self._ack_hashes < self._max_no_progress:
             return None
         recent = self._result_hashes[-self._max_no_progress:]
         if len(set(recent)) == 1:

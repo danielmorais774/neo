@@ -14,8 +14,14 @@ import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from typing import Literal
 
+import assentar
+import conclusao
+import formato
+
+import render
 import shots
 from session_manager import SessionBusyError, SessionManager
 
@@ -74,17 +80,116 @@ class TaskRequest(BaseModel):
     # também no fim de uma task bem-sucedida, "never" = nenhum.
     screenshots: str | None = None
     max_screenshots: int | None = None
+    # Teto de saída e de RACIOCÍNIO de cada chamada ao modelo. Modelo que é
+    # obrigado a raciocinar (GLM 5.3) gastava os 4096 padrão pensando e o JSON
+    # da ação saía cortado (sessões 04a88f81 e 56629bdc). Quem decide os
+    # números é o neo-core (config/neo.toml, [navegador.servidor]).
+    #: Herdar a tarefa anterior desta sessão no prompt (o neo-core decide: só na
+    #: mesma conversa). Cookies, login e a aba continuam de qualquer jeito.
+    carry_over: bool = True
+    max_completion_tokens: int | None = None
+    #: O campo `reasoning` do OpenRouter como o painel escolheu
+    #: ({"enabled": false} | {"max_tokens": N} | ausente = o modelo decide).
+    reasoning: dict | None = None
+    #: Teto de reserva: com `enabled: false` num modelo que exige raciocínio, a
+    #: chamada é refeita com ele em vez de falhar o passo.
+    reasoning_max_tokens: int | None = None
+
+    espera_modo: Literal["off", "medir", "ligado"] = "off"
+    assentar_max_s: float = Field(8.0, ge=0.1, le=60)
+    assentar_estavel_s: float = Field(1.5, ge=0.1, le=10)
+    done_idade_min_s: float = Field(12.0, ge=0, le=60)
+    done_recusas_max: int = Field(2, ge=0, le=5)
+    reserva_final_s: float = Field(30.0, ge=5, le=120)
+    exigir_saida_estruturada: bool = False
+    conclusao_modo: Literal["off", "medir", "ligado"] = "off"
+    conclusao_recusas_max: int = Field(2, ge=0, le=5)
+    read_only: bool = False
+    delivery_contract: dict | None = None
+    delivery_config: dict | None = None
+    operation_id: str = ""
+
+    @model_validator(mode="after")
+    def espera_consistente(self):
+        if self.assentar_estavel_s > self.assentar_max_s:
+            raise ValueError("assentar_estavel_s supera assentar_max_s")
+        return self
 
 
-def _make_llm(model: str | None = None):
+def _exige_raciocinio(exc: Exception) -> bool:
+    texto = str(getattr(exc, "message", "") or exc).lower()
+    return "reasoning" in texto and "mandatory" in texto
+
+
+def _make_llm(
+    model: str | None = None,
+    *,
+    max_completion_tokens: int | None = None,
+    reasoning: dict | None = None,
+    reasoning_max_tokens: int | None = None,
+    exigir_saida_estruturada: bool = False,
+    stats: dict | None = None,
+    segredos: tuple = (),
+):
     # Import tardio: browser-use resolve exports em lazy __getattr__; manter o
     # boot do wrapper rápido e o erro de config legível.
     from browser_use import ChatOpenAI
 
-    return ChatOpenAI(
+    if reasoning is None and reasoning_max_tokens:
+        reasoning = {"max_tokens": int(reasoning_max_tokens)}
+    reserva = {"max_tokens": int(reasoning_max_tokens)} if reasoning_max_tokens else {}
+    estado = {"pedido": dict(reasoning) if reasoning else None}
+
+    stats = stats if stats is not None else {}
+
+    class _ComRaciocinioDoPainel(ChatOpenAI):
+        """Raciocínio, roteamento e diagnóstico por task, sem estado global."""
+
+        def get_client(self):
+            cliente = super().get_client()
+            original = cliente.chat.completions.create
+
+            async def _create(*args, **kwargs):
+                pedido = estado["pedido"]
+                extra = dict(kwargs.get("extra_body") or {})
+                extra.setdefault("usage", {"include": True})
+                if pedido is not None:
+                    extra.setdefault("reasoning", pedido)
+                if exigir_saida_estruturada:
+                    extra["provider"] = {**extra.get("provider", {}), "require_parameters": True}
+                if extra:
+                    kwargs["extra_body"] = extra
+                try:
+                    resposta = await original(*args, **kwargs)
+                except Exception as exc:
+                    classe = formato.classe_do_erro(exc)
+                    stats["chamadas"] = stats.get("chamadas", 0) + 1
+                    falhas = stats.setdefault("falhas", {})
+                    falhas[classe] = falhas.get(classe, 0) + 1
+                    if exigir_saida_estruturada and classe == "modelo_incompativel":
+                        stats["modelo_incompativel"] = True
+                    if pedido and pedido.get("enabled") is False and _exige_raciocinio(exc):
+                        logger.warning("[%s] exige raciocínio — seguindo com teto %s", self.model, reserva)
+                        estado["pedido"] = reserva or None
+                        extra.pop("reasoning", None)
+                        if reserva:
+                            extra["reasoning"] = reserva
+                        kwargs["extra_body"] = extra
+                        # A retentativa usa o mesmo caminho de observabilidade.
+                        return await _create(*args, **kwargs)
+                    raise
+                formato.registrar(stats, resposta, segredos)
+                return resposta
+
+            cliente.chat.completions.create = _create
+            return cliente
+
+    kw = {"max_completion_tokens": int(max_completion_tokens)} if max_completion_tokens else {}
+    return _ComRaciocinioDoPainel(
         model=(model or "").strip() or LLM_MODEL,
         api_key=LLM_API_KEY,
         base_url=LLM_BASE_URL,
+        **kw,
     )
 
 
@@ -114,20 +219,46 @@ async def run_task(sid: str, req: TaskRequest):
     if not LLM_API_KEY:
         raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY não configurada")
     max_steps = max(3, min(req.max_steps or 40, MAX_STEPS_CAP))
+    stats: dict = {}
+    segredos = tuple(str(v) for grupo in (req.sensitive_data or {}).values()
+                     for v in (grupo.values() if isinstance(grupo, dict) else [grupo]) if v)
     try:
         result = await manager.run_task(
             sid,
             task=req.task,
-            llm=_make_llm(req.model),
+            llm=_make_llm(
+                req.model,
+                max_completion_tokens=req.max_completion_tokens,
+                reasoning=req.reasoning,
+                reasoning_max_tokens=req.reasoning_max_tokens,
+                exigir_saida_estruturada=req.exigir_saida_estruturada,
+                stats=stats, segredos=segredos,
+            ),
             context=req.context,
             sensitive_data=req.sensitive_data,
             max_steps=max_steps,
             screenshots=shots.normalize_mode(req.screenshots),
             max_screenshots=shots.normalize_max(req.max_screenshots),
+            carry_over=req.carry_over,
+            espera=assentar.Config(**{k: getattr(req, k) for k in assentar.Config.__dataclass_fields__}),
+            formato_stats=stats,
+            conclusao_cfg=conclusao.Config(modo=req.conclusao_modo, recusas_max=req.conclusao_recusas_max),
+            read_only=req.read_only,
+            delivery_contract=req.delivery_contract,
+            delivery_config=req.delivery_config,
+            operation_id=req.operation_id,
         )
     except SessionBusyError as e:
         raise HTTPException(status_code=429, detail=str(e))
+    result["formato"] = stats
     return result
+
+
+@app.get("/sessions/{sid}/steps")
+async def task_steps(sid: str, since: int = 0):
+    """Os passos da tarefa que está rodando nesta sessão (o diário ao vivo do neo-core)."""
+    _check_sid(sid)
+    return manager.steps(sid, since=max(0, since))
 
 
 @app.post("/sessions/{sid}/screenshot")
@@ -147,3 +278,25 @@ async def session_state(sid: str):
 async def close_session(sid: str, purge: bool = False):
     _check_sid(sid)
     return await manager.close(sid, purge=purge)
+
+
+class RenderRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=4000)
+    #: Tempo virtual para o JavaScript da página rodar (ms).
+    wait_ms: int = Field(8000, ge=500, le=30000)
+    timeout_s: float = Field(30.0, ge=5, le=90)
+    max_bytes: int = Field(3_000_000, ge=10_000, le=10_000_000)
+    lang: str = Field("pt-BR,pt,en", max_length=64)
+
+
+@app.post("/render")
+async def render_page(req: RenderRequest):
+    """A página depois do JavaScript, sem LLM e sem sessão (render.py)."""
+    try:
+        return await render.render(
+            req.url, wait_ms=req.wait_ms, timeout_s=req.timeout_s,
+            max_bytes=req.max_bytes, lang=req.lang,
+        )
+    except render.RenderError as e:
+        status = {"bad_url": 400, "blocked_private": 403, "timeout": 504}.get(e.code, 502)
+        raise HTTPException(status_code=status, detail={"error": e.code, "message": e.message})

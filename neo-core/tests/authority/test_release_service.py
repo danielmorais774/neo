@@ -261,7 +261,7 @@ async def test_conteudo_mudou_depois_da_aprovacao_invalida(svc):
     vista = await _pedido(svc, user, payload=texto, tool="email_send")
     await svc.decide(vista.id, approved=True, decided_by=user)
     with pytest.raises(ReleaseError) as e:
-        await svc.consume(vista.id, payload=texto + " E o CPF é 123.456.789-00.")
+        await svc.consume(vista.id, payload=texto + " E o CPF é 000.000.000-00.")
     assert e.value.code == "conteudo_mudou"
     # o mesmo texto passa
     row = await svc.consume(vista.id, payload=texto)

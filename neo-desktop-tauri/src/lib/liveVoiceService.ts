@@ -66,6 +66,7 @@ interface SttServerMsg {
   asr_engine?: string;
   /** final vazio + dropped = eco do wake word, não é turno */
   dropped?: string;
+  message?: string;
 }
 
 interface TtsServerMsg {
@@ -183,18 +184,23 @@ export class LiveVoiceSession {
       } catch {
         return;
       }
-      if (m.type === 'partial') this.cb.onPartial?.(m.text || '');
+      if (m.type === 'stt_error') {
+        this.cb.onPartial?.('');
+        this.cb.onError?.(m.message || 'A transcrição falhou.');
+      } else if (m.type === 'partial') this.cb.onPartial?.(m.text || '');
       else if (m.type === 'final') {
         // final vazio (eco do wake word descartado no neo-voice) cai no guard de
         // texto vazio do useLiveMode — nenhum turno é aberto.
-        this.cb.onFinal?.((m.text || '').trim(), {
+        const text = (m.text || '').trim();
+        if (!text) this.cb.onPartial?.('');
+        this.cb.onFinal?.(text, {
           raw: m.raw_text,
           engine: m.asr_engine,
           fixes: m.fixes,
         });
       }
       // 'response' é ignorado de propósito: o turno é orquestrado pelo desktop
-      // via gRPC (rode o neo-voice SEM NEO_CORE_URL p/ não duplicar).
+      // via gRPC. O parâmetro transcribe_only desativa o envio no neo-voice.
     };
 
     // 3) pipeline de áudio (AudioContext @16k + AudioWorklet)
@@ -217,8 +223,9 @@ export class LiveVoiceSession {
 
   private sttUrl(): string {
     const base = this.cfg.wsBaseUrl.replace(/\/$/, '');
-    const qs = this.cfg.apiKey ? `?api_key=${encodeURIComponent(this.cfg.apiKey)}` : '';
-    return `${base}/ws/panel${qs}`;
+    const qs = new URLSearchParams({ transcribe_only: '1' });
+    if (this.cfg.apiKey) qs.set('api_key', this.cfg.apiKey);
+    return `${base}/ws/panel?${qs}`;
   }
 
   private onFrame(f: Float32Array): void {
@@ -284,6 +291,14 @@ export class LiveVoiceSession {
       } catch {
         /* noop */
       }
+    }
+  }
+
+  rememberReply(text: string): void {
+    const socket = this.sttWs;
+    const reply = text.trim().slice(0, 320);
+    if (socket?.readyState === WebSocket.OPEN && reply) {
+      socket.send(JSON.stringify({ type: 'context_reply', text: reply }));
     }
   }
 

@@ -21,14 +21,12 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql
+from shared.config import get_settings
 
 revision: str = "v5w6x7y8z9a0"
 down_revision: Union[str, Sequence[str], None] = "u4v5w6x7y8z9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
-
-DATA_SCHEMA = "neo_data"
-
 
 def _table_exists(table: str) -> bool:
     return inspect(op.get_bind()).has_table(table)
@@ -39,7 +37,8 @@ def upgrade() -> None:
     # redundante no PG13+ (a função é nativa), mas o banco de prod é pg15 com
     # pgvector e a extensão não custa nada se já existir.
     op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
-    op.execute(f"CREATE SCHEMA IF NOT EXISTS {DATA_SCHEMA}")
+    if get_settings().neo_environment == "production":
+        op.execute("CREATE SCHEMA IF NOT EXISTS neo_data")
 
     if not _table_exists("neo_data_dataset"):
         op.create_table(

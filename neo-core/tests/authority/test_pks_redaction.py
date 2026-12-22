@@ -55,7 +55,7 @@ def test_nivel_gravado_mais_restritivo_vence_o_regex():
 
 
 def test_valor_vira_endereco_nao_dado():
-    valor, foi = redact_value("cpf", "123.456.789-00")
+    valor, foi = redact_value("cpf", "000.000.000-00")
     assert foi and valor == handle_for("cpf") == "«pks:cpf»"
     assert "123" not in str(valor)
 
@@ -65,7 +65,7 @@ def test_campo_normal_passa_intacto():
 
 
 def test_redact_properties_mistura_os_dois():
-    props = {"name": "Fulano", "cpf": "123.456.789-00", "reps": 10}
+    props = {"name": "Fulano", "cpf": "000.000.000-00", "reps": 10}
     saida = redact_properties(props)
     assert saida["name"] == "Fulano"
     assert saida["reps"] == 10

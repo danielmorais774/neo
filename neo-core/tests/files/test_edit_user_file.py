@@ -313,7 +313,7 @@ async def test_conflito_pelo_classificador_cita_write_file_e_libera_o_reenvio() 
     sid = uuid4()
     notas: list[str] = []
 
-    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace):
+    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace, steps=None):
         notas.append(extra_note)
         return
         yield  # pragma: no cover

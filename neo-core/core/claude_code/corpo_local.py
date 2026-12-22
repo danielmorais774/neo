@@ -143,8 +143,12 @@ class CorpoLocal:
         except CorpoIndisponivel as exc:
             logger.info("[claude-local] limpeza da rodada %s ficou para depois: %s", run_id, exc)
 
-    def flags_de_permissao(self, liberadas: list[str]) -> list[str]:
+    def flags_de_permissao(self, liberadas: list[str], negadas: list[str] | None = None) -> list[str]:
         flags = ["--permission-mode", self.modo_permissao, "--permission-prompts", "none"]
+        # As duas são variádicas: cada uma vai por último do seu bloco e a outra
+        # vem ANTES dela, senão a primeira engole a flag da segunda.
+        if negadas:
+            flags += ["--disallowedTools", *negadas]
         if liberadas:
             flags += ["--allowedTools", *liberadas]
         return flags

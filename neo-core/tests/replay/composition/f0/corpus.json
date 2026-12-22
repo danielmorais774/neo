@@ -1,0 +1,348 @@
+{
+  "versao": 1,
+  "nota": "Corpus da F0 (docs/composicao-como-tool-do-cerebro-plan.md). 'curto' é o que o usuário escreveu; 'proprio' é o nome próprio que um cérebro cuidadoso mandaria à tool. 'ouro' é o QID conferido à mão (rótulo, descrição e P31) em 30/11/2026. 'Natura' tem ouro na marca de cosméticos (Q3131210); o nome próprio 'Natura &Co' resolve para a holding, de propósito. 'midia_ouro' foi conferida a olho (folha da F0 e as fotos de rank preferido em 30/11); os logos não livres da enwiki, pelo nome do arquivo. O ouro do Java é o logo da enwiki: o único P154 dele no Wikidata é o mascote Duke.",
+  "categorias": [
+    {
+      "id": "bandeiras",
+      "midia": "flag",
+      "origem": "b3ccdf21, d2df0281, 3c59db9a, 13820dab (pedidos reais)",
+      "itens": [
+        {
+          "curto": "Brasil",
+          "proprio": "Brasil",
+          "ouro": "Q155",
+          "midia_ouro": "Flag of Brazil.svg"
+        },
+        {
+          "curto": "Argentina",
+          "proprio": "Argentina",
+          "ouro": "Q414",
+          "midia_ouro": "Flag of Argentina.svg"
+        },
+        {
+          "curto": "Uruguai",
+          "proprio": "Uruguai",
+          "ouro": "Q77",
+          "midia_ouro": "Flag of Uruguay.svg"
+        },
+        {
+          "curto": "França",
+          "proprio": "França",
+          "ouro": "Q142",
+          "midia_ouro": "Flag of France.svg"
+        },
+        {
+          "curto": "Itália",
+          "proprio": "Itália",
+          "ouro": "Q38",
+          "midia_ouro": "Flag of Italy.svg"
+        },
+        {
+          "curto": "Alemanha",
+          "proprio": "Alemanha",
+          "ouro": "Q183",
+          "midia_ouro": "Flag of Germany.svg"
+        },
+        {
+          "curto": "Japão",
+          "proprio": "Japão",
+          "ouro": "Q17",
+          "midia_ouro": "Flag of Japan.svg"
+        },
+        {
+          "curto": "Canadá",
+          "proprio": "Canadá",
+          "ouro": "Q16",
+          "midia_ouro": "Flag of Canada (Pantone).svg"
+        },
+        {
+          "curto": "Suécia",
+          "proprio": "Suécia",
+          "ouro": "Q34",
+          "midia_ouro": "Flag of Sweden.svg"
+        },
+        {
+          "curto": "África do Sul",
+          "proprio": "África do Sul",
+          "ouro": "Q258",
+          "midia_ouro": "Flag of South Africa.svg"
+        }
+      ]
+    },
+    {
+      "id": "selecoes",
+      "midia": "logo",
+      "origem": "5b166e92, 96f87923, b5b9087b (pedidos reais)",
+      "itens": [
+        {
+          "curto": "Japão",
+          "proprio": "Seleção Japonesa de Futebol",
+          "ouro": "Q170566",
+          "midia_ouro": "Japan_national_football_team_crest.svg"
+        },
+        {
+          "curto": "Brasil",
+          "proprio": "Seleção Brasileira de Futebol",
+          "ouro": "Q83459",
+          "midia_ouro": "Brazilian Football Confederation logo.svg"
+        },
+        {
+          "curto": "Suécia",
+          "proprio": "Seleção Sueca de Futebol",
+          "ouro": "Q160826",
+          "midia_ouro": "Sweden_national_football_team_badge.svg"
+        },
+        {
+          "curto": "Canadá",
+          "proprio": "Seleção Canadense de Futebol",
+          "ouro": "Q208635",
+          "midia_ouro": "Canadian_Soccer_Association_logo.svg"
+        },
+        {
+          "curto": "África do Sul",
+          "proprio": "Seleção Sul-Africana de Futebol",
+          "ouro": "Q170327",
+          "midia_ouro": "South_Africa_national_soccer_team_logo.svg"
+        }
+      ]
+    },
+    {
+      "id": "clubes",
+      "midia": "logo",
+      "origem": "2905041a, 13820dab, 17656eae (Mundial de Clubes 2025, países do pedido)",
+      "itens": [
+        {
+          "curto": "Urawa",
+          "proprio": "Urawa Red Diamonds",
+          "ouro": "Q218883",
+          "midia_ouro": "Urawa_Red_Diamonds_logo.svg"
+        },
+        {
+          "curto": "Botafogo",
+          "proprio": "Botafogo de Futebol e Regatas",
+          "ouro": "Q80958",
+          "midia_ouro": "Botafogo de Futebol e Regatas logo.svg"
+        },
+        {
+          "curto": "Flamengo",
+          "proprio": "Clube de Regatas do Flamengo",
+          "ouro": "Q17479",
+          "midia_ouro": "Clube de Regatas do Flamengo logo.svg"
+        },
+        {
+          "curto": "Fluminense",
+          "proprio": "Fluminense Football Club",
+          "ouro": "Q80987",
+          "midia_ouro": "Fluminense logo.gif"
+        },
+        {
+          "curto": "Palmeiras",
+          "proprio": "Sociedade Esportiva Palmeiras",
+          "ouro": "Q80964",
+          "midia_ouro": "Palmeiras logo.svg"
+        },
+        {
+          "curto": "Mamelodi Sundowns",
+          "proprio": "Mamelodi Sundowns",
+          "ouro": "Q784965",
+          "midia_ouro": "Mamelodi_Sundowns_F.C.svg"
+        }
+      ]
+    },
+    {
+      "id": "empresas",
+      "midia": "logo",
+      "origem": "prompt D do plano (outra categoria)",
+      "itens": [
+        {
+          "curto": "Petrobras",
+          "proprio": "Petrobras",
+          "ouro": "Q210047",
+          "midia_ouro": "Petrobras horizontal logo.svg"
+        },
+        {
+          "curto": "Vale",
+          "proprio": "Vale S.A.",
+          "ouro": "Q583268",
+          "midia_ouro": "Vale_logo.svg"
+        },
+        {
+          "curto": "Itaú",
+          "proprio": "Itaú Unibanco",
+          "ouro": "Q1424293",
+          "midia_ouro": "Itaú Unibanco logo 2023.svg"
+        },
+        {
+          "curto": "Embraer",
+          "proprio": "Embraer",
+          "ouro": "Q105557",
+          "midia_ouro": "Embraer logo.svg"
+        },
+        {
+          "curto": "Natura",
+          "proprio": "Natura &Co",
+          "ouro": "Q3131210",
+          "midia_ouro": "Natura logo.svg"
+        }
+      ]
+    },
+    {
+      "id": "linguagens",
+      "midia": "logo",
+      "origem": "sintético: nomes ambíguos (Go, Java, Rust)",
+      "itens": [
+        {
+          "curto": "Python",
+          "proprio": "Python",
+          "ouro": "Q28865",
+          "midia_ouro": "Python logo and wordmark.svg"
+        },
+        {
+          "curto": "Rust",
+          "proprio": "Rust",
+          "ouro": "Q575650",
+          "midia_ouro": "Rust programming language black logo.svg"
+        },
+        {
+          "curto": "Go",
+          "proprio": "Go",
+          "ouro": "Q37227",
+          "midia_ouro": "Go Logo Blue.svg"
+        },
+        {
+          "curto": "Java",
+          "proprio": "Java",
+          "ouro": "Q251",
+          "midia_ouro": "Java_programming_language_logo.svg"
+        },
+        {
+          "curto": "Kotlin",
+          "proprio": "Kotlin",
+          "ouro": "Q3816639",
+          "midia_ouro": "Kotlin logo (2021-present).svg"
+        }
+      ]
+    },
+    {
+      "id": "animais",
+      "midia": "image",
+      "origem": "sintético: nomes comuns em português (onça, lobo)",
+      "itens": [
+        {
+          "curto": "leão",
+          "proprio": "Leão",
+          "ouro": "Q140",
+          "midia_ouro": "PZ lion pride.jpg"
+        },
+        {
+          "curto": "tigre",
+          "proprio": "Tigre",
+          "ouro": "Q19939",
+          "midia_ouro": "Adult male Royal Bengal tiger.jpg"
+        },
+        {
+          "curto": "onça",
+          "proprio": "Onça-pintada",
+          "ouro": "Q35694",
+          "midia_ouro": "Onça-pintada-PE Encontro das Águas-Thiagomarcelcampi(001).jpg"
+        },
+        {
+          "curto": "lobo",
+          "proprio": "Lobo-cinzento",
+          "ouro": "Q18498",
+          "midia_ouro": "Eurasian wolf 2.jpg"
+        },
+        {
+          "curto": "capivara",
+          "proprio": "Capivara",
+          "ouro": "Q131538",
+          "midia_ouro": "Capybaras (Hydrochoerus hydrachaeris) female and young suckling ... (48427191032).jpg"
+        }
+      ]
+    },
+    {
+      "id": "pessoas",
+      "midia": "image",
+      "origem": "sintético: apelidos de jogadores",
+      "itens": [
+        {
+          "curto": "Pelé",
+          "proprio": "Pelé",
+          "ouro": "Q12897",
+          "midia_ouro": "Pele con brasil (cropped).jpg"
+        },
+        {
+          "curto": "Garrincha",
+          "proprio": "Garrincha",
+          "ouro": "Q180642",
+          "midia_ouro": "Manoel Francisco dos Santos-Garrincha.jpg"
+        },
+        {
+          "curto": "Zico",
+          "proprio": "Zico",
+          "ouro": "Q47526",
+          "midia_ouro": "Zico 2012.jpg"
+        },
+        {
+          "curto": "Romário",
+          "proprio": "Romário",
+          "ouro": "Q178649",
+          "midia_ouro": "Senadores da 57ª Legislatura (52689451805).jpg"
+        },
+        {
+          "curto": "Ronaldinho",
+          "proprio": "Ronaldinho Gaúcho",
+          "ouro": "Q39444",
+          "midia_ouro": "Sports Festival 2025 - 4 (cropped).jpg"
+        }
+      ]
+    }
+  ],
+  "selecoes_de_lista": [
+    {
+      "id": "america_do_sul",
+      "origem": "1617df09 (pedido real: todos os países da América do Sul)",
+      "fontes": {
+        "ptwiki": "América do Sul",
+        "enwiki": "South America"
+      },
+      "ouro": [
+        "Q414",
+        "Q750",
+        "Q155",
+        "Q298",
+        "Q739",
+        "Q736",
+        "Q734",
+        "Q733",
+        "Q419",
+        "Q730",
+        "Q77",
+        "Q717"
+      ]
+    },
+    {
+      "id": "mundial_clubes_2025",
+      "origem": "2905041a (todos os clubes de Japão, Brasil, Suécia, Canadá e África do Sul no Mundial de Clubes 2025)",
+      "fontes": {
+        "ptwiki": "Copa do Mundo de Clubes da FIFA de 2025",
+        "enwiki": "2025 FIFA Club World Cup"
+      },
+      "filtro_paises": [
+        "Japão",
+        "Brasil",
+        "Suécia",
+        "Canadá",
+        "África do Sul"
+      ],
+      "ouro": [
+        "Q218883",
+        "Q80958",
+        "Q17479",
+        "Q80987",
+        "Q80964",
+        "Q784965"
+      ]
+    }
+  ]
+}

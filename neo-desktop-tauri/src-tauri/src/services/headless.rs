@@ -254,7 +254,7 @@ fn profile_dir(profile: Profile) -> Result<PathBuf, String> {
             let base = dirs::data_local_dir()
                 .or_else(dirs::home_dir)
                 .ok_or_else(|| "não achei onde guardar o perfil".to_string())?;
-            let dir = base.join("neo-desktop").join("headless-profile");
+            let dir = base.join(crate::profile::STORAGE_DIR).join("headless-profile");
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("não consegui criar o perfil: {}", e))?;
             Ok(dir)
@@ -268,7 +268,7 @@ fn profile_dir(profile: Profile) -> Result<PathBuf, String> {
             let base = dirs::data_local_dir()
                 .or_else(dirs::home_dir)
                 .ok_or_else(|| "não achei onde guardar o perfil".to_string())?;
-            let dir = base.join("neo-desktop").join("headless-profile-logado");
+            let dir = base.join(crate::profile::STORAGE_DIR).join("headless-profile-logado");
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("não consegui criar o perfil: {}", e))?;
             Ok(dir)
@@ -546,6 +546,34 @@ impl Headless {
                             ev.get("url").and_then(|v| v.as_str()).unwrap_or(""),
                             ev.get("userGesture").and_then(|v| v.as_bool()).unwrap_or(false),
                         );
+                    }
+                }
+                // Diálogo nativo (alert/confirm/beforeunload): a página para até
+                // alguém responder. A decisão é a mesma do caminho da extensão
+                // (`browser_local::decidir_dialogo`), e a resposta vai sem esperar.
+                if valor.get("method").and_then(|v| v.as_str()) == Some("Page.javascriptDialogOpening") {
+                    let sessao = valor.get("sessionId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let tab = self.tabs.iter().find(|t| t.session_id == sessao).map(|t| t.id);
+                    if let Some(tab) = tab {
+                        let ev = valor.get("params").cloned().unwrap_or(Value::Null);
+                        let aceitar = super::browser_local::decidir_dialogo(
+                            -tab,
+                            ev.get("type").and_then(|v| v.as_str()).unwrap_or("alert"),
+                            ev.get("message").and_then(|v| v.as_str()).unwrap_or(""),
+                        );
+                        let extra = self.next_cdp_id;
+                        self.next_cdp_id += 1;
+                        let pedido = json!({
+                            "id": extra,
+                            "method": "Page.handleJavaScriptDialog",
+                            "params": { "accept": aceitar },
+                            "sessionId": sessao,
+                        });
+                        if let Ok(texto) = serde_json::to_string(&pedido) {
+                            if let Err(e) = self.ws.send(Message::Text(texto.into())).await {
+                                warn!("[Headless] não consegui responder o diálogo da aba {}: {}", tab, e);
+                            }
+                        }
                     }
                 }
                 continue; // evento ou resposta de outra chamada

@@ -340,6 +340,45 @@ def _fix_name(text: str, fixes: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 _PHRASE_RES = [(re.compile(r"\b" + re.escape(k) + r"\b", re.IGNORECASE), v)
                for k, v in _PHRASE_LEXICON_DEFAULT.items()]
+_EMAIL_LOOKUP = re.compile(
+    r"\b(?:olh[ae]|v[eê]|veja|confere|confira|chec[ae]|cheque)\s+l[áa]\s+"
+    r"(?P<channel>meio|e\s+meio|imeio|meil)(?=[\s.!?…]*\Z)",
+    re.IGNORECASE,
+)
+_INCOMING = re.compile(r"\b(?:recebi|recebeu|recebemos|chegou|chegaram|veio|vieram|tem|há)\b", re.IGNORECASE)
+_MAIL_ITEM = re.compile(r"\b(?:propostas?|or[çc]amentos?|mensage(?:m|ns)|respostas?|retornos?)\b", re.IGNORECASE)
+_OTHER_CHANNEL = re.compile(r"\b(?:whatsapp|slack|telegram|discord|teams|grupo|mural)\b", re.IGNORECASE)
+_EMAIL_MENTION = re.compile(r"\be-?mail\b", re.IGNORECASE)
+_EMAIL_DENIAL = re.compile(
+    r"\bn[ãa]o\s+(?:abra|abre|veja|olhe|olha|consult[ae]|confir[ae]|confere)\b[^.!?\n]{0,24}\be-?mail\b",
+    re.IGNORECASE,
+)
+
+
+def _fix_email_lookup(text: str, fixes: list[dict], recent: tuple[str, ...]) -> str:
+    """Resolve o canal em pedidos sobre recebidos com uma variante final de e-mail."""
+    match = _EMAIL_LOOKUP.search(text)
+    if not match:
+        return text
+    channel = match["channel"]
+    if any(word in _keep_words for word in _fold(channel).split()):
+        return text
+    prefix = text[:match.start()].rstrip(" \t\n,.!?…")
+    context = re.split(r"[.!?…\n]", prefix)[-1]
+    rule = "email-lookup-context"
+    if not context or _fold(context) == _fold(ASSISTANT_NAME):
+        # A fala atual é só "olha lá". Um canal concorrente em qualquer uma
+        # das duas falas imediatamente anteriores torna a referência ambígua.
+        if not recent or any(_OTHER_CHANNEL.search(turn) or _EMAIL_DENIAL.search(turn) for turn in recent):
+            return text
+        if not any(_EMAIL_MENTION.search(turn) or (_INCOMING.search(turn) and _MAIL_ITEM.search(turn))
+                   for turn in recent):
+            return text
+        rule = "email-lookup-recent-context"
+    elif not (_INCOMING.search(context) and _MAIL_ITEM.search(context)) or _OTHER_CHANNEL.search(context):
+        return text
+    fixes.append({"from": channel, "to": "no e-mail", "rule": rule})
+    return text[:match.start("channel")] + "no e-mail" + text[match.end("channel"):]
 
 
 def _fix_phrases(text: str, fixes: list[dict]) -> str:
@@ -357,7 +396,9 @@ def _fix_phrases(text: str, fixes: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 # API publica
 # ---------------------------------------------------------------------------
-def normalize_stt_text(text: str, *, allow_drop: bool = True) -> Normalized:
+def normalize_stt_text(
+    text: str, *, allow_drop: bool = True, recent: tuple[str, ...] = (),
+) -> Normalized:
     """Corrige o texto transcrito. Nunca levanta: na duvida devolve o original.
 
     `allow_drop=False` desliga o descarte de eco (usado nas parciais, que sao so
@@ -372,6 +413,7 @@ def normalize_stt_text(text: str, *, allow_drop: bool = True) -> Normalized:
         fixes: list[dict] = []
         out = _fix_name(raw, fixes)
         out = _fix_phrases(out, fixes)
+        out = _fix_email_lookup(out, fixes, recent)
         return Normalized(text=out, raw=raw, fixes=fixes)
     except Exception as e:  # uma regra nunca pode derrubar o turno
         log.warning("normalizacao de STT falhou (%s) — usando o texto cru", e)

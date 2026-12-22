@@ -62,10 +62,15 @@ def test_fallback_does_not_treat_discordar_as_local_operation():
     assert decision.raw_command is None
 
 
-def test_fallback_still_detects_genuine_local_operation():
+def test_fallback_leva_operacao_local_ao_cerebro():
+    """Sem classificador, nada de comando fixo: o cérebro monta o comando pelo pedido.
+
+    Antes saía `ls -la "$HOME"` para qualquer pedido "local" (fai_20261209_4khj).
+    """
     router = object.__new__(IntentRouter)
     decision = router._fallback_classify(
         "mostra os arquivos e o espaço em disco do meu computador"
     )
-    assert decision.intent == IntentType.CLIENT_TOOL
-    assert decision.raw_command == 'ls -la "$HOME"'
+    assert decision.intent == IntentType.DIRECT_RESPONSE
+    assert decision.raw_command is None
+    assert decision.requires_approval is False

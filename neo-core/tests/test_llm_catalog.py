@@ -70,7 +70,7 @@ def test_vitrine_so_tem_provider_com_chave_e_modelo_do_seletor():
     assert ids[0] == "x-ai/grok-4.5"
     assert "deepseek/deepseek-v4-flash" not in ids, "id legado roteia mas não aparece"
     # Sem modelo pedido vale o default_model do provider, não o 1º (Grok 4.5, o caro).
-    assert payload["default"] == {"provider": "openrouter", "model": "google/gemini-3.1-flash-lite"}
+    assert payload["default"] == {"provider": "openrouter", "model": "google/gemini-2.5-flash-lite"}
 
 
 def test_vitrine_usa_o_modelo_do_cerebro_quando_esta_nela():
@@ -80,7 +80,7 @@ def test_vitrine_usa_o_modelo_do_cerebro_quando_esta_nela():
     }
     # Modelo do cérebro fora da vitrine (id legado) → default_model do provider.
     legado = catalog.selector_payload(["openrouter"], "openrouter", "deepseek/deepseek-v4-flash")
-    assert legado["default"]["model"] == "google/gemini-3.1-flash-lite"
+    assert legado["default"]["model"] == "google/gemini-2.5-flash-lite"
 
 
 def test_vitrine_cai_no_primeiro_quando_o_default_nao_tem_chave():
@@ -395,7 +395,7 @@ async def test_nada_em_uso_e_apagado_nem_desligado(env):
         await store.delete_model(env.db, env.router, _model_row("openrouter", "x-ai/grok-4.5"))
     with pytest.raises(CatalogError, match="modelo padrão"):
         await store.delete_model(
-            env.db, env.router, _model_row("openrouter", "google/gemini-3.1-flash-lite")
+            env.db, env.router, _model_row("openrouter", "google/gemini-2.5-flash-lite")
         )
 
 
@@ -575,3 +575,33 @@ def test_http_ordem_nao_e_confundida_com_nome(client):
     r = client.put("/api/v1/llm/providers/order", json={"ids": list(reversed(names))})
     assert r.status_code == 200
     assert [p["name"] for p in r.json()["providers"]] == list(reversed(names))
+
+
+# ── roteador de script avulso ───────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origem", ["db", "seed"])
+async def test_roteador_de_script_le_o_banco_como_o_servidor(monkeypatch, origem):
+    """Script com só ``LLMRouter()`` fica com a semente e a chave do .env (fai_20261206_2m2d)."""
+    import db as db_mod
+
+    chamadas = []
+
+    class _Banco:
+        def __init__(self, dsn):
+            self.fechado = False
+
+        async def dispose(self):
+            self.fechado = True
+            chamadas.append("dispose")
+
+    async def _refresh(banco, router):
+        chamadas.append(("refresh", isinstance(router, LLMRouter)))
+        return Catalog(providers=(), models=(), source=origem)
+
+    monkeypatch.setattr(db_mod, "AsyncPostgresClient", _Banco)
+    monkeypatch.setattr(store, "refresh", _refresh)
+    router, fonte = await store.roteador_como_o_servidor()
+    assert isinstance(router, LLMRouter) and fonte == origem
+    assert chamadas == [("refresh", True), "dispose"]

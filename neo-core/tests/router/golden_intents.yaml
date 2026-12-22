@@ -160,10 +160,10 @@
   note: apelido passa cru, o pipeline resolve na agenda
 
 - id: wpp-telefone
-  message: "manda whatsapp pro 5511988217222: oi tudo bem?"
+  message: "manda whatsapp pro 5511990000001: oi tudo bem?"
   expect_intent: WHATSAPP_MESSAGING
   expect_args:
-    recipient: "5511988217222"
+    recipient: "5511990000001"
 
 - id: wpp-comercial
   message: "pede uma pizza no Domino's"

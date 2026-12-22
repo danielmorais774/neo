@@ -1,0 +1,2 @@
+/bin/pwd
+/usr/bin/git diff --check --no-ext-diff --no-textconv

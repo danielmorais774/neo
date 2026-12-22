@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from core.tools.como_comando import ferramenta_como_programa
 from core.llm.router import LLMRouter
 from shared import Message, MessageRole, get_settings
 
@@ -51,6 +52,10 @@ class PlanStep(BaseModel):
     status: Literal["pending", "running", "completed", "failed", "skipped"] = "pending"
     result: str | None = None  # Actual output when completed
     error: str | None = None  # Error text if failed
+    #: Foi à máquina do usuário e voltou (sucesso ou erro). Um passo marcado como
+    #: falho por ser indespachável nunca rodou: quem fecha o pedido (o cérebro,
+    #: fai_20261208_ajh4) precisa separar o que o disco respondeu do que ficou por fazer.
+    rodou: bool = False
 
     # Sub-plan support: a step can spawn a nested plan
     subplan_id: str | None = None  # ID of nested plan if this step was too complex
@@ -111,6 +116,7 @@ class ExecutionPlan(BaseModel):
             self.status = "completed"
             return None
 
+        current.rodou = True
         if step_error:
             current.status = "failed"
             current.error = step_error
@@ -1135,6 +1141,19 @@ class PlanManager:
                 logger.warning(
                     "[PLAN] Validation: step %s é run_command sem comando (indespachável)",
                     s.index,
+                )
+                return False
+
+        # Passo que chama ferramenta do Neo como programa sai com 127 no Mac. Plano
+        # reprovado manda o pedido ao cognitivo, que tem a ferramenta.
+        for s in plan.steps:
+            nome = ferramenta_como_programa(
+                (s.tool_arguments or {}).get("command") or s.raw_command
+            )
+            if nome:
+                logger.warning(
+                    "[PLAN] Validation: step %s chama a ferramenta %r como programa",
+                    s.index, nome,
                 )
                 return False
 

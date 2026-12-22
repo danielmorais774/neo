@@ -1,0 +1,57 @@
+{
+  "caminho": "v2",
+  "pedido": "P3",
+  "rodada": 3,
+  "conta": "-",
+  "inicio": "2026-12-01T02:11:46.835357+00:00",
+  "modelos": [
+    "deepseek/deepseek-v4-flash@baidu",
+    "deepseek/deepseek-v4-flash@baidu"
+  ],
+  "resposta": "",
+  "erro": "LLMProviderError: Erro na completion OpenRouter: Error code: 403 - {'error': {'message': 'Key limit exceeded (total limit). Manage it using https://openrouter.ai/workspaces/default/keys/91df3c5c7ee26afa0ad666540d112d4b570396966dc47a88ad262b35261be436 $29.50 of $29.50 used; does not reset.', 'code': 403, 'metadata': {'limit_source': 'openrouter_key_limit', 'remedy_hint': \"Raise or remove this API key's usage limit at https://openrouter.ai/settings/keys, or use a key without a limit.\", 'scope': 'key_limit', 'limit_usd': 29.5, 'spend_usd': 29.503409242, 'resets_at': None}}}",
+  "stats": {
+    "queries": 0,
+    "searches": 0,
+    "fetches": 0,
+    "sources_used": 0,
+    "llm_calls": 1,
+    "duration_s": 0.0,
+    "rounds": 0,
+    "evidence_count": 0,
+    "revisions": 0,
+    "writer_model": "",
+    "empty_retries": 0,
+    "sources_with_evidence": 0
+  },
+  "duracao_s": 0.2,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 0,
+  "tokens": {
+    "entrada": 0,
+    "saida": 0
+  },
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P3.c1": false,
+    "P3.c2": null,
+    "P3.c3": null,
+    "P3.c4": null
+  },
+  "palavras": 0
+}

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico da prévia do Neo</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #151719; color: #edf0ee; }
+  body { max-width: 78rem; padding: 0 1.25rem; margin: 2.75rem auto; }
+  a { color: #bbedcd; }
+  h1 { margin: .6rem 0; line-height: 1.15; letter-spacing: -.04em; font-size: clamp(2rem, 5vw, 3rem); }
+  p, small { color: #bcc7bf; }
+  .filters, dl { display: flex; flex-wrap: wrap; gap: .9rem; align-items: end; }
+  label { display: grid; gap: .25rem; }
+  select, button { color: inherit; background: #222723; border: 1px solid #59665e; border-radius: .55rem; padding: .45rem .75rem; font: inherit; }
+  button { cursor: pointer; }
+  dl > div { background: #222723; border-radius: .65rem; padding: .65rem 1rem; }
+  dt { color: #bbedcd; font-size: .85rem; }
+  dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .timeline { overflow: auto; max-height: 57vh; border: 1px solid #3f4b42; border-radius: .65rem; }
+  table { min-width: 48rem; width: 100%; border-collapse: collapse; font-size: .91rem; }
+  th, td { padding: .52rem .7rem; text-align: left; vertical-align: top; border-bottom: 1px solid #303b32; }
+  th { position: sticky; top: 0; background: #222723; white-space: nowrap; }
+  td:first-child, td:nth-child(4) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td:last-child { overflow-wrap: anywhere; }
+  #log-path { overflow-wrap: anywhere; }
+</style>
+<main>
+  <a href="/">Voltar à prévia</a>
+  <h1>Diagnóstico da conversa</h1>
+  <p id="connection" role="status">Carregando eventos…</p>
+  <div class="filters">
+    <label>Sessão <select id="session"></select></label>
+    <label>Turno <select id="turn"></select></label>
+    <button type="button" id="export">Baixar eventos exibidos</button>
+  </div>
+  <p id="summary-title"></p>
+  <dl>
+    <div><dt>STT informado pelo Voice</dt><dd id="stt">—</dd></div>
+    <div><dt>Primeira parcial → final do STT</dt><dd id="partial">—</dd></div>
+    <div><dt>Envio → primeira frase</dt><dd id="first">—</dd></div>
+    <div><dt>Envio à voz → início da leitura</dt><dd id="queue">—</dd></div>
+    <div><dt>Final do STT → início da leitura</dt><dd id="after-stt">—</dd></div>
+    <div><dt>Envio → fim da resposta do modelo</dt><dd id="model">—</dd></div>
+  </dl>
+  <p id="route"></p>
+  <div class="timeline" tabindex="0" aria-label="Linha do tempo dos eventos">
+    <table>
+      <thead><tr><th>Hora</th><th>Turno</th><th>Evento</th><th>Duração</th><th>Detalhes</th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+  </div>
+  <p><small id="log-path"></small></p>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const sessionFilter = byId('session');
+  const turnFilter = byId('turn');
+  const chosenSession = new URLSearchParams(location.search).get('sessao');
+  let sessionId = chosenSession || '';
+  let turnId = '';
+  let events = [];
+  let filtered = [];
+  let polling = false;
+  const formatTime = new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
+  });
+  const formatNumber = new Intl.NumberFormat('pt-BR');
+  const ms = value => typeof value === 'number' ? formatNumber.format(value) + ' ms' : '—';
+  const short = id => id?.slice(0, 8) || '—';
+
+  function choices(select, ids, selected, all) {
+    const values = ['', ...ids];
+    if (select.options.length !== values.length || values.some((id, index) => select.options[index].value !== id)) {
+      select.replaceChildren(new Option(all, ''), ...ids.map(id => new Option(short(id), id)));
+    }
+    select.value = selected;
+  }
+
+  function render() {
+    const sessions = [...new Set(events.map(row => row.session_id).reverse())].filter(Boolean);
+    if (sessionId && !sessions.includes(sessionId)) sessions.unshift(sessionId);
+    choices(sessionFilter, sessions, sessionId, 'Todas');
+    const sessionRows = events.filter(row => !sessionId || row.session_id === sessionId);
+    const turns = [...new Set(sessionRows.map(row => row.turn_id).reverse())].filter(Boolean);
+    if (!turns.includes(turnId)) turnId = '';
+    choices(turnFilter, turns, turnId, 'Todos');
+    filtered = sessionRows.filter(row => !turnId || row.turn_id === turnId);
+    const summaryTurn = turnId || [...filtered].reverse().find(row => row.event === 'turno.enviado')?.turn_id;
+    const summary = summaryTurn ? filtered.filter(row => row.turn_id === summaryTurn) : [];
+    const detail = name => summary.find(row => row.event === name)?.details || {};
+    byId('summary-title').textContent = summaryTurn ? 'Tempos do turno ' + short(summaryTurn) : 'Os tempos aparecem conforme chegam os eventos do turno.';
+    byId('stt').textContent = ms(detail('stt.final').stt_ms);
+    byId('partial').textContent = ms(detail('stt.final').partial_to_final_ms);
+    byId('first').textContent = ms(detail('turno.primeira_frase').elapsed_ms);
+    byId('queue').textContent = ms(detail('voz.inicio').queue_ms);
+    byId('after-stt').textContent = ms(detail('voz.inicio').since_final_ms);
+    byId('model').textContent = ms(detail('turno.fim').elapsed_ms);
+    const predicted = [...sessionRows].reverse().find(row => row.event === 'voice.rota_anunciada')?.details;
+    const asr = detail('stt.final');
+    byId('route').textContent = 'Rota anunciada pelo Voice: ' + (predicted?.next_route || '—') +
+      ' · Motor informado no turno: ' + (asr.model || asr.asr || '—');
+    byId('export').disabled = !filtered.length;
+
+    const timeline = document.querySelector('.timeline');
+    const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 40;
+    const fragment = document.createDocumentFragment();
+    for (const row of filtered.slice(-350)) {
+      const tr = document.createElement('tr');
+      const details = row.details || {};
+      const rendered = Object.entries(details).filter(([, value]) => value != null)
+        .map(([key, value]) => key + '=' + String(value)).join(' · ');
+      const values = [
+        formatTime.format(row.at_ms), short(row.turn_id), row.event + ' · ' + row.source,
+        ms(details.elapsed_ms ?? details.stt_ms ?? details.queue_ms), rendered,
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        tr.append(cell);
+      }
+      fragment.append(tr);
+    }
+    byId('events').replaceChildren(fragment);
+    if (nearBottom) timeline.scrollTop = timeline.scrollHeight;
+    byId('connection').textContent = filtered.length ? formatNumber.format(filtered.length) + ' eventos' : 'Aguardando eventos da prévia.';
+  }
+
+  async function load() {
+    if (polling || document.hidden) return;
+    polling = true;
+    try {
+      const response = await fetch('/diagnostics/events', {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      events = data.events.sort((a, b) => a.at_ms - b.at_ms);
+      byId('log-path').textContent = data.log_path || '';
+      render();
+    } catch {
+      byId('connection').textContent = 'A conexão com o diagnóstico caiu. Tentando novamente…';
+    } finally {
+      polling = false;
+    }
+  }
+
+  sessionFilter.addEventListener('change', () => {
+    sessionId = sessionFilter.value;
+    turnId = '';
+    render();
+  });
+  turnFilter.addEventListener('change', () => {
+    turnId = turnFilter.value;
+    render();
+  });
+  byId('export').addEventListener('click', () => {
+    const file = new Blob([filtered.map(row => JSON.stringify(row)).join('\n') + '\n'], {type: 'application/x-ndjson'});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'neo-diagnostico.ndjson';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  void load();
+  window.setInterval(load, 2000);
+  document.addEventListener('visibilitychange', load);
+</script>
+</html>

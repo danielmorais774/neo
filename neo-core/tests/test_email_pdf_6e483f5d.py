@@ -222,7 +222,9 @@ def test_autoload_de_skill_usa_a_intencao_da_continuacao():
     src = inspect.getsource(AIService)
     assert "intencao_da_continuacao(user_message)" in src
     assert "keyword_match(_texto_da_skill)" in src
-    assert "autoload_for(_texto_da_skill, sticky=sticky)" in src
+    # Sem espaço/quebra de linha: a chamada ganhou o `material=` (28/11) e quebrou a
+    # linha; o que importa é que o texto da skill é o da intenção da continuação.
+    assert "autoload_for(_texto_da_skill,sticky=sticky" in "".join(src.split())
 
 
 # ── 4. a nota técnica diz qual job está rodando ─────────────────────────────

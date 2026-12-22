@@ -10,6 +10,7 @@ contexto — o prompt recebe só o manifesto e o modelo lê em fatias.
 """
 
 from shared import ToolParameter, ToolSchema
+from db.models.stored_file import FILE_ORIGINS
 
 FILE_TOOLS: list[ToolSchema] = [
     ToolSchema(
@@ -23,6 +24,7 @@ FILE_TOOLS: list[ToolSchema] = [
         module="files",
         execution="server-side",
         timeout=15,
+        assinatura=("files", ("file_id", "name", "mime", "size_bytes", "retention")),
         parameters={
             "retention": ToolParameter(
                 type="string", description="Filtra por retenção",
@@ -30,7 +32,7 @@ FILE_TOOLS: list[ToolSchema] = [
             ),
             "origin": ToolParameter(
                 type="string", description="Filtra pela origem da ingestão",
-                enum=["upload-desktop", "upload-panel", "whatsapp", "url", "workbench", "research", "job", "email"],
+                enum=list(FILE_ORIGINS),
                 required=False,
             ),
             "q": ToolParameter(
@@ -88,19 +90,24 @@ FILE_TOOLS: list[ToolSchema] = [
             "e devolve o path. Use para trabalho pesado (planilha grande, PDF, CSV de "
             "milhares de linhas): o arquivo REAL fica manipulável por neo_bash (pandas, "
             "wc, grep) sem nunca passar pelo seu contexto. É o caminho certo quando "
-            "file_read seria caro ou o formato é binário."
+            "file_read seria caro ou o formato é binário. Vários arquivos: todos em file_ids, "
+            "numa chamada só, nunca um por vez."
         ),
         module="files",
         execution="server-side",
-        timeout=90,
+        timeout=180,
         parameters={
-            "file_id": ToolParameter(type="string", description="id do arquivo", required=True),
+            "file_id": ToolParameter(type="string", description="id do arquivo, quando é um só", required=False),
+            "file_ids": ToolParameter(
+                type="array", items={"type": "string"}, required=False,
+                description="Os ids, quando são vários. Cada arquivo fica com o nome que tem no catálogo.",
+            ),
             "target": ToolParameter(
                 type="string", description="Ambiente de destino (hoje só 'workbench')",
                 enum=["workbench"], required=False,
             ),
             "name": ToolParameter(
-                type="string", description="Nome do arquivo no destino (default: o original)",
+                type="string", description="Só com file_id: nome do arquivo no destino (default: o original)",
                 required=False,
             ),
         },
@@ -179,25 +186,29 @@ FILE_TOOLS: list[ToolSchema] = [
     ToolSchema(
         name="file_olhar",
         description=(
-            "OLHA imagens que você gerou no sandbox (a página de um documento renderizada "
-            "em PNG, um gráfico) e devolve o que está visível: logo, campos preenchidos ou "
-            "vazios, formatação desigual, texto cortado. Use antes de entregar um documento "
-            "editado — o texto extraído não mostra nada disso. Você não enxerga imagem; "
-            "esta tool enxerga por você."
+            "Lê imagens do catálogo ou do sandbox e devolve o que está visível por imagem. "
+            "Use os file_ids do manifesto para anexos de foto, sem materializar no sandbox. "
+            "Para uma imagem gerada no sandbox, use seu caminho. Informe o que conferir ou "
+            "transcrever na pergunta."
         ),
         module="files",
         execution="server-side",
         timeout=90,
         parameters={
+            "file_id": ToolParameter(type="string", description="ID de uma imagem do catálogo"),
+            "file_ids": ToolParameter(
+                type="array",
+                description="IDs das imagens do catálogo que deseja ler.",
+                items={"type": "string"},
+            ),
             "imagens": ToolParameter(
                 type="array",
-                description="Caminhos no sandbox (PNG/JPG), até 4. Ex.: as 'paginas' do docx_renderizar.py",
-                required=True,
+                description="Caminhos das imagens PNG, JPEG ou WebP no sandbox.",
                 items={"type": "string"},
             ),
             "pergunta": ToolParameter(
                 type="string",
-                description="O que conferir (ex.: 'os campos Acadêmico, R.A. e Prazo estão preenchidos? o logo está no topo?')",
+                description="O que conferir ou transcrever em cada imagem.",
                 required=True,
             ),
         },

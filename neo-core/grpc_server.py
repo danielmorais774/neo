@@ -15,6 +15,7 @@ NOTE: After editing proto/neo_desktop.proto, regenerate with:
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -275,7 +276,11 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
         # Resolvido uma vez, na primeira mensagem, e reusado: a metadata da
         # chamada é a mesma durante todo o stream.
         token_user_id: UUID | None = None
+        bot_shadow_device_id: str | None = None
         autorizado_no_stream = False
+        # Turno do Neo em andamento (presence-attention F3): enquanto ele espera a
+        # resposta, resultado de tarefa não vira popup; o fim do stream é o `break`.
+        turn_token: tuple[UUID, int] | None = None
 
         try:
             async for desktop_msg in request_iterator:
@@ -301,6 +306,8 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                     ok, token_user_id = await _grpc_device_owner(context, device_id_declarado)
                     if not ok:
                         return
+                    if token_user_id is not None:
+                        bot_shadow_device_id = device_id_declarado
                     autorizado_no_stream = True
 
                 # Extract user_id from DesktopMessage (optional)
@@ -327,6 +334,10 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                     stream_user_id = uid_uuid  # continuations (tool_result/approval) reuse it
 
                 if desktop_msg.HasField("user_input"):
+                    if turn_token is None and stream_user_id is not None:
+                        from core.presence import turns as _turns
+
+                        turn_token = (stream_user_id, _turns.started(stream_user_id))
                     msg = desktop_msg.user_input.message
                     metadata = dict(desktop_msg.user_input.metadata) if desktop_msg.user_input.metadata else {}
                     logger.info(f"[gRPC] USER_INPUT session={session_id} user={uid_uuid}: {msg[:80]}")
@@ -335,14 +346,22 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                     # otherwise fall back to session_id (for backwards compat)
                     if device_id is None:
                         device_id = metadata.get("device_id") or session_id or (str(sid_uuid) if sid_uuid else None)
+                        device_type = metadata.get("client") or "neo-desktop"
+                        # Tauri usa metadata["model"] para escolher o LLM do turno.
+                        if device_type == "neo-desktop-tauri":
+                            hardware_model = metadata.get("hardware_model")
+                            client_version = metadata.get("device_client_version")
+                        else:
+                            hardware_model = metadata.get("model")
+                            client_version = metadata.get("client_version")
                         device_info = {
                             "device_id": device_id,
-                            "device_type": metadata.get("client", "neo-desktop"),
-                            "model": metadata.get("model", "unknown"),
+                            "device_type": device_type,
+                            "model": hardware_model or "unknown",
                             "hardware_id": metadata.get("hardware_id", ""),
                             "os_platform": metadata.get("os_platform", "unknown"),
                             "os_version": metadata.get("os_release", "unknown"),
-                            "client_version": metadata.get("client_version", "unknown"),
+                            "client_version": client_version or "",
                             "ip_address": metadata.get("ip_address", ""),
                             # O dono do registro é o do TOKEN quando existe —
                             # o corpo só serve enquanto não há auth ligada.
@@ -364,24 +383,28 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                                     self.ai_service.db.upsert_connected_device(
                                         user_id=uid_uuid,
                                         device_id=device_id,
-                                        device_type=metadata.get("client", "neo-desktop") or "neo-desktop",
-                                        model=metadata.get("model", "unknown"),
-                                        hardware_id=metadata.get("hardware_id", ""),
-                                        os_platform=metadata.get("os_platform", "unknown"),
-                                        os_version=metadata.get("os_release", "unknown"),
-                                        client_version=metadata.get("client_version", "unknown"),
-                                        ip_address=metadata.get("ip_address", ""),
+                                        device_type=device_type,
+                                        model=hardware_model or None,
+                                        hardware_id=device_info["hardware_id"],
+                                        os_platform=device_info["os_platform"],
+                                        os_version=device_info["os_version"],
+                                        client_version=client_version or None,
+                                        ip_address=device_info["ip_address"],
                                         last_heartbeat_unix=int(time.time()),
                                         is_online=True,
                                     )
                                 )
 
+                    shadow_options = {}
+                    if bot_shadow_device_id and metadata.get("mode") == "live" and os.environ.get("NEO_BOT_SHADOW_URL"):
+                        shadow_options["bot_shadow_device_id"] = bot_shadow_device_id
                     turn = self.ai_service.process_user_input(
                         user_message=msg,
                         session_id=sid_uuid,
                         user_id=uid_uuid,
                         service=metadata.get("client", "neo-desktop"),
                         metadata=metadata,
+                        **shadow_options,
                     )
                     async for resp in with_keepalive(turn, liveness):
                         if resp is None:
@@ -393,7 +416,7 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                             yield core_msg
                         # Track pending flows
                         if self._is_pending_flow(resp):
-                            self._track_pending(session_id, resp, {**resp.metadata, "session_id": session_id})
+                            self._track_pending(session_id, resp, {**resp.metadata, "session_id": session_id or (str(resp.session_id) if resp.session_id else "")})
 
                 elif desktop_msg.HasField("tool_result"):
                     tr = desktop_msg.tool_result
@@ -411,8 +434,8 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                         command=pending.get("command", tr.tool_name),
                         tool_arguments=pending.get("tool_arguments"),
                         _retry_count=pending.get("_retry_count", 0),
-                        _is_diagnostic=pending.get("_is_diagnostic", False),
                         _followup_count=pending.get("_followup_count", 0),
+                        _followup_steps=pending.get("_followup_steps"),
                         _has_plan=pending.get("_has_plan", False),
                         # Quem acompanha um comando que virou tarefa no computador
                         # precisa saber QUAL computador (runner_comando_local).
@@ -429,12 +452,19 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                             yield core_msg
                         # Re-track pending metadata for retry flows (new tool_request/command_request)
                         if self._is_pending_flow(resp):
-                            self._track_pending(session_id, resp, {**resp.metadata, "session_id": session_id})
+                            self._track_pending(session_id, resp, {**resp.metadata, "session_id": session_id or (str(resp.session_id) if resp.session_id else "")})
 
                 elif desktop_msg.HasField("command_approval"):
                     ca = desktop_msg.command_approval
                     logger.info(f"[gRPC] COMMAND_APPROVAL session={session_id}: approved={ca.approved}")
-                    pending = self._pending.get(session_id, {})
+                    # A aprovação é a resposta que o pendente esperava: sai daqui.
+                    # Aprovado, o `tool_request` logo abaixo guarda o pendente de
+                    # novo. Negado, o turno acabou; lido com `.get`, ele ficava
+                    # para o `finally` gravar "a conexão com o dispositivo foi
+                    # encerrada" depois de TODA recusa (17 de 17 no app.log de
+                    # 08/12). Na session-72e2a568 o modelo leu essa frase e foi
+                    # "restabelecer a conexão" (fai_20261207_sgj5, F2).
+                    pending = self._take_pending(session_id)
 
                     turn = self.ai_service.process_command_approval(
                         session_id=sid_uuid,
@@ -478,6 +508,16 @@ class NeoDesktopServicer(neo_desktop_pb2_grpc.NeoDesktopServiceServicer):
                 ),
             )
         finally:
+            if turn_token is not None:
+                try:
+                    from core.attention.release import spawn as _attention_spawn
+                    from core.presence import turns as _turns
+
+                    _turns.ended(*turn_token)
+                    if self.ai_service and self.ai_service.db and not _turns.in_turn(turn_token[0]):
+                        _attention_spawn(self.ai_service.db, turn_token[0], cause="break")
+                except Exception as exc:  # noqa: BLE001 — a fila nunca derruba o stream
+                    logger.debug("[attention] fim de turno sem contato: %s", exc)
             # If a client-tool flow was still awaiting the desktop when the stream
             # ended (disconnect/crash), close the turn gracefully so it does not
             # dangle as "Executando" — event-driven, no time limit.

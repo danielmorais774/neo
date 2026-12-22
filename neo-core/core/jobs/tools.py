@@ -58,43 +58,87 @@ JOB_TOOLS: list[ToolSchema] = [
             ),
         },
     ),
+    # Pesquisa na web pelo GPT Researcher (docs/pesquisa-web-implementacao-plan.md
+    # §2.5). Sem o que o motor precisa, ela sai da paleta (core/pesquisa/escolha.py).
     ToolSchema(
-        name="deep_research",
+        name="web_pesquisa",
         description=(
-            "Pesquisa PROFUNDA na web em segundo plano (várias buscas + leitura de "
-            "fontes + relatório com citações). Demora minutos — você é avisado ao "
-            "terminar; diga ao usuário que vai avisar. Use SÓ quando o usuário pedir "
-            "explicitamente uma pesquisa a fundo/relatório; para pergunta pontual/"
-            "rápida use web_search."
+            "Pesquisa na web em SEGUNDO PLANO (~1 min): várias buscas, leitura das fontes e "
+            "um relatório com os links. Use para COMPARAR opções ou fazer um RESUMO "
+            "INFORMATIVO de um tema, mesmo sem a palavra 'pesquise' e mesmo que você saiba "
+            "responder: o usuário recebe a resposta conferida, com fontes, e não a sua "
+            "memória. Pedido de explicação CURTA ('em poucas linhas') sem pedir pesquisa "
+            "nem fontes: responda de memória, salvo se depender de informação recente. "
+            "Exemplos: 'Qual a vantagem de usar Kafka no lugar do RabbitMQ?', "
+            "'Kafka ou RabbitMQ?', 'Quero um resumo da Primeira Revolução Industrial', 'Me "
+            "explica X', 'pesquise a fundo Y'. NOTÍCIAS de um tema que não é categoria do resumo "
+            "('energia solar hoje') ou quando ele diz 'pesquise': recorte='noticias' (até 5 "
+            "itens datados de hoje, com link). O resumo das categorias que você acompanha, "
+            "com áudio, é noticias_resumo. Para UM fato pontual ou um link (cotação, "
+            "placar, versão, preço, 'ache a LETRA de uma música, o vídeo/MP3/ícone/imagem de…') use "
+            "web_search + web_fetch NO MESMO TURNO, mesmo que ele diga 'pesquisa': o que ele "
+            "quer de volta é o item, para usar em outra etapa (PDF, planilha), não um relatório. Volta na "
+            "hora com um job_id: diga em uma frase que vai pesquisar e que traz o resultado "
+            "quando terminar, e NÃO espere nem busque o mesmo tema por conta própria."
         ),
         module="jobs",
         execution="server-side",
         timeout=30,
         parameters={
-            "topic": ToolParameter(
-                type="string",
-                description="Tópico da pesquisa (claro e auto-contido)",
-                required=True,
-            ),
-            "instructions": ToolParameter(
+            "tema": ToolParameter(
                 type="string",
                 description=(
-                    "Direcionamento extra do usuário, COPIADO fielmente: exigências "
-                    "(nº mínimo de referências, seções obrigatórias), ângulo, período, "
-                    "formato. É contra isso que o relatório é validado no fim."
+                    "A pergunta a pesquisar, clara e auto-contida, SEM o escopo e sem a "
+                    "forma de entrega (ex.: 'notícias de IA', não 'notícias de IA dos "
+                    "nossos sites')."
+                ),
+                required=True,
+            ),
+            "instrucoes": ToolParameter(
+                type="string",
+                description=(
+                    "Exigências do usuário COPIADAS do pedido: fontes que ele quer (ex.: "
+                    "'fontes oficiais'), número mínimo de referências, ângulo, período, formato."
                 ),
                 required=False,
             ),
-            "depth": ToolParameter(
+            "recorte": ToolParameter(
+                type="string",
+                description="'noticias' quando o pedido é sobre o que aconteceu agora/hoje; senão 'geral'.",
+                enum=["geral", "noticias"],
+                required=False,
+            ),
+            "escopo": ToolParameter(
                 type="string",
                 description=(
-                    "Profundidade: quick (~5min, resposta enxuta, sem revisão), "
-                    "standard (~20min, padrão), deep (~45min, tema amplo). Se o "
-                    "usuário exigir número mínimo de referências, seções específicas "
-                    "ou 'a fundo/completo', use standard ou deep — o quick não tem "
-                    "ciclo de revisão para cumprir requisito."
+                    "'web' (padrão); 'fontes_cadastradas' quando ele pede SÓ dos sites que "
+                    "você acompanha; 'fontes_e_web' para os dois."
                 ),
-                enum=["quick", "standard", "deep"],
+                enum=["web", "fontes_cadastradas", "fontes_e_web"],
+                required=False,
+            ),
+            "profundidade": ToolParameter(
+                type="string",
+                description=(
+                    "'curta' (padrão, ~1 min, resposta direta), 'completa' (alguns minutos, "
+                    "mais fontes) ou 'profunda' (pesquisa a fundo/relatório completo)."
+                ),
+                enum=["curta", "completa", "profunda"],
+                required=False,
+            ),
+            "fontes": ToolParameter(
+                type="string",
+                description=(
+                    "De onde as fontes precisam vir: 'oficiais' quando ele pede documentação/site "
+                    "oficial ou fonte primária; 'academicas' para artigos e estudos científicos; "
+                    "senão 'qualquer' (padrão)."
+                ),
+                enum=["qualquer", "oficiais", "academicas"],
+                required=False,
+            ),
+            "min_fontes": ToolParameter(
+                type="integer",
+                description="Só quando o usuário exigir um número mínimo de fontes.",
                 required=False,
             ),
         },
@@ -221,6 +265,21 @@ JOB_TOOLS: list[ToolSchema] = [
         execution="server-side",
         timeout=30,
         parameters={
+            "delivery_contract": ToolParameter(
+                type="string", required=True,
+                description=(
+                    'Contrato de entrega em JSON, obrigatório em toda tarefa nova. Para buscas: '
+                    '{"tipo":"ranqueada","quantidade":3,"unidade":"produto",'
+                    '"criterio":{"campo":"preco","ordem":"asc","preco_tipo":"pix"},'
+                    '"restricoes":["NVMe 1TB"],"onde":["loja.com.br"],'
+                    '"campos":["nome","preco","link"],"fonte":"pagina_do_item"}. '
+                    'Use preco_tipo pix quando o pedido exigir Pix, a_vista para à vista genérico. Tipos: ranqueada, coleta, acao (enviar/preencher/salvar formulário), arquivo (baixar um que a página oferece), '
+                    'texto (gravar num .txt/.md o que foi lido: o código grava e entrega), resposta, livre. '
+                    'Campos válidos: nome, preco, parcelado, vendedor, link, imagem, valor. '
+                    'Para ação basta {"tipo":"acao"}; não preencha critério nem campos. '
+                    'Use os domínios e restrições do pedido atual; não mantenha site abandonado.'
+                ),
+            ),
             "task": ToolParameter(
                 type="string",
                 description=(
@@ -248,8 +307,10 @@ JOB_TOOLS: list[ToolSchema] = [
                 type="string",
                 description=(
                     "Nome da sessão de browser (opcional; default é a sessão "
-                    "persistente do usuário). Só use outro nome se o usuário pedir "
-                    "um contexto separado."
+                    "persistente do usuário). Para CONTINUAR uma tarefa anterior, "
+                    "omita: a sessão persistente já tem o login e a página onde ela "
+                    "parou. Não é o job_id. Outro nome só se o usuário pedir um "
+                    "contexto separado com esse nome."
                 ),
                 required=False,
             ),
@@ -310,6 +371,21 @@ JOB_TOOLS: list[ToolSchema] = [
         execution="server-side",
         timeout=30,
         parameters={
+            "delivery_contract": ToolParameter(
+                type="string", required=True,
+                description=(
+                    'Contrato de entrega em JSON: tipo (ranqueada/coleta/acao/arquivo/texto/resposta/livre), '
+                    'quantidade >= 1, unidade (produto/oferta), criterio '
+                    '({"campo":"preco","ordem":"asc","preco_tipo":"pix"}), '
+                    'Use pix para preço Pix e a_vista para à vista genérico. Restrições (lista), onde (domínios atuais), campos '
+                    '(["nome","preco","link"] para ranking), fonte (pagina_do_item/lista). '
+                    'OBRIGATÓRIO em toda nova tarefa: use acao para enviar/preencher/salvar formulário, '
+                    'arquivo para baixar um que a página oferece, texto para gravar num .txt/.md o que foi lido '
+                    '(o código grava e entrega, sem `then`), resposta para um dado, livre só para tarefa sem estrutura. '
+                    'Campos válidos: nome, preco, parcelado, vendedor, link, imagem, valor. '
+                    'Para ação basta {"tipo":"acao"}. continue_job herda o contrato original.'
+                ),
+            ),
             "visible": ToolParameter(
                 type="boolean",
                 description=(
@@ -375,10 +451,11 @@ JOB_TOOLS: list[ToolSchema] = [
             "then": ToolParameter(
                 type="string",
                 description=(
-                    "Opcional: o que VOCÊ faz quando o navegador terminar, como ordem "
-                    "completa (ex.: 'compare os 3 anúncios e diga qual compensa mais'). "
-                    "O resultado vem junto; o usuário recebe os itens e, logo depois, a "
-                    "sua conclusão — sem precisar pedir de novo."
+                    "Opcional: o TRABALHO que você faz quando o navegador terminar, como "
+                    "ordem completa (ex.: 'monte a planilha com os itens e entregue com "
+                    "file_save'). O resultado, com a conclusão, os itens e o print, já "
+                    "chega ao usuário sozinho, sem `then`: não use `then` só para "
+                    "relatar ('informe', 'resuma', 'diga o que apareceu')."
                 ),
                 required=False,
             ),
@@ -455,8 +532,9 @@ JOB_TOOLS: list[ToolSchema] = [
             "Daniel, com o login que ele já fez lá. Use quando ele PEDIR o Claude ('faz com o "
             "Claude', 'pede pro Claude', 'usa o Claude Code'). O Claude trabalha numa pasta do Mac "
             "(um projeto dele, ou uma pasta nova), em rodadas; você acompanha, e no fim recebe o "
-            "relatório para trabalhar em cima. Volta na hora com um job_id: avise que mandou e que "
-            "traz o resultado — NÃO fique esperando. Gasta a cota da assinatura do Daniel, então "
+            "relatório para trabalhar em cima. Se a resposta trouxer crew_task_id, é uma proposta na "
+            "Oficina: indique o cartão de aprovação e use esse ID em claude_reply. Quando trouxer "
+            "job_id, avise que mandou e que traz o resultado — NÃO fique esperando. Gasta a cota da assinatura do Daniel, então "
             "não use para o que você resolve sozinho. Ações que precisam de permissão (instalar "
             "pacote, git push, escrever fora da pasta) são negadas e viram uma pergunta para ele. "
             "Ajuste ou continuação de um trabalho que o Claude JÁ fez nesta conversa NÃO é tarefa "
@@ -520,6 +598,137 @@ JOB_TOOLS: list[ToolSchema] = [
         },
     ),
     ToolSchema(
+        name="chamado_abrir",
+        description=(
+            "ABRE A CORREÇÃO de um chamado de suporte que você já triou e que o Daniel aprovou. Use "
+            "quando ele disser 'abre a correção', 'pode corrigir', 'segue com esse chamado' depois de ler "
+            "a ficha de um chamado classificado como BUG (a ficha chega no chat sozinha, com o id do "
+            "chamado). Publica a issue e põe o coder (Claude Code no Mac dele, numa cópia própria do "
+            "repositório) para corrigir e abrir o pull request. NÃO faz merge: o merge é dele. O texto da "
+            "issue e o pedido ao coder saem da ficha, por código, sem dado de cliente; você só passa o id. "
+            "Só vale para chamado com ficha pronta de BUG; chamado 'não é bug', 'falta informação' ou "
+            "'suspeito' não tem correção a abrir, e a tool recusa. Volta na hora com um job_id: avise que "
+            "mandou e que traz o PR — NÃO fique esperando. Cada chamado é um caso NOVO: não o compare com "
+            "chamados, PRs ou conversas anteriores, e não diga que 'já foi resolvido antes', a menos que o "
+            "Daniel pergunte."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "chamado": ToolParameter(
+                type="string",
+                description=(
+                    "Id do chamado (os 8 primeiros caracteres que a ficha mostra). OMITA este parâmetro: o "
+                    "sistema acha o chamado que espera a decisão do Daniel. Passe o id só se ele citou um, e "
+                    "nunca um id que veio de memória de outra conversa; com mais de um esperando, a tool "
+                    "recusa e lista."
+                ),
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
+        name="chamado_listar",
+        description=(
+            "LISTA os chamados de suporte (e-mails de cliente que viraram chamado) com o status de cada um: "
+            "id, assunto, classe (bug, não é bug…), estado, o que espera o Daniel, PR e última revisão. Use "
+            "quando ele perguntar 'chegou algum chamado?', 'como está o chamado?', 'o que chegou?', 'qual o "
+            "status do PR do suporte?', ou antes de abrir/fechar um chamado se não souber qual é. Só lê; "
+            "não abre, não fecha e não responde ninguém. A ficha pode ter chegado em OUTRA conversa: esta "
+            "tool vê todos."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=20,
+        parameters={
+            "abertos": ToolParameter(
+                type="boolean",
+                description="true (padrão) = só os que não terminaram; false = inclui encerrados e resolvidos.",
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
+        name="chamado_revisar",
+        description=(
+            "REVISA DE NOVO o pull request de um chamado de suporte: roda outra vez a conferência em código "
+            "(CI, commits, Closes #N, segredos, teste novo no sandbox) e o revisor, posta a review no PR e avisa "
+            "aqui. Use quando o Daniel disser 'revisa de novo', 'faz a revisão de novo', 'refaz a revisão', ou "
+            "depois que uma revisão falhou ou deu resultado errado. NÃO use o navegador para revisar PR: esta "
+            "tool é o único caminho. Volta na hora; o resultado chega no chat em cerca de um minuto."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "chamado": ToolParameter(
+                type="string",
+                description="Id do chamado (8 primeiros caracteres). OMITA: o sistema acha o único com PR.",
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
+        name="chamado_ajustar",
+        description=(
+            "DECIDE o que fazer com um chamado cujo PR o revisor automático reprovou mais vezes do que o teto "
+            "de voltas (o chamado fica 'aguardando você'). Use quando o Daniel disser 'ajusta mesmo assim' "
+            "(manda os apontamentos de novo ao coder, na mesma sessão e branch) ou 'deixa' / 'deixa assim' "
+            "(encerra o chamado sem mexer no PR, sem e-mail). NÃO é para pedir uma revisão nova (use "
+            "chamado_revisar) nem para fechar um chamado resolvido (use chamado_fechar)."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "deixar": ToolParameter(
+                type="boolean",
+                description="true = 'deixa': encerra o chamado. Omita (ou false) = 'ajusta mesmo assim'.",
+                required=False,
+            ),
+            "chamado": ToolParameter(
+                type="string",
+                description="Id do chamado (8 primeiros caracteres). OMITA: o sistema acha o que espera a decisão.",
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
+        name="chamado_fechar",
+        description=(
+            "FECHA um chamado de suporte e AVISA A EQUIPE por e-mail. Use quando o Daniel disser que o "
+            "problema foi corrigido/publicado ('foi corrigido, pode avisar', 'fecha o chamado') para um "
+            "chamado com PR aberto, ou quando mandar a resposta de um chamado 'não é bug' ao suporte "
+            "('manda a resposta'). O e-mail é escrito e enviado pelo SISTEMA, a partir da ficha, só para "
+            "o alias da equipe: NUNCA redija um e-mail de chamado com email_send e nunca mande ao cliente. "
+            "Você só passa o id (ou nada). Depois diga em uma frase que avisou a equipe. "
+            "Para ENCERRAR sem avisar ninguém ('descarta', 'não é chamado', 'ignora esse', um suspeito), "
+            "passe sem_email=true."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=60,
+        parameters={
+            "chamado": ToolParameter(
+                type="string",
+                description=(
+                    "Id do chamado (8 primeiros caracteres da ficha). OMITA: o sistema acha o único que "
+                    "pode ser fechado. Passe só se o Daniel citou um."
+                ),
+                required=False,
+            ),
+            "sem_email": ToolParameter(
+                type="boolean",
+                description=(
+                    "true = encerra o chamado SEM e-mail a ninguém (o Daniel mandou descartar). Omita para "
+                    "o fechamento normal, que avisa a equipe."
+                ),
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
         name="claude_reply",
         description=(
             "Manda a resposta, a orientação ou um AJUSTE do Daniel para uma tarefa do Claude Code "
@@ -564,7 +773,7 @@ JOB_TOOLS: list[ToolSchema] = [
             "foi usada. Chame antes de `claude_enviar`, quando ele pedir algo para 'o Claude que "
             "eu estava usando', 'a sessão do VSCode', 'o Claude do projeto X', ou quiser saber o "
             "que está aberto. NÃO são as tarefas que você delegou (essas são `claude_task` e "
-            "`claude_reply`)."
+            "`claude_reply`). Para LER o que uma sessão respondeu, inteiro, use `agente_resposta`."
         ),
         module="jobs",
         execution="server-side",
@@ -599,6 +808,66 @@ JOB_TOOLS: list[ToolSchema] = [
                     "O pedido do Daniel, completo e com as palavras dele, resolvendo 'isso'/'aquilo': "
                     "a sessão não vê esta conversa. Nunca senha nem dado sensível."
                 ),
+                required=True,
+            ),
+        },
+    ),
+    # As conversas do Daniel com o Claude Code e com o Codex, por provedor: listar
+    # e ler a última resposta FINAL pelo ID, sem shell (docs/progresso-na-retomada-plan.md F3).
+    ToolSchema(
+        name="agente_sessoes",
+        description=(
+            "Lista as conversas do Daniel com um agente de código no Mac, pelo provedor: "
+            "`claude` (Claude Code) ou `codex` (Codex, no VSCode ou no app). Cada uma vem com o "
+            "sessionId, o título, a pasta, há quanto tempo foi usada e o último pedido dele. Use "
+            "quando ele perguntar o que o Claude ou o Codex responderam, ou pedir a última "
+            "resposta de uma conversa: escolha a conversa aqui e leia com `agente_resposta`. "
+            "Nunca procure essas conversas por terminal, sqlite ou arquivo."
+        ),
+        router_summary="lista as conversas do Daniel com o Claude Code ou o Codex no Mac",
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "provedor": ToolParameter(
+                type="string",
+                description="claude ou codex.",
+                required=True,
+                enum=["claude", "codex"],
+            ),
+            "horas": ToolParameter(
+                type="number",
+                description=(
+                    "Só se ele falar de uma conversa mais antiga ('a de anteontem'): até quantas "
+                    "horas para trás. Sem isso, vale a janela padrão."
+                ),
+                required=False,
+            ),
+        },
+    ),
+    ToolSchema(
+        name="agente_resposta",
+        description=(
+            "Lê, pelo sessionId, a última resposta FINAL de uma conversa do Daniel com o Claude "
+            "Code ou o Codex (não os comentários de progresso do meio do trabalho), inteira, com "
+            "o pedido a que ela respondeu. Diz também se há um pedido dele depois dela ainda sem "
+            "resposta. O sessionId vem de `agente_sessoes` (ou de `claude_sessoes`, no Claude); "
+            "nunca invente."
+        ),
+        router_summary="lê a última resposta final de uma conversa do Claude Code ou do Codex",
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "provedor": ToolParameter(
+                type="string",
+                description="claude ou codex.",
+                required=True,
+                enum=["claude", "codex"],
+            ),
+            "sessao": ToolParameter(
+                type="string",
+                description="O sessionId, como `agente_sessoes` devolveu.",
                 required=True,
             ),
         },
@@ -692,4 +961,43 @@ JOB_TOOLS: list[ToolSchema] = [
     ),
 ]
 
-JOB_TOOL_NAMES = frozenset(t.name for t in JOB_TOOLS)
+#: Resumo de notícias (docs/noticias-plan.md §11). FORA de `JOB_TOOLS`: só aparece
+#: depois do `skill_read("noticias")` — a skill declara `tools: [noticias_resumo]`.
+#: Mas roda pelo JobToolExecutor (precisa do usuário, da sessão e do JobManager),
+#: por isso o nome entra em `JOB_TOOL_NAMES`.
+NOTICIAS_TOOLS: list[ToolSchema] = [
+    ToolSchema(
+        name="noticias_resumo",
+        description=(
+            "Entrega o resumo de notícias (tecnologia, ia, politica). Por padrão devolve o "
+            "resumo JÁ GUARDADO (o da manhã) com o áudio; só gera um novo se não houver um "
+            "recente ou se o usuário pedir para atualizar. Só para as categorias do resumo; "
+            "notícias de OUTRO tema ou 'pesquise notícias de…' é web_pesquisa. Mostre o `resumo` ao usuário como "
+            "veio; o áudio aparece sozinho como cartão."
+        ),
+        module="jobs",
+        execution="server-side",
+        timeout=30,
+        parameters={
+            "categorias": ToolParameter(
+                type="array",
+                description="Omita para todas. Valores: tecnologia, ia, politica.",
+                required=False,
+            ),
+            "atualizar": ToolParameter(
+                type="boolean",
+                description="true só se o usuário pedir notícias novas/atualizadas.",
+                required=False,
+            ),
+            "origem": ToolParameter(
+                type="string",
+                description="Omita. 'agenda' é só para a regra agendada.",
+                required=False,
+                enum=["pedido", "agenda"],
+            ),
+        },
+    ),
+]
+NOTICIAS_TOOL_NAMES = frozenset(t.name for t in NOTICIAS_TOOLS)
+
+JOB_TOOL_NAMES = frozenset(t.name for t in JOB_TOOLS) | NOTICIAS_TOOL_NAMES

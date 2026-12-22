@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+if [[ ${1:-} != --embed-only ]]; then
+  env -u NEO_DESKTOP_DEV -u VITE_NEO_DESKTOP_DEV node_modules/.bin/tauri build --bundles app "$@"
+fi
+
+release_dir="src-tauri/target/release"
+bundle_dir="${CARGO_TARGET_DIR:-src-tauri/target}/release/bundle/macos"
+app="$bundle_dir/Neo Desktop.app"
+test -x "$app/Contents/MacOS/neo-desktop"
+
+# Os serviços nativos procuram esses executáveis ao lado do binário principal.
+for helper in NeoNotchHost NeoNotificationHost NeoImageScan; do
+  test -x "$release_dir/$helper"
+  install -m 755 "$release_dir/$helper" "$app/Contents/MacOS/$helper"
+done
+
+# Revalidar o bundle local preservando as assinaturas dos helpers.
+codesign --force --sign - --preserve-metadata=identifier,entitlements "$app"
+codesign --verify --strict "$app"

@@ -21,7 +21,7 @@ WHATSAPP_MESSAGING_TOOLS: list[ToolSchema] = [
             "recipient": ToolParameter(
                 type="string",
                 description=(
-                    "Destinatário: JID completo (ex: 5511988217222@c.us), número "
+                    "Destinatário: JID completo (ex: 5511990000001@c.us), número "
                     "com código do país, ou apelido do contato. Se omitido, usa o "
                     "contato resolvido na missão atual."
                 ),

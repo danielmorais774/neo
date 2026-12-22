@@ -8,9 +8,10 @@ entao caia no fallback -- lento e repetido. Pior no cenario WSL/portproxy, onde 
 porta aceita TCP mas o backend esta morto (o /tts trava ate o read timeout).
 
 Solucao: um poller em BACKGROUND pinga o /health de cada engine num intervalo curto
-e mantem um estado up/down/unknown por engine nesta tabela (em RAM, construida no
-start). O caminho de request LE a tabela em O(1): se o engine esta DOWN, vai direto
-pro fallback (0ms, sem esperar timeout); se UP, usa o local. Resultados de requests
+e mantem um estado up/down/unknown por engine nesta tabela (em RAM). A 1a varredura
+acontece ANTES de o servico aceitar requests (`prime`), entao a tabela ja nasce
+pronta. O caminho de request LE a tabela em O(1) e so tenta engine UP: o que nao
+esta disponivel e pulado em 0ms, sem esperar timeout. Resultados de requests
 reais tambem realimentam a tabela na hora (sinal forte, sincrono), entao a deteccao
 de uma queda e imediata quando ha trafego, e o poller cobre os periodos ociosos.
 
@@ -18,7 +19,8 @@ Uso (no neo_voice_server):
 
     from engine_monitor import EngineHealthMonitor, EngineState, UP, DOWN, UNKNOWN
     monitor = EngineHealthMonitor(http_client, [EngineState("stt", url, "stt", ...)], ...)
-    monitor.start()                     # dispara o poller (num startup async)
+    await monitor.prime()               # 1a varredura (no startup, antes do 1o request)
+    monitor.start()                     # dispara o poller
     if monitor.should_try("stt"): ...   # leitura O(1) no caminho de request
     monitor.record_request("stt", ok)   # realimenta com o resultado real
 """
@@ -56,6 +58,14 @@ class EngineState:
     latency_ms: Optional[float] = None
     last_error: Optional[str] = None
     body: Optional[dict] = None   # ultimo /health bem-sucedido (passthrough p/ o painel)
+
+    @property
+    def health_url(self) -> str:
+        """Engine WebSocket expoe o /health por HTTP na mesma porta."""
+        base = self.url.rstrip("/")
+        if base.startswith(("ws://", "wss://")):
+            base = "http" + base[2:]
+        return f"{base}/health"
 
     def as_dict(self) -> dict:
         now = time.time()
@@ -98,6 +108,7 @@ class EngineHealthMonitor:
         # Um request real que falha marca down na hora, sem esperar o threshold.
         self.fail_threshold = max(1, fail_threshold)
         self._task: Optional[asyncio.Task] = None
+        self._primed = False
 
     # ---- leitura O(1) pelo caminho de request ------------------------------
     def status(self, name: str) -> str:
@@ -110,10 +121,16 @@ class EngineHealthMonitor:
     def is_down(self, name: str) -> bool:
         return self.status(name) == DOWN
 
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
     def should_try(self, name: str) -> bool:
-        """True se vale tentar o primario. So pula quando SABEMOS que esta DOWN --
-        um engine 'unknown' (nunca sondado, ou monitor desligado) nunca e pulado
-        injustamente: melhor tentar e cair no fallback do que negar um engine vivo."""
+        """True se vale mandar o request p/ este engine. Com o monitor rodando, so
+        engine UP (disponivel confirmado) recebe trafego. Com o monitor desligado
+        nao ha tabela: tenta tudo que nao falhou, senao nada seria tentado."""
+        if self.running:
+            return self.status(name) == UP
         return self.status(name) != DOWN
 
     def get(self, name: str) -> Optional[EngineState]:
@@ -141,9 +158,10 @@ class EngineHealthMonitor:
             # str() de um ReadTimeout/ConnectTimeout costuma vir vazio -> usa o nome
             # da excecao p/ o painel/health nao mostrarem erro em branco.
             e.last_error = (str(err) or type(err).__name__) if err else "inalcancavel"
-            # request real que falhou (hard) marca down imediatamente; o poller
-            # respeita o fail_threshold p/ nao flapar num blip transitorio.
-            if hard or e.consecutive_fails >= self.fail_threshold:
+            # request real que falhou (hard) marca down imediatamente, e quem nunca
+            # respondeu tambem. O fail_threshold so protege um engine que ja estava
+            # UP de flapar num blip transitorio.
+            if hard or e.status == UNKNOWN or e.consecutive_fails >= self.fail_threshold:
                 e.status = DOWN
         if e.status != prev:
             e.last_change_ts = now
@@ -164,7 +182,7 @@ class EngineHealthMonitor:
         t0 = time.time()
         try:
             r = await self._client.get(
-                f"{e.url}/health",
+                e.health_url,
                 headers=self._headers_fn(),
                 timeout=httpx.Timeout(self.probe_timeout),
             )
@@ -191,7 +209,8 @@ class EngineHealthMonitor:
     async def run(self):
         log.info("monitor de engines iniciado (%d engines, intervalo %.1fs, probe %.1fs, threshold %d)",
                  len(self._engines), self.interval, self.probe_timeout, self.fail_threshold)
-        await self._sweep()  # 1a varredura ja no boot -> tabela pronta em ~probe_timeout
+        if not self._primed:
+            await self.prime()
         while True:
             try:
                 await asyncio.sleep(self.interval)
@@ -205,6 +224,11 @@ class EngineHealthMonitor:
                 except asyncio.CancelledError:
                     break
         log.info("monitor de engines parado")
+
+    async def prime(self):
+        """1a varredura, aguardada: no maximo ~probe_timeout."""
+        await self._sweep()
+        self._primed = True
 
     def start(self) -> Optional[asyncio.Task]:
         if self._task is None or self._task.done():

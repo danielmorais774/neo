@@ -1,5 +1,25 @@
-:root,
-[data-theme='default'] {
+:root {
+  --bg-primary: #0a0e1a;
+  --bg-secondary: #111827;
+  --bg-tertiary: #1e293b;
+  --bg-chat: var(--bg-primary);
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-secondary: #06b6d4;
+  --accent-text: color-mix(in srgb, var(--accent) 64%, white);
+  --accent-contrast: #101523;
+  --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-secondary));
+  --text-primary: #e6edf3;
+  --text-secondary: #7d8590;
+  --border-color: rgba(59, 130, 246, 0.12);
+  --user-bubble: linear-gradient(135deg, #06b6d4, #0891b2);
+  --user-bubble-text: white;
+  --assistant-bubble: rgba(25, 33, 52, 0.85);
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+  --error-text: color-mix(in srgb, var(--error) 50%, white);
+  --code-bg: rgba(0, 0, 0, 0.3);
   --app-bg: #0a0e1a;
   --app-border: rgba(59, 130, 246, 0.15);
   --app-glass-overlay: rgba(15, 20, 35, 0.45);
@@ -22,6 +42,532 @@
   --modal-border: rgba(59, 130, 246, 0.2);
   --modal-shadow: 0 24px 70px rgba(0, 0, 0, 0.58);
   --modal-blur: 0px;
+  --orb-bg: radial-gradient(circle, rgba(59, 130, 246, 0.8) 0%, rgba(37, 99, 235, 0.4) 50%, transparent 75%);
+}
+
+:root:not([data-theme]),
+[data-theme='mint'],
+.theme-preview-mint {
+  --bg-primary: #1b1b1d;
+  --bg-secondary: #202022;
+  --bg-tertiary: #303034;
+  --accent: #a2bda6;
+  --accent-hover: #b7cdb9;
+  --accent-secondary: #829f89;
+  --accent-text: var(--accent);
+  --accent-contrast: #1b241d;
+  --text-primary: #e4e4e7;
+  --text-secondary: #a7a7af;
+  --border-color: #353539;
+  --user-bubble: var(--selected-bg);
+  --user-bubble-text: var(--text-primary);
+  --assistant-bubble: var(--surface-1);
+  --success: #8bb698;
+  --app-bg: var(--bg-primary);
+  --app-border: var(--border-color);
+  --app-glass-overlay: transparent;
+  --app-glass-blur: 0px;
+  --surface-1: #28282b;
+  --surface-2: var(--bg-tertiary);
+  --surface-border: var(--border-color);
+  --accent-border: #45594a;
+  --accent-border-strong: #74917b;
+  --selected-bg: #2b382f;
+  --control-bg: var(--surface-1);
+  --control-bg-hover: var(--surface-2);
+  --window-titlebar-bg: #171719;
+  --window-titlebar-border: var(--border-color);
+  --window-titlebar-text: var(--text-secondary);
+  --modal-bg: #242426;
+  --sessions-bg: var(--bg-secondary);
+  --columns-bg: var(--sessions-bg);
+  --modal-border: var(--border-color);
+}
+
+:root[data-desktop-profile='dev'][data-theme] {
+  --accent: #8fbaff;
+  --accent-hover: #b3d0ff;
+  --accent-secondary: #5c94e0;
+  --accent-text: var(--accent);
+  --accent-contrast: #142337;
+  --accent-border: #365379;
+  --accent-border-strong: #648dc6;
+  --selected-bg: #263c58;
+}
+
+:is(:root:not([data-theme]), [data-theme='mint']) .bg-orbs,
+[data-theme='mint'] .qh-bg-glow {
+  display: none;
+}
+
+[data-theme='mint'] :is(.qh-root, .live-overlay) {
+  background: var(--app-bg);
+  border-color: var(--surface-border);
+}
+
+[data-theme='mint'] :is(.input-container, .input-wrapper, .glass-select-trigger, .chv-input-pill),
+[data-theme='mint'] .message.assistant .message-text {
+  border-color: var(--surface-border);
+}
+
+[data-theme='mint'] :is(.input-wrapper, .chv-input-pill):focus-within,
+[data-theme='mint'] .glass-select.open .glass-select-trigger {
+  border-color: var(--accent-border-strong);
+  box-shadow: none;
+}
+
+[data-theme='mint'] :is(.message.user .message-avatar, .message.assistant .message-avatar, .btn-send, .chv-send) {
+  background: var(--selected-bg);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+[data-theme-surface='viewer'],
+[data-theme-surface='viewer'] body {
+  background: var(--sessions-bg);
+}
+
+:is([data-theme-surface='overlay'], [data-theme-surface='main']:is([data-theme='glassmorphism'], [data-theme='glassdark'])),
+:is([data-theme-surface='overlay'], [data-theme-surface='main']:is([data-theme='glassmorphism'], [data-theme='glassdark'])) body {
+  background: transparent;
+}
+
+/* ============================================================================
+   ZEN THEME — o "default" recolorido com a paleta do tema Zen da ilha da notch
+   (NeoNotchHost.swift, IslandTheme.zen): menta #10f5a0, ciano #06b6d4,
+   casca #03090a, preenchimentos suaves de menta e tinta #022c22.
+   Mantém a mesma geometria opaca, os cantos retos e o blur do Default; só a
+   cor muda. Onde o CSS antigo tem azul fixo, há um override escopado abaixo.
+   ============================================================================ */
+
+[data-theme='zen'] {
+  /* Receitas da ilha, reaproveitadas pelas regras abaixo. */
+  --zen-mint: #10f5a0;
+  --zen-cyan: #06b6d4;
+  --zen-ink: #022c22;
+  --zen-soft: rgba(16, 245, 160, 0.13); /* accentSoft */
+  --zen-faint: rgba(16, 245, 160, 0.055); /* cardBg */
+  --zen-border: rgba(16, 245, 160, 0.18); /* cardBorder */
+
+  /* Base palette (index.css :root overrides) */
+  --bg-primary: #03090a;
+  --bg-secondary: #061012;
+  --bg-tertiary: #0a1817;
+  --bg-chat: #03090a;
+  --accent: var(--zen-mint);
+  --accent-hover: var(--zen-cyan); /* o segundo acento do Zen */
+  --accent-secondary: var(--zen-cyan);
+  --accent-contrast: var(--zen-ink);
+  --text-primary: #e6edf3;
+  /* Texto corrido em branco/cinza: o verde fica só nos acentos e estados. */
+  --text-secondary: rgba(230, 237, 243, 0.62);
+  --border-color: rgba(16, 245, 160, 0.12);
+  --user-bubble: linear-gradient(135deg, var(--zen-mint), var(--zen-cyan));
+  --user-bubble-text: var(--zen-ink);
+  /* casca + 5,5% de menta = o cardBg da ilha, opaco para o texto do chat. */
+  --assistant-bubble: #041612;
+  --success: var(--zen-mint);
+  --code-bg: rgba(0, 0, 0, 0.3);
+
+  /* Themed surface tokens (themes.css) — mesma geometria do Default. */
+  --app-bg: #03090a;
+  --app-border: var(--zen-border);
+  --app-glass-overlay: rgba(3, 9, 10, 0.45);
+  --app-glass-blur: 8px;
+  --app-radius: 0px;
+  --surface-1: rgba(6, 18, 17, 0.8);
+  --surface-2: rgba(10, 36, 32, 0.8);
+  --surface-border: var(--zen-border);
+  --accent-border: rgba(16, 245, 160, 0.3);
+  --accent-border-strong: rgba(16, 245, 160, 0.45);
+  --selected-bg: var(--zen-soft);
+  --control-bg: var(--zen-faint);
+  --control-bg-hover: var(--zen-soft);
+  --window-titlebar-bg: rgba(3, 9, 10, 0.86);
+  --window-titlebar-border: rgba(16, 245, 160, 0.12);
+  --window-titlebar-text: rgba(230, 237, 243, 0.78);
+  --modal-bg: rgba(6, 16, 18, 0.96);
+  --sessions-bg: #03090a;
+  --modal-border: var(--zen-border);
+  --modal-shadow: 0 24px 70px rgba(0, 0, 0, 0.58), 0 0 34px rgba(16, 245, 160, 0.08);
+  --modal-blur: 0px;
+}
+
+/* Moldura, orbs e cabeçalho */
+[data-theme='zen'] .app {
+  border-color: var(--app-border);
+}
+
+[data-theme='zen'] .orb {
+  background: radial-gradient(circle, rgba(16, 245, 160, 0.7) 0%, rgba(6, 182, 212, 0.35) 50%, transparent 75%);
+}
+
+[data-theme='zen'] .message.user .message-avatar {
+  background: linear-gradient(135deg, var(--zen-mint), var(--zen-cyan));
+}
+
+[data-theme='zen'] .message.assistant .message-avatar {
+  background: linear-gradient(135deg, var(--zen-cyan), var(--zen-mint));
+}
+
+[data-theme='zen'] .message.user .message-avatar,
+[data-theme='zen'] .message.assistant .message-avatar,
+[data-theme='zen'] .avatar-letter {
+  color: var(--zen-ink);
+}
+
+/* Botões do topo e abas */
+[data-theme='zen'] .btn-new-chat-header,
+[data-theme='zen'] .btn-new-chat-top,
+[data-theme='zen'] .device-action,
+[data-theme='zen'] .pairing-fields button {
+  background: var(--zen-faint);
+  border-color: rgba(16, 245, 160, 0.22);
+  color: var(--text-primary);
+}
+
+[data-theme='zen'] .btn-new-chat-header:hover,
+[data-theme='zen'] .btn-new-chat-top:hover:not(:disabled),
+[data-theme='zen'] .pairing-fields button:hover {
+  background: var(--zen-soft);
+  border-color: rgba(16, 245, 160, 0.4);
+  color: var(--text-primary);
+}
+
+[data-theme='zen'] .tab-btn {
+  color: rgba(230, 237, 243, 0.55);
+}
+
+[data-theme='zen'] .tab-btn:hover {
+  background: rgba(16, 245, 160, 0.08);
+  color: rgba(230, 237, 243, 0.85);
+}
+
+[data-theme='zen'] .tab-btn.active {
+  background: var(--zen-soft);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+
+/* Composer */
+[data-theme='zen'] .input-container {
+  background: rgba(3, 9, 10, 0.6);
+  border-top-color: rgba(16, 245, 160, 0.08);
+}
+
+[data-theme='zen'] .input-wrapper,
+[data-theme='zen'] .attachment-chip,
+[data-theme='zen'] .live-bar {
+  background: var(--surface-1);
+  border-color: var(--surface-border);
+}
+
+[data-theme='zen'] .input-wrapper:focus-within {
+  border-color: rgba(16, 245, 160, 0.4);
+  box-shadow: 0 0 0 1px rgba(16, 245, 160, 0.15), 0 0 20px rgba(16, 245, 160, 0.05);
+}
+
+[data-theme='zen'] .suggestions button {
+  background: rgba(16, 245, 160, 0.08);
+  border-color: rgba(16, 245, 160, 0.15);
+}
+
+[data-theme='zen'] .suggestions button:hover {
+  background: rgba(16, 245, 160, 0.15);
+  border-color: rgba(16, 245, 160, 0.3);
+}
+
+[data-theme='zen'] .btn-send {
+  background: var(--user-bubble);
+  color: var(--zen-ink);
+}
+
+[data-theme='zen'] .btn-send:hover:not(:disabled) {
+  box-shadow: 0 0 16px rgba(16, 245, 160, 0.35);
+}
+
+[data-theme='zen'] .chat-mode-select,
+[data-theme='zen'] .model-select {
+  background-color: rgba(6, 18, 17, 0.6);
+  border-color: rgba(16, 245, 160, 0.12);
+}
+
+[data-theme='zen'] .chat-mode-select:hover,
+[data-theme='zen'] .model-select:hover {
+  background-color: rgba(10, 36, 32, 0.8);
+  border-color: rgba(16, 245, 160, 0.25);
+}
+
+[data-theme='zen'] .chat-mode-select:focus,
+[data-theme='zen'] .model-select:focus {
+  border-color: rgba(16, 245, 160, 0.4);
+}
+
+[data-theme='zen'] .chat-mode-select option,
+[data-theme='zen'] .model-select option {
+  background: #061412;
+}
+
+[data-theme='zen'] .glass-select-trigger {
+  border-color: rgba(16, 245, 160, 0.14);
+}
+
+[data-theme='zen'] .glass-select-trigger:hover:not(:disabled) {
+  border-color: rgba(16, 245, 160, 0.26);
+}
+
+[data-theme='zen'] .glass-select.open .glass-select-trigger {
+  border-color: rgba(16, 245, 160, 0.42);
+  box-shadow: 0 0 0 1px rgba(16, 245, 160, 0.12), 0 0 22px rgba(16, 245, 160, 0.08);
+}
+
+[data-theme='zen'] .glass-select-menu {
+  border-color: rgba(16, 245, 160, 0.18);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(16, 245, 160, 0.06);
+}
+
+[data-theme='zen'] .glass-select-option:hover {
+  background: rgba(16, 245, 160, 0.12);
+}
+
+[data-theme='zen'] .glass-select-option.selected {
+  background: var(--zen-soft);
+}
+
+/* Bolhas e conteúdo das mensagens */
+[data-theme='zen'] .message.user .message-text {
+  background: var(--user-bubble);
+  color: var(--zen-ink);
+}
+
+[data-theme='zen'] .message.user .message-text a,
+[data-theme='zen'] .message.user .message-text blockquote {
+  color: var(--zen-ink);
+}
+
+[data-theme='zen'] .message.user .message-text blockquote {
+  border-left-color: rgba(2, 44, 34, 0.4);
+  background: rgba(2, 44, 34, 0.08);
+}
+
+[data-theme='zen'] .message.assistant .message-text {
+  background: var(--assistant-bubble);
+  border-color: var(--surface-border);
+}
+
+[data-theme='zen'] .message-text hr {
+  border-top-color: rgba(16, 245, 160, 0.15);
+}
+
+[data-theme='zen'] .message-text blockquote {
+  border-left-color: rgba(16, 245, 160, 0.5);
+  background: rgba(16, 245, 160, 0.05);
+}
+
+[data-theme='zen'] .message-details-button {
+  background: rgba(16, 245, 160, 0.08);
+  border-color: rgba(16, 245, 160, 0.15);
+}
+
+[data-theme='zen'] .message-details-button:hover {
+  background: rgba(16, 245, 160, 0.16);
+}
+
+[data-theme='zen'] .message-details-panel,
+[data-theme='zen'] .command-box {
+  background: rgba(6, 16, 18, 0.9);
+  border-color: rgba(16, 245, 160, 0.12);
+}
+
+[data-theme='zen'] .thinking-indicator,
+[data-theme='zen'] .step-content,
+[data-theme='zen'] .plan-content,
+[data-theme='zen'] .mission-message {
+  background: rgba(6, 18, 17, 0.7);
+  border-color: rgba(16, 245, 160, 0.1);
+}
+
+[data-theme='zen'] .step-status-badge.running {
+  background: rgba(16, 245, 160, 0.2);
+}
+
+[data-theme='zen'] .step-status-badge.success {
+  background: var(--zen-faint);
+}
+
+[data-theme='zen'] .step-command {
+  border-color: rgba(16, 245, 160, 0.08);
+}
+
+[data-theme='zen'] .step-output {
+  background: var(--zen-faint);
+  border-color: var(--zen-border);
+}
+
+[data-theme='zen'] .command-header,
+[data-theme='zen'] .command-actions {
+  border-color: rgba(16, 245, 160, 0.08);
+}
+
+[data-theme='zen'] .command-explanation {
+  background: rgba(16, 245, 160, 0.04);
+  border-bottom-color: rgba(16, 245, 160, 0.06);
+}
+
+[data-theme='zen'] .command-auto-reason {
+  background: var(--zen-faint);
+  border-bottom-color: var(--zen-border);
+}
+
+[data-theme='zen'] .command-code {
+  color: var(--accent);
+}
+
+[data-theme='zen'] .command-output {
+  border-top-color: rgba(16, 245, 160, 0.06);
+}
+
+[data-theme='zen'] .btn-approve-inline {
+  color: var(--zen-ink);
+}
+
+[data-theme='zen'] .btn-approve-inline:hover {
+  background: var(--zen-cyan);
+  color: var(--zen-ink);
+  box-shadow: 0 4px 12px rgba(6, 182, 212, 0.25);
+}
+
+[data-theme='zen'] .btn-reject-inline {
+  border-color: var(--accent-border) !important;
+}
+
+[data-theme='zen'] .iteration-badge {
+  background: var(--zen-soft);
+  border-color: rgba(16, 245, 160, 0.15);
+  color: var(--text-primary);
+}
+
+/* Indicadores e progresso */
+[data-theme='zen'] .spinner {
+  border-color: rgba(16, 245, 160, 0.2);
+  border-top-color: var(--accent);
+}
+
+[data-theme='zen'] .attachment-spinner {
+  border-color: rgba(16, 245, 160, 0.25);
+  border-top-color: rgba(16, 245, 160, 0.9);
+}
+
+[data-theme='zen'] .typing-indicator span {
+  background: rgba(16, 245, 160, 0.5);
+}
+
+[data-theme='zen'] .live-bar .live-dot,
+[data-theme='zen'] .live-bar.live-listening .live-dot,
+[data-theme='zen'] .live-bar.live-speaking .live-dot,
+[data-theme='zen'] .live-bar .live-meter-fill,
+[data-theme='zen'] .claude-bar .claude-dot,
+[data-theme='zen'] .claude-bar.claude-bar-done .claude-dot,
+[data-theme='zen'] .claude-anexo-dot {
+  background: var(--accent);
+}
+
+[data-theme='zen'] .agent-progress {
+  background: rgba(6, 16, 18, 0.6);
+  border-bottom-color: rgba(16, 245, 160, 0.1);
+}
+
+[data-theme='zen'] .progress-bar-container {
+  background: rgba(16, 245, 160, 0.1);
+}
+
+[data-theme='zen'] .progress-bar {
+  background: linear-gradient(90deg, var(--zen-mint), var(--zen-cyan));
+}
+
+[data-theme='zen'] .claude-line .round {
+  color: rgba(230, 237, 243, 0.7);
+}
+
+[data-theme='zen'] .claude-line .end {
+  color: rgba(230, 237, 243, 0.85);
+}
+
+[data-theme='zen'] .claude-anexo {
+  border-color: var(--surface-border);
+}
+
+[data-theme='zen'] .claude-anexo:hover {
+  border-color: var(--accent-border);
+}
+
+[data-theme='zen'] .claude-anexo:focus-visible {
+  outline-color: var(--accent);
+}
+
+/* Aba Dispositivos */
+[data-theme='zen'] .devices-state,
+[data-theme='zen'] .device-meta,
+[data-theme='zen'] .device-time {
+  color: rgba(230, 237, 243, 0.58);
+}
+
+[data-theme='zen'] .device-card {
+  background: var(--zen-faint);
+  border-color: rgba(16, 245, 160, 0.12);
+}
+
+[data-theme='zen'] .device-card:hover {
+  background: rgba(16, 245, 160, 0.1);
+  border-color: rgba(16, 245, 160, 0.25);
+}
+
+[data-theme='zen'] .device-card.current {
+  background: var(--zen-soft);
+  border-color: var(--accent-border-strong);
+}
+
+[data-theme='zen'] .device-icon {
+  background: var(--zen-soft);
+  color: var(--accent);
+}
+
+[data-theme='zen'] .device-type {
+  color: var(--text-primary);
+}
+
+[data-theme='zen'] .device-badge,
+[data-theme='zen'] .device-badge-control {
+  background: var(--zen-faint);
+  border-color: var(--zen-border);
+  color: var(--text-primary);
+}
+
+[data-theme='zen'] .device-badge-control {
+  background: var(--zen-soft);
+  border-color: var(--accent-border-strong);
+}
+
+[data-theme='zen'] .device-name {
+  border-bottom-color: rgba(16, 245, 160, 0.35);
+}
+
+[data-theme='zen'] .device-name:hover {
+  color: #f0f6fa;
+}
+
+[data-theme='zen'] .device-name-input:focus,
+[data-theme='zen'] .pairing-input:focus {
+  border-color: rgba(16, 245, 160, 0.6);
+}
+
+/* Scrollbar */
+[data-theme='zen'] ::-webkit-scrollbar-thumb {
+  background: rgba(16, 245, 160, 0.15);
+}
+
+[data-theme='zen'] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 245, 160, 0.3);
 }
 
 [data-theme='glassmorphism'] {
@@ -52,31 +598,12 @@
   --modal-blur: 24px;
 }
 
-[data-theme='glassmorphism'],
-[data-theme='glassmorphism'] body,
-[data-theme='glassmorphism'] #root {
-  background: transparent;
-}
-
-.app {
-  background: var(--app-bg);
-  border-color: var(--app-border);
-  border-radius: var(--app-radius);
-}
-
 [data-theme='glassmorphism'] .app {
   border-color: transparent;
   box-shadow: inset 0 0 0 1px var(--app-border);
 }
 
-.app::after {
-  background: var(--app-glass-overlay);
-  backdrop-filter: blur(var(--app-glass-blur));
-  -webkit-backdrop-filter: blur(var(--app-glass-blur));
-}
-
 [data-theme='glassmorphism'] .window-titlebar,
-[data-theme='glassmorphism'] .titlebar,
 [data-theme='glassmorphism'] .input-container,
 [data-theme='glassmorphism'] .agent-progress {
   background: rgba(10, 14, 26, 0.24);
@@ -129,6 +656,10 @@
   --text-secondary: rgba(255, 255, 255, 0.5);
   --accent: #ff2d3d;
   --accent-hover: #ff5563;
+  --accent-secondary: var(--accent-hover);
+  --accent-contrast: var(--gd-red-ink);
+  --user-bubble: var(--selected-bg);
+  --user-bubble-text: var(--text-primary);
 
   /* Themed surface tokens (themes.css) */
   --app-bg: rgba(10, 8, 10, 0.6);
@@ -166,12 +697,6 @@
   --gd-hair: 1px solid rgba(255, 30, 45, 0.14);
   --gd-blur: blur(24px) saturate(140%);
   --gd-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Menlo', 'Consolas', monospace;
-}
-
-[data-theme='glassdark'],
-[data-theme='glassdark'] body,
-[data-theme='glassdark'] #root {
-  background: transparent;
 }
 
 /* Window frame — angular, red rim + outer bloom */
@@ -224,7 +749,6 @@
 
 /* Chromed frames — titlebar, tab bar, composer, agent progress */
 [data-theme='glassdark'] .window-titlebar,
-[data-theme='glassdark'] .titlebar,
 [data-theme='glassdark'] .input-container,
 [data-theme='glassdark'] .agent-progress {
   background: rgba(9, 6, 8, 0.28);
@@ -270,42 +794,6 @@
   text-transform: uppercase;
   letter-spacing: 0.22em;
   font-weight: 700;
-}
-
-[data-theme='glassdark'] .titlebar {
-  border-bottom-color: rgba(255, 20, 40, 0.12);
-}
-
-[data-theme='glassdark'] .header-name {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-/* Status readout — mono, uppercase, red (link online) */
-[data-theme='glassdark'] .header-status {
-  font-family: var(--gd-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 700;
-  font-size: 10px;
-}
-
-[data-theme='glassdark'] .header-status.connected {
-  color: var(--gd-red);
-}
-
-[data-theme='glassdark'] .header-status.connected .status-indicator {
-  background: var(--gd-red);
-  box-shadow: 0 0 8px var(--gd-red);
-}
-
-/* Header avatar — squared, red rim, red glyph */
-[data-theme='glassdark'] .header-avatar {
-  border-radius: 4px;
-  background: rgba(255, 20, 40, 0.08);
-  border: 1px solid rgba(255, 30, 45, 0.4);
-  box-shadow: 0 0 16px rgba(255, 20, 40, 0.15);
-  color: var(--gd-red);
 }
 
 /* Frosted surfaces — cards, bubbles, agent panels, dropdowns (angular) */
@@ -524,12 +1012,9 @@
 }
 
 /* Devices tab muted text */
-[data-theme='glassdark'] .device-model,
 [data-theme='glassdark'] .device-meta,
 [data-theme='glassdark'] .device-time,
-[data-theme='glassdark'] .devices-loading,
-[data-theme='glassdark'] .devices-empty,
-[data-theme='glassdark'] .devices-empty p {
+[data-theme='glassdark'] .devices-state {
   color: rgba(255, 255, 255, 0.5);
 }
 
@@ -555,6 +1040,7 @@
   --bg-tertiary: #303030;
   --bg-chat: #212121;
   --accent: #b4b4b4;
+  --accent-secondary: var(--accent-hover);
   --accent-hover: #d4d4d4;
   --text-primary: #ececec;
   --text-secondary: #9b9b9b;
@@ -602,12 +1088,6 @@
   -webkit-backdrop-filter: none;
 }
 
-/* Header / titlebar chrome */
-[data-theme='minimal'] .titlebar {
-  border-bottom-color: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme='minimal'] .header-avatar,
 [data-theme='minimal'] .message.user .message-avatar,
 [data-theme='minimal'] .message.assistant .message-avatar {
   background: #4a4a4a;
@@ -822,12 +1302,9 @@
   color: #d4d4d4;
 }
 
-[data-theme='minimal'] .device-model,
 [data-theme='minimal'] .device-meta,
 [data-theme='minimal'] .device-time,
-[data-theme='minimal'] .devices-loading,
-[data-theme='minimal'] .devices-empty,
-[data-theme='minimal'] .devices-empty p {
+[data-theme='minimal'] .devices-state {
   color: rgba(236, 236, 236, 0.5);
 }
 
@@ -854,6 +1331,7 @@
   --bg-tertiary: #3f345c;
   --bg-chat: #2a2440;
   --accent: #ff9e80;
+  --accent-secondary: var(--accent-hover);
   --accent-hover: #ffb59e;
   --text-primary: #f2eefb;
   --text-secondary: #a79dc2;
@@ -907,17 +1385,6 @@
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-}
-
-/* Header / titlebar */
-[data-theme='claymorphism'] .titlebar {
-  border-bottom-color: transparent;
-}
-
-/* Header avatar gets the one coral pop */
-[data-theme='claymorphism'] .header-avatar {
-  background: linear-gradient(160deg, #ffb59e, #ff8a66);
-  box-shadow: var(--clay-accent-puff);
 }
 
 [data-theme='claymorphism'] .message.user .message-avatar,
@@ -1158,16 +1625,13 @@
   box-shadow: var(--clay-puff-sm);
 }
 
-[data-theme='claymorphism'] .device-model,
 [data-theme='claymorphism'] .device-meta,
 [data-theme='claymorphism'] .device-time,
-[data-theme='claymorphism'] .devices-loading,
-[data-theme='claymorphism'] .devices-empty,
-[data-theme='claymorphism'] .devices-empty p {
+[data-theme='claymorphism'] .devices-state {
   color: rgba(242, 238, 251, 0.55);
 }
 
-/* Settings modal — theme swatch cards get puffed too */
+/* Theme swatches */
 [data-theme='claymorphism'] .theme-option {
   border: none;
   border-radius: 18px;
@@ -1178,7 +1642,7 @@
   box-shadow: var(--clay-puff);
 }
 
-[data-theme='claymorphism'] .theme-option.selected {
+[data-theme='claymorphism'] .theme-option:has(input:checked) {
   box-shadow: var(--clay-press);
 }
 

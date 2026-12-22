@@ -36,6 +36,9 @@ services:
       - default
       - browser-net
       - zion-net
+      # Só ele e o neo-research (pesquisa web, F3): o contêiner da pesquisa
+      # não tem internet e só alcança o neo-core.
+      - research-net
     depends_on:
       - neo-postgres
       - neo-mongo
@@ -352,7 +355,10 @@ services:
   # Só a rede interna do compose alcança (sem `ports:`); precisa de internet de
   # saída → bridge default. Gotcha: settings.yml PRECISA de formats:[html,json].
   searxng:
-    image: searxng/searxng:latest
+    # Versão fixada (2026.7.11-62a1ab7ed, a que rodava em 01/12): o `latest`
+    # trocava motores sem ninguém medir. Atualizar = trocar o digest e rodar
+    # `scripts/saude_busca.py motores` antes e depois.
+    image: searxng/searxng@sha256:aaf56bb5ad737d48a8a375778d42eb4ab1757231e6b1eb7980e71d8dd5bdf0de
     container_name: neo-searxng
     restart: unless-stopped
     networks:
@@ -397,6 +403,7 @@ services:
       - NEO_BROWSER_TASK_TIMEOUT=570
     volumes:
       - ./docker/neo-browser-agent/app:/app
+      - ./neo-core/core/entrega:/app/entrega:ro
       - neo-browser-profiles:/data/profiles
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5100/health', timeout=5).status == 200 else 1)"]
@@ -405,8 +412,45 @@ services:
       retries: 3
       start_period: 30s
 
+  # Pesquisa na web (docs/pesquisa-web-implementacao-plan.md §2.4): GPT Researcher
+  # fixado atrás de um contrato pequeno. SEM internet: a research-net é internal e
+  # só tem ele e o neo-core. Busca, leitura e LLM passam pelas rotas /internal do
+  # neo-core (retriever e proxy). Uma pesquisa = um processo; DELETE mata o
+  # processo e o gasto para. O código do serviço é bind-mount (editar + restart);
+  # o retriever e a versão do SDK estão na imagem (rebuild).
+  neo-research:
+    build:
+      context: ./docker/neo-research
+      dockerfile: Dockerfile
+    image: neo-research:gptr-0.17.0
+    container_name: neo-research
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - research-net
+    environment:
+      - NEO_RESEARCH_TOKEN=${NEO_RESEARCH_TOKEN:?defina NEO_RESEARCH_TOKEN no .env}
+      - NEO_CORE_URL=http://neo-core:8000
+      - NEO_RESEARCH_CONCORRENCIA=1
+    volumes:
+      - ./docker/neo-research/servico:/app:ro
+      - neo-research-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/saude', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
   # ── Zion: a memória de trabalho dos agentes (docs/zion-integracao-plan.md §6) ──
-  # A fonte é /home/usuario/.zion (repo git). Dois processos na mesma pasta:
+  # A fonte é ${HOME}/.zion (repo git). Dois processos na mesma pasta:
   #   zion      grava; o Claude Code do Mac chega pelo WireGuard (a porta só é
   #             publicada no docker-compose.override.yml, em 198.51.100.1) e com token.
   #   neo-zion  só leitura, para o neo-core, numa rede interna que só tem os dois.
@@ -436,11 +480,11 @@ services:
       - ZION_TOKEN_FILE=/run/zion/token
       - ZION_ALLOWED_HOSTS=198.51.100.1:7077
       # Os .md dos planos que o Claude do Mac aponta são lidos pela cópia do Mutagen.
-      - ZION_PATH_MAP=/Users/usuario/Documents/projects=/projects
+      - ZION_PATH_MAP=${ZION_MAC_PROJECTS:-/Users/usuario/Documents/projects}=/projects
     volumes:
-      - /home/usuario/.zion:/data
-      - /home/usuario/.config/zion/token:/run/zion/token:ro
-      - /home/usuario/Documents/projects:/projects:ro
+      - ${HOME}/.zion:/data
+      - ${HOME}/.config/zion/token:/run/zion/token:ro
+      - ${HOME}/Documents/projects:/projects:ro
     networks:
       - zion-pub
 
@@ -469,7 +513,7 @@ services:
     environment:
       - ZION_DATA_DIR=/data
     volumes:
-      - /home/usuario/.zion:/data
+      - ${HOME}/.zion:/data
       - ./neo-core/.zion-spool:/neo-spool:ro
     # Lê arquivos locais; o jardineiro está sem LLM ([garden] model vazio).
     network_mode: none
@@ -494,7 +538,7 @@ services:
       - ZION_DATA_DIR=/data
       - ZION_ALLOWED_HOSTS=neo-zion:7077
     volumes:
-      - /home/usuario/.zion:/data:ro
+      - ${HOME}/.zion:/data:ro
     networks:
       - zion-net
 
@@ -505,6 +549,8 @@ volumes:
   neo-files:
   neo-voice-state:
   neo-browser-profiles:
+  # Estado, relatório e log de cada pesquisa do neo-research.
+  neo-research-data:
   pgdata:
   pgdata-pks-test:
   mongodata:
@@ -535,6 +581,11 @@ networks:
   # Zion só leitura ↔ neo-core. `internal`: sem rota externa, e só os dois vivem
   # aqui (o sandbox e o navegador não alcançam o Zion).
   zion-net:
+    driver: bridge
+    internal: true
+  # Pesquisa web: só neo-core + neo-research. `internal` = o GPT Researcher não
+  # tem internet; o que ele lê chega pelo retriever do neo-core.
+  research-net:
     driver: bridge
     internal: true
   # Rede do `zion` (com escrita). Não é a `default`: nenhum serviço do app fala com

@@ -52,7 +52,7 @@ Três achados que mudam a forma do plano:
 **1.1 — O `user_id` declarado CRIA usuário.** `db/async_client.py:157` chama
 `ensure_user_exists` ao abrir sessão, e `:973` insere a linha se não existir. Ou
 seja: mandar um UUID novo no corpo cria um usuário; mandar o SEU
-(`5a998544-c3f3-423f-bebb-1cc42fca6063`, que está hardcoded em
+(`00000000-0000-4000-8000-000000000001`, que está hardcoded em
 `neo-desktop-tauri/src-tauri/src/lib.rs:231` e em `neo-panel/src/lib/chatApi.ts:13`)
 faz o pedido escrever e ler a sua memória. É provavelmente a origem dos 5
 usuários de produção com 1 real. **Autenticar sem amarrar o `user_id` à
@@ -506,7 +506,7 @@ Qual linha é o dono, medido e inequívoco:
 
 | id | devices | sessões | notas |
 |---|---|---|---|
-| **5a998544-c3f3-423f-bebb-1cc42fca6063** | **4** | **694** | **77** |
+| **00000000-0000-4000-8000-000000000001** | **4** | **694** | **77** |
 | 00000000-…-0001 | 2 | 2 | 0 |
 | 11111111-…-1111 | 0 | 1 | 0 |
 | f5e4a783-… / 62e46f16-… | 0 | 0 | 0 |

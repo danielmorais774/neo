@@ -113,12 +113,12 @@ async def test_sem_autoridade_instalada_nao_muda_nada():
 # ── Mensagem sintética (session-20cb02b6, 09/11) ─────────────────────────────
 # A continuação de job entra no laço como se fosse o usuário falando. O extrator
 # de política de comunicação guardou SETE resultados de job como "exemplos" no
-# bloco de Alta Prioridade — o "Extrair questões do Portal" estava ali quando o
+# bloco de Alta Prioridade — o "Extrair questões do sistema" estava ali quando o
 # Neo, numa conversa nova sobre outro arquivo, foi buscar aquelas questões.
 
 _CONTINUACAO = (
     "[Continuação automática — não é mensagem do usuário. Uma tarefa sua em "
-    "segundo plano terminou.]\nJob: 'Extrair questões do Portal para .txt' "
+    "segundo plano terminou.]\nJob: 'Extrair questões do sistema para .txt' "
     "(job_id=f7794968), estado completed.\nResultado: Q1–Q10 extraídas. Responda "
     "o combinado ao Daniel, você sabe o formato."
 )

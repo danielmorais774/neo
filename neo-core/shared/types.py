@@ -1,7 +1,7 @@
 """Tipos e modelos base compartilhados."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -170,6 +170,18 @@ class ToolSchema(BaseModel):
     #: usuário. Sem isto, encurtar para o router significava enfraquecer o
     #: cérebro. Vazio → cai na ``description``.
     router_summary: str | None = None
+    #: Família de evidência que a tool LÊ (ex.: ``"memoria"``: o que o usuário
+    #: disse, guardou ou fez com os agentes). Tools da mesma família são fontes
+    #: alternativas para a mesma lacuna: quando uma se esgota sem resultado novo,
+    #: o laço do cognitivo põe na mesa as outras ainda não tentadas antes de
+    #: encerrar o turno (docs/descoberta-de-skills-em-escala-plan.md). Só tool de
+    #: leitura declara; None = não participa da troca de fonte.
+    fonte: str | None = None
+    #: Como reconhecer que uma busca trouxe o MESMO conjunto de antes:
+    #: ``(campo da lista no resultado, campos que identificam cada item)``. A
+    #: busca repetida conta como rodada sem ganho. None = sem assinatura
+    #: declarada (o executor pode devolver ``assinatura_acertos`` pronta).
+    assinatura: tuple[str, tuple[str, ...]] | None = None
 
 
 class ToolCall(BaseModel):
@@ -188,6 +200,8 @@ class ToolResult(BaseModel):
     result: Any
     error: str | None = None
     execution_time: float
+    prompt_preview: str | None = None
+    output_ref: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +235,27 @@ class PipelineStepSpec(BaseModel):
     skill_name: str | None = None
 
 
+class ParteDoIndice(BaseModel):
+    consulta: str
+    termos_exatos: tuple[str, ...] = Field(min_length=1, max_length=8)
+
+
+class RotuloIndice(BaseModel):
+    """Rótulos opcionais da busca de contexto, independentes da rota de ação."""
+
+    nivel: Literal["N0", "N1", "N2", "N3"]
+    passado: Literal["atual", "outra", "nenhuma"]
+    consulta: str = ""
+    variantes: tuple[str, ...] = ()
+    partes: tuple[ParteDoIndice, ...] = Field(default=(), max_length=8)
+    termos_exatos: tuple[str, ...] = ()
+    recorte: Literal["ultimo", "periodo", "nenhum"] = "nenhum"
+    inicio: date | None = None
+    fim: date | None = None
+    fontes: tuple[Literal["conversas", "arquivos", "PKS"], ...] = ()
+    assuntos_preferencias: tuple[str, ...] = ()
+
+
 class RoutingDecision(BaseModel):
     """Decisão do IntentRouter sobre como processar uma mensagem.
 
@@ -237,6 +272,7 @@ class RoutingDecision(BaseModel):
     raw_command: str | None = None  # para CLIENT_TOOL (comando shell)
     needs_memory: bool = True  # whether cross-session memory recovery is useful
     knowledge_keywords: list[str] | None = None  # keywords for KG retrieval (classified by intent LLM)
+    consulta_anterior: dict[str, str] | None = None  # hipótese do classificador; o Core confere no banco
     skill_name: str | None = None  # qual skill dispara (quando intent é uma skill)
 
     # Hint for the cognitive core: a deterministic guard detected that this turn is
@@ -270,6 +306,8 @@ class RoutingDecision(BaseModel):
     # --- complexity assessment (avoids separate should_create_plan LLM call) ---
     needs_plan: bool = False  # True when 2+ steps with dependencies are needed
     tipo_tarefa: str = "simples"  # simples | multi_etapas | analitica | criacao
+    # Produção/alteração de arquivo: None quando o classificador não deu esse rótulo.
+    pede_arquivo: bool | None = None
     # ONDE a tarefa roda, pela "regra mestra" do classificador: sandbox (o cérebro
     # faz no /workspace, inclusive baixar da internet) | maquina (disco/sistema/app
     # do usuário) | navegador (o navegador logado dele) | nenhum (só conversa).
@@ -289,6 +327,15 @@ class RoutingDecision(BaseModel):
     # e9947724 "transcreve o vídeo ~/Downloads/x.mp4" virou um plano de `whisper`
     # no Mac; e em 12/09 "transcrição" de uma gravação de tela de chat era OCR.
     midia: str | None = None
+
+    # O pedido cobre um CONJUNTO de itens (docs/cobertura-do-conjunto-plan.md §4.1):
+    # pasta (todo arquivo de uma pasta do Mac, com ou sem filtro) | anexos (todo
+    # anexo da mensagem) | busca_imagem | busca_audio | busca_pagina (cada item
+    # precisa da própria busca) | nao (o resto, inclusive UM item de um conjunto).
+    # None = o classificador não disse. O modelo só rotula; quem confere se cada
+    # item teve desfecho é a trava de cobertura do laço do cérebro (session-56c09623:
+    # listou os 2 .txt da pasta, leu 1 e respondeu).
+    conjunto: str | None = None
 
     # --- Phase 4: declared cascade (Modo B) ---
     # When the message has 2+ INDEPENDENT actions, the classifier fills this with
@@ -353,6 +400,9 @@ class MemorySearchResult(BaseModel):
     session_id: UUID | None = None
     message_id: UUID | None = None
     created_at: datetime | None = None
+    #: Quem falou (``user``/``assistant``) quando é mensagem. O v2 do contexto antigo
+    #: (docs/contexto-antigo-plan.md) só trata aviso e recusa como do Neo se forem dele.
+    role: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,238 @@
+.devices-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text-primary);
+}
+
+.devices-list {
+  display: grid;
+  gap: 10px;
+  max-width: 1056px;
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 36px) clamp(16px, 4vw, 48px);
+}
+
+.devices-list h1 {
+  margin: 0 0 8px;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 690;
+  line-height: 1.2;
+}
+
+.devices-state {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.device-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--bg-secondary) 74%, transparent);
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+}
+
+.device-card.current {
+  background: var(--selected-bg);
+  border-color: var(--accent-border);
+}
+
+.device-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--control-bg);
+  color: var(--accent-text);
+}
+
+.device-info,
+.device-details {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.device-info {
+  flex: 1;
+}
+
+.device-details {
+  flex: 1 1 min(100%, 13rem);
+}
+
+.device-row,
+.device-header,
+.device-remove-confirm,
+.pairing-fields,
+.ext-token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-row {
+  justify-content: space-between;
+  column-gap: 16px;
+}
+
+.device-type,
+.device-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.device-name {
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.device-name:hover,
+.device-name:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.device-badge {
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  color: var(--accent-text);
+  font-size: 11px;
+}
+
+.device-badge-control {
+  background: transparent;
+}
+
+.device-meta,
+.device-time {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.device-time {
+  font-size: 11px;
+}
+
+.device-remove,
+.device-action,
+.pairing-fields button {
+  flex: none;
+  padding: 5px 9px;
+  border: 1px solid var(--surface-border);
+  border-radius: 6px;
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.device-action:enabled:hover,
+.pairing-fields button:enabled:hover {
+  background: var(--control-bg-hover);
+}
+
+.device-remove:enabled:hover,
+.device-remove.danger {
+  border-color: color-mix(in srgb, var(--error) 50%, transparent);
+  color: var(--error-text);
+}
+
+.device-remove:disabled,
+.device-action:disabled,
+.pairing-fields button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.devices-page button:focus-visible,
+.devices-page input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.device-remove-confirm {
+  flex: 1 1 100%;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.device-error {
+  color: var(--error-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.device-remove-confirm .device-error {
+  flex-basis: 100%;
+}
+
+.device-name-input,
+.pairing-input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 8px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.pairing-fields,
+.ext-token-row {
+  margin-top: 6px;
+}
+
+.pairing-input {
+  width: 96px;
+}
+
+.pairing-input-name {
+  width: 200px;
+}
+
+.ext-token-card {
+  margin-top: 8px;
+}
+
+.ext-token-value {
+  flex: 1 1 13rem;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--control-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.device-surface {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--accent-border);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--bg-secondary) 72%, transparent);
+}

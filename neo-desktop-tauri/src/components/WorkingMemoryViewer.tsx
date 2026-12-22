@@ -16,13 +16,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
+import RichMarkdown from './RichMarkdown';
 import 'highlight.js/styles/github-dark.css';
 import type { WorkingNoteDetail, WorkingNoteSummary } from '../lib/tauriApi';
 import { humanizeTime } from '../hooks/useSessionManagement';
-import CodeBlock, { CopyButton } from './CodeBlock';
+import { CopyButton } from './CodeBlock';
 import './WorkingMemoryViewer.css';
 
 interface WorkingMemoryViewerProps {
@@ -427,13 +425,9 @@ export default function WorkingMemoryViewer({ onClose, standalone = false }: Wor
               )}
 
               <div className="wm-md" ref={bodyRef}>
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeHighlight]}
-                  components={{ pre: CodeBlock }}
-                >
+                <RichMarkdown>
                   {detail.body || '_Nota sem corpo._'}
-                </ReactMarkdown>
+                </RichMarkdown>
               </div>
             </>
           ) : null}

@@ -46,7 +46,7 @@ SUGGESTED_MODEL: dict[str, str] = {
     "gemini": "gemini-2.0-flash-lite",
     "grok": "grok-3-mini",
     "anthropic": "claude-3-haiku-20240307",
-    "openrouter": "google/gemini-3.1-flash-lite",
+    "openrouter": "google/gemini-2.5-flash-lite",
 }
 
 

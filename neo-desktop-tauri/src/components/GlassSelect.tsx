@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import './GlassSelect.css';
 
@@ -7,11 +7,13 @@ const VIEWPORT_MARGIN = 8; // folga mínima até a borda da janela
 const MIN_MENU_HEIGHT = 120;
 const MIN_MENU_WIDTH = 210;
 const MAX_MENU_WIDTH = 360;
+const TYPEAHEAD_MS = 500;
 
 export type GlassSelectOption<T extends string> = {
   value: T;
   label: string;
   description?: string;
+  icon?: ReactNode;
 };
 
 interface GlassSelectProps<T extends string> {
@@ -21,6 +23,7 @@ interface GlassSelectProps<T extends string> {
   disabled?: boolean;
   ariaLabel: string;
   width?: number;
+  showLabel?: boolean;
 }
 
 function GlassSelect<T extends string>({
@@ -29,21 +32,35 @@ function GlassSelect<T extends string>({
   onChange,
   disabled,
   ariaLabel,
-  width
+  width,
+  showLabel
 }: GlassSelectProps<T>) {
-  const [open, setOpen] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+  const open = portalTarget !== null;
+  const [activeIndex, setActiveIndex] = useState(0);
+  const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const typeahead = useRef({ text: '', time: 0 });
   const [menuStyle, setMenuStyle] = useState<React.CSSProperties | null>(null);
 
   const close = () => {
-    setOpen(false);
+    typeahead.current = { text: '', time: 0 };
+    setPortalTarget(null);
     setMenuStyle(null);
   };
 
-  const selected = useMemo(() => {
-    return options.find(o => o.value === value) ?? options[0];
-  }, [options, value]);
+  const selectedIndex = Math.max(0, options.findIndex(option => option.value === value));
+  const selected = options[selectedIndex];
+  const activeOption = Math.min(activeIndex, options.length - 1);
+  const canOpen = !disabled && options.length > 0;
+
+  function showMenu(index = selectedIndex) {
+    setActiveIndex(index);
+    setPortalTarget(triggerRef.current?.closest('dialog[open]') ?? document.body);
+    triggerRef.current?.focus();
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -60,15 +77,9 @@ function GlassSelect<T extends string>({
       close();
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-
     window.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -96,8 +107,10 @@ function GlassSelect<T extends string>({
       const showBelow = naturalH <= spaceBelow || spaceBelow >= spaceAbove;
       const maxHeight = Math.max(MIN_MENU_HEIGHT, showBelow ? spaceBelow : spaceAbove);
 
-      const maxWidth = Math.max(160, Math.min(MAX_MENU_WIDTH, vw - VIEWPORT_MARGIN * 2));
-      const minWidth = Math.min(maxWidth, Math.max(MIN_MENU_WIDTH, rect.width));
+      const maxWidth = showLabel
+        ? Math.min(rect.width, vw - VIEWPORT_MARGIN * 2)
+        : Math.max(160, Math.min(MAX_MENU_WIDTH, vw - VIEWPORT_MARGIN * 2));
+      const minWidth = showLabel ? maxWidth : Math.min(maxWidth, Math.max(MIN_MENU_WIDTH, rect.width));
       // Aplica os limites ANTES de medir a largura: com max-height a barra de
       // rolagem aparece e alarga o menu — medido sem ela, o menu encostado na
       // borda direita vazava a largura da barra para fora da janela.
@@ -137,47 +150,103 @@ function GlassSelect<T extends string>({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, options]);
+  }, [open, options, showLabel]);
 
-  // Ao abrir, centraliza a opção selecionada na área visível da lista
-  // (uma vez por abertura, depois que a altura máxima já foi aplicada).
-  const scrolledForOpenRef = useRef(false);
+  const menuPositioned = menuStyle !== null;
   useLayoutEffect(() => {
-    if (!open) {
-      scrolledForOpenRef.current = false;
-      return;
-    }
     const menuEl = menuRef.current;
-    if (!menuStyle || !menuEl || scrolledForOpenRef.current) return;
-    scrolledForOpenRef.current = true;
-    const sel = menuEl.querySelector<HTMLElement>('.glass-select-option.selected');
-    if (!sel || menuEl.scrollHeight <= menuEl.clientHeight) return;
-    menuEl.scrollTop = sel.offsetTop - (menuEl.clientHeight - sel.offsetHeight) / 2;
-  }, [open, menuStyle]);
+    const option = menuEl?.children[activeOption];
+    if (!open || !menuPositioned || !menuEl || !(option instanceof HTMLElement)) return;
+    const optionBottom = option.offsetTop + option.offsetHeight;
+    if (option.offsetTop < menuEl.scrollTop) menuEl.scrollTop = option.offsetTop;
+    if (optionBottom > menuEl.scrollTop + menuEl.clientHeight) {
+      menuEl.scrollTop = optionBottom - menuEl.clientHeight;
+    }
+  }, [open, menuPositioned, activeOption]);
 
   const handleSelect = (next: T) => {
-    onChange(next);
     close();
+    onChange(next);
   };
+
+  function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (!canOpen) return;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+      case 'Home':
+      case 'End': {
+        event.preventDefault();
+        const last = options.length - 1;
+        let next = selectedIndex;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = last;
+        else if (open) next = Math.min(last, Math.max(0, activeOption + (event.key === 'ArrowDown' ? 1 : -1)));
+        if (open) setActiveIndex(next);
+        else showMenu(next);
+        break;
+      }
+      case 'Enter':
+      case ' ':
+        if (open && options[activeOption]) {
+          event.preventDefault();
+          handleSelect(options[activeOption].value);
+        }
+        break;
+      case 'Escape':
+        if (open) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+        break;
+      case 'Tab':
+        if (open) close();
+        break;
+      default: {
+        if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) break;
+        const previous = typeahead.current;
+        const letter = event.key.toLocaleLowerCase();
+        const prefix = event.timeStamp - previous.time < TYPEAHEAD_MS && previous.text !== letter
+          ? previous.text + letter : letter;
+        typeahead.current = { text: prefix, time: event.timeStamp };
+        const start = open ? activeOption : selectedIndex;
+        for (let offset = 1; offset <= options.length; offset += 1) {
+          const index = (start + offset) % options.length;
+          if (options[index].label.toLocaleLowerCase().startsWith(prefix)) {
+            event.preventDefault();
+            if (open) setActiveIndex(index);
+            else showMenu(index);
+            break;
+          }
+        }
+      }
+    }
+  }
 
   const menu = (
     <div
+      id={menuId}
       ref={menuRef}
-      className="glass-select-menu portal"
+      className={`glass-select-menu portal${showLabel ? ' glass-select-menu--field' : ''}`}
       role="listbox"
       aria-label={ariaLabel}
       style={menuStyle ?? { position: 'fixed', left: 0, top: 0, visibility: 'hidden' }}
     >
-      {options.map((opt) => (
+      {options.map((opt, index) => (
         <button
+          id={`${menuId}-${index}`}
           key={opt.value}
           type="button"
           role="option"
+          tabIndex={-1}
           aria-selected={opt.value === value}
-          className={`glass-select-option ${opt.value === value ? 'selected' : ''}`}
+          className={`glass-select-option${opt.value === value ? ' selected' : ''}${index === activeOption ? ' active' : ''}`}
           title={opt.description ? `${opt.label} — ${opt.description}` : opt.label}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => handleSelect(opt.value)}
         >
+          {opt.icon && <span className="glass-select-option-icon" aria-hidden="true">{opt.icon}</span>}
           <span className="glass-select-option-main">{opt.label}</span>
           {opt.description && (
             <span className="glass-select-option-sub">{opt.description}</span>
@@ -193,30 +262,37 @@ function GlassSelect<T extends string>({
   return (
     <div
       ref={rootRef}
-      className={`glass-select ${disabled ? 'disabled' : ''} ${open ? 'open' : ''}`}
+      className={`glass-select${showLabel ? ' glass-select--field' : ''}${!canOpen ? ' disabled' : ''}${open ? ' open' : ''}`}
       style={width ? { width } : undefined}
     >
+      {showLabel && <span className="glass-select-field-label" aria-hidden="true">{ariaLabel}</span>}
       <button
+        ref={triggerRef}
         type="button"
         className="glass-select-trigger"
+        role="combobox"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        disabled={disabled}
-        onClick={() => (open ? close() : setOpen(true))}
+        aria-controls={open ? menuId : undefined}
+        aria-activedescendant={open && activeOption >= 0 ? `${menuId}-${activeOption}` : undefined}
+        disabled={!canOpen}
+        onClick={() => (open ? close() : showMenu())}
+        onKeyDown={handleKeyDown}
       >
+        {selected?.icon && <span className="glass-select-trigger-icon" aria-hidden="true">{selected.icon}</span>}
         <span className="glass-select-text">
           <span className="glass-select-label">{selected?.label}</span>
           {selected?.description && (
             <span className="glass-select-desc">{selected.description}</span>
           )}
         </span>
-        <svg className="glass-select-chevron" width="14" height="14" viewBox="0 0 12 12" aria-hidden="true">
-          <path fill="currentColor" d="M6 8L2 4h8z" />
+        <svg className="glass-select-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
 
-      {open && createPortal(menu, document.body)}
+      {portalTarget && createPortal(menu, portalTarget)}
     </div>
   );
 }

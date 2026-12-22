@@ -93,10 +93,11 @@ def test_fallback_classify_keeps_memory_directive_direct():
     assert decision.intent == IntentType.DIRECT_RESPONSE
 
 
-def test_fallback_classify_file_op_still_client_tool():
-    # Guard must not swallow genuine local file/system requests.
+def test_fallback_classify_file_op_vai_ao_cerebro():
+    # Sem classificador, o cérebro monta o comando (fai_20261209_4khj).
     decision = _router._fallback_classify("lista os arquivos e mostra o tamanho do disco")
-    assert decision.intent == IntentType.CLIENT_TOOL
+    assert decision.intent == IntentType.DIRECT_RESPONSE
+    assert decision.raw_command is None
 
 
 # ── AIService: current-device detection + context builder ──────────────────────

@@ -104,6 +104,8 @@ function render(status) {
     }
   }
 
+  renderPlaylist(status.playlist);
+
   const tabs = Array.isArray(status.tabs) ? status.tabs : [];
   tabsEl.textContent = "";
   empty.hidden = tabs.length > 0;
@@ -142,6 +144,71 @@ function render(status) {
     tabsEl.appendChild(li);
   }
 }
+
+// ── Playlist autônoma ───────────────────────────────────────────────────────
+// A lista e os controles moram no CHIP flutuante da guia da playlist. Aqui só o
+// aviso de que ela existe e o atalho para a guia.
+
+const PL_ESTADO = { ativa: "tocando", parada: "parada", solta: "solta" };
+let plTabId = null;
+
+function renderPlaylist(pl) {
+  const sec = document.getElementById("plSec");
+  const tem = !!(pl && pl.total > 0);
+  sec.hidden = !tem;
+  if (!tem) return;
+  plTabId = pl.tabId;
+  sec.querySelector(".pl-box").classList.toggle("ativa", pl.estado === "ativa");
+  document.getElementById("plNome").textContent = pl.nome || "Playlist do Neo";
+  document.getElementById("plEstado").textContent =
+    (PL_ESTADO[pl.estado] || pl.estado) + " · " + pl.posicao + " de " + pl.total;
+  document.getElementById("plIr").hidden = pl.tabId == null;
+}
+
+document.getElementById("plIr").addEventListener("click", async () => {
+  if (plTabId == null) return;
+  try {
+    const aba = await chrome.tabs.update(plTabId, { active: true });
+    if (aba && aba.windowId != null) await chrome.windows.update(aba.windowId, { focused: true });
+  } catch {
+    /* guia fechada desde o último status */
+  }
+});
+
+document.getElementById("plTeste").addEventListener("click", () => {
+  const el = document.getElementById("plResult");
+  el.className = "test-result";
+  el.textContent = "montando…";
+  chrome.runtime.sendMessage(
+    {
+      type: "playlistOp",
+      op: "load",
+      args: {
+        nome: "Teste da extensão",
+        // Clipes públicos e estáveis. Para ver a troca sem esperar, arraste o
+        // vídeo para os últimos segundos.
+        itens: [
+          { videoId: "dQw4w9WgXcQ", titulo: "Rick Astley — Never Gonna Give You Up" },
+          { videoId: "kJQP7kiw5Fk", titulo: "Luis Fonsi — Despacito" },
+          { videoId: "9bZkp7q19f0", titulo: "PSY — Gangnam Style" },
+        ],
+        novaAba: true,
+      },
+    },
+    (res) => {
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        el.className = "test-result err";
+        el.textContent =
+          "Falhou: " +
+          ((res && res.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || "erro desconhecido");
+      } else {
+        el.className = "test-result ok";
+        el.textContent = "✓ Playlist tocando numa guia nova — o chip aparece lá.";
+      }
+      setTimeout(refresh, 400);
+    }
+  );
+});
 
 function refresh() {
   try {

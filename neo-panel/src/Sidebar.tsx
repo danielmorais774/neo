@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Icon, { type IconName } from './ui/Icon';
-import { currentUser, logout } from './lib/auth';
+import NeoMark from './ui/NeoMark';
+import { currentUser, IS_DEV_PANEL, logout } from './lib/auth';
 
 interface NavItem {
   path: string;
   label: string;
-  icon: IconName;
+  icon: IconName | 'neo';
 }
 
 interface NavGroup {
@@ -25,7 +26,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Operação',
     items: [
-      { path: '/chat', label: 'Chat', icon: 'robot' },
+      { path: '/chat', label: 'Chat', icon: 'neo' },
       { path: '/comunicacao', label: 'Comunicação', icon: 'chat' },
       { path: '/musica', label: 'Música', icon: 'music' },
       { path: '/pesquisas', label: 'Pesquisas', icon: 'search' },
@@ -55,6 +56,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Diagnóstico',
     items: [
       { path: '/sessoes', label: 'Sessões', icon: 'bug' },
+      { path: '/presenca', label: 'Presença', icon: 'device' },
       { path: '/logs', label: 'Logs', icon: 'logs' },
       { path: '/wake', label: 'Wake · Treino', icon: 'mic' },
     ],
@@ -62,6 +64,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Sistema',
     items: [
+      { path: '/integracoes', label: 'Integrações', icon: 'graph' },
       { path: '/config', label: 'Config', icon: 'gear' },
     ],
   },
@@ -75,13 +78,11 @@ const Sidebar = () => {
   return (
     <div className="neo-sidebar" style={{ width: collapsed ? 72 : 280 }}>
       <div className="neo-brand" style={collapsed ? { justifyContent: 'center', padding: '6px 0 22px' } : undefined}>
-        <div className="neo-brand-mark">
-          <div className="neo-brand-pulse" />
-        </div>
+        <NeoMark className="neo-brand-mark" size={34} />
         {!collapsed && (
           <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
             <span className="neo-brand-name">Neo</span>
-            <span className="neo-brand-sub">Panel</span>
+            <span className="neo-brand-sub">{IS_DEV_PANEL ? 'Panel Dev' : 'Panel'}</span>
           </div>
         )}
       </div>
@@ -108,7 +109,9 @@ const Sidebar = () => {
                   title={collapsed ? item.label : undefined}
                 >
                   {isActive && <div className="neo-nav-bar" />}
-                  <Icon name={item.icon} />
+                  {item.icon === 'neo'
+                    ? <NeoMark className="neo-nav-icon" size={18} />
+                    : <Icon name={item.icon} />}
                   {!collapsed && <span>{item.label}</span>}
                 </Link>
               );

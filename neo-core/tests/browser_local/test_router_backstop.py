@@ -103,5 +103,7 @@ def test_fallback_por_palavra_chave_tambem_e_corrigido(monkeypatch):
         "busca no meu navegador local, tenta de novo"
     )
     cru = router._fallback_classify(message)
-    assert cru.intent == IntentType.SERVER_TOOL, "o fallback ainda erra sozinho"
+    # Desde fai_20261209_4khj o fallback não escolhe tool: já vai ao cérebro.
+    assert cru.intent == IntentType.DIRECT_RESPONSE
+    assert cru.tool_name is None and cru.skill_name is None
     assert router._bias_local_browser(cru, message).intent == IntentType.COGNITIVE

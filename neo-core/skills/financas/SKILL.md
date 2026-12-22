@@ -4,6 +4,7 @@ description: >
   Dinheiro do usuário: registrar gasto/receita (Pix, débito, cartão, fatura,
   parcela), extrato, saldo, orçamento. Use quando ele contar que
   gastou/pagou/comprou/recebeu ou perguntar quanto gastou/tem.
+instead: 'pks_remember não lança gasto nem dá saldo.'
 keywords: [gastei, gasto, gastos, paguei, comprei, recebi, salario, salário, pix, cartao, cartão, cartoes, cartões, fatura, faturas, parcela, parcelas, parcelado, parcelamento, boleto, extrato, saldo, saldos, carteira, despesa, despesas, lancamento, lançamento, lancamentos, lançamentos, financas, finanças, financeiro, orçamento, orcamento, quanto gastei, quanto tenho, quanto devo]
 kind: tool_backed
 register: oficina

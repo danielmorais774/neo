@@ -310,7 +310,7 @@ class _FakeSandbox:
     def resolve_path(self, path):
         return f"/workspace/{(path or '').lstrip('/')}"
 
-    async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None):
+    async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None, spill=False):
         self.calls.append(("run", command, cwd, timeout, stall_timeout))
         return self.result
 
@@ -417,7 +417,7 @@ async def test_unavailable_sandbox_returns_clean_error():
     from core.workbench.sandbox import WorkbenchUnavailableError
 
     class _Down(_FakeSandbox):
-        async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None):
+        async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None, spill=False):
             raise WorkbenchUnavailableError("socket off")
 
     ex = WorkbenchExecutor(_Down())

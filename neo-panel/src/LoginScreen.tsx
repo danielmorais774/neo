@@ -6,7 +6,8 @@
 // telas era um UUID fixo escrito no fonte.
 
 import { useState } from 'react';
-import { login } from './lib/auth';
+import { IS_DEV_PANEL, login } from './lib/auth';
+import NeoMark from './ui/NeoMark';
 
 interface Props {
   /** Texto do motivo, quando a sessão caiu em vez de nunca ter existido. */
@@ -37,7 +38,8 @@ export default function LoginScreen({ aviso, onEntrou }: Props) {
   return (
     <div className="neo-login">
       <form className="neo-login-card" onSubmit={enviar}>
-        <h1 className="neo-login-title">Neo</h1>
+        <NeoMark size={52} />
+        <h1 className="neo-login-title">{IS_DEV_PANEL ? 'Neo Panel Dev' : 'Neo'}</h1>
         <p className="neo-login-sub">Painel — entre com seu usuário</p>
 
         {aviso && <div className="neo-login-warn">{aviso}</div>}

@@ -14,9 +14,13 @@
 // gera e passa por ambiente. Fora de `strict`, o core ainda o aceita.
 
 const STORAGE_KEY = 'neo.auth.session';
-export const CORE_BASE = 'http://127.0.0.1:8000';
+export const IS_DEV_PANEL = import.meta.env.MODE === 'neo-dev';
+export const CORE_BASE = IS_DEV_PANEL || window.location.protocol === 'https:'
+  ? window.location.origin
+  : 'http://127.0.0.1:8000';
+export const CORE_WS_BASE = CORE_BASE.replace(/^http/, 'ws');
 export const LEGACY_PANEL_TOKEN: string =
-  (import.meta as any).env?.VITE_PANEL_TOKEN ?? '';
+  IS_DEV_PANEL ? '' : (import.meta.env.VITE_PANEL_TOKEN ?? '');
 
 export interface AuthUser {
   id: string;
@@ -142,45 +146,81 @@ export function clearSession(): void {
   save(null);
 }
 
-let renovando: Promise<void> | null = null;
+// Renovação de access token.
+//
+// Dois princípios:
+// 1. Renova com FOLGA (5 min), para o token não vencer no meio de uma
+//    requisição longa ou com o relógio do navegador um pouco atrasado.
+// 2. Só um 401 do /refresh prova que a sessão acabou. Um 500/502/503/429 ou
+//    queda de rede são indisponibilidade do core (que roda com --reload) —
+//    apagar a sessão ali deslogava o usuário "aleatoriamente".
+const REFRESH_MARGIN_S = 300;
+const REFRESH_RETRY_COOLDOWN_MS = 30_000;
+
+export type RefreshResult = 'ok' | 'transient' | 'dead';
+
+let renovando: Promise<RefreshResult> | null = null;
+let proximaRenovacao = 0;
 
 /**
- * Renova o access token quando falta menos de um minuto.
- *
  * Uma renovação por vez (`renovando`): o painel dispara várias chamadas em
  * paralelo ao abrir uma tela, e duas renovações simultâneas consumiriam o mesmo
  * refresh — a segunda tomaria 401 e derrubaria a sessão inteira.
  */
-export async function ensureFreshToken(): Promise<void> {
-  if (!session) return;
-  const faltam = session.expiresAt - Math.floor(Date.now() / 1000);
-  if (faltam > 60) return;
+function renovar(): Promise<RefreshResult> {
   if (renovando) return renovando;
+  const refreshToken = session?.refreshToken;
+  if (!refreshToken) return Promise.resolve('dead');
 
-  const refreshToken = session.refreshToken;
-  renovando = (async () => {
+  renovando = (async (): Promise<RefreshResult> => {
     try {
       const res = await fetch(`${CORE_BASE}/api/v1/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
-      if (!res.ok) {
+      if (res.status === 401) {
+        // Refresh inválido/expirado/rotacionado: aqui sim a sessão morreu.
         save(null);
-        return;
+        return 'dead';
+      }
+      if (!res.ok) {
+        proximaRenovacao = Date.now() + REFRESH_RETRY_COOLDOWN_MS;
+        return 'transient';
       }
       const corpo = await res.json();
+      proximaRenovacao = 0;
       save({
         accessToken: corpo.access_token,
         refreshToken: corpo.refresh_token,
         expiresAt: corpo.expires_at,
         user: corpo.user,
       });
+      return 'ok';
     } catch {
-      // Falha de rede não apaga a sessão: o token atual pode ainda valer.
+      // Rede caiu: manter o token atual, que pode ainda valer.
+      proximaRenovacao = Date.now() + REFRESH_RETRY_COOLDOWN_MS;
+      return 'transient';
     } finally {
       renovando = null;
     }
   })();
   return renovando;
+}
+
+/**
+ * Renova antes de vencer. Depois de uma falha transitória, espera o cooldown
+ * para não repetir o /refresh em cada requisição enquanto o core está fora.
+ */
+export async function ensureFreshToken(): Promise<void> {
+  if (!session) return;
+  const faltam = session.expiresAt - Math.floor(Date.now() / 1000);
+  if (faltam > REFRESH_MARGIN_S) return;
+  if (Date.now() < proximaRenovacao) return;
+  await renovar();
+}
+
+/** Força a renovação após um 401 do core (ignora o cooldown). */
+export function refreshSession(): Promise<RefreshResult> {
+  return renovar();
 }

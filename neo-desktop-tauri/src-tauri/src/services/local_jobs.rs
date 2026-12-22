@@ -137,7 +137,7 @@ fn log_dir() -> PathBuf {
     // Mesma base do conversation-history.json (commands/mod.rs).
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("neo-desktop")
+        .join(crate::profile::STORAGE_DIR)
         .join("tarefas")
 }
 

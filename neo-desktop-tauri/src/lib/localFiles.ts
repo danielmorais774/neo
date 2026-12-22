@@ -1,11 +1,12 @@
-// Arquivo que já está no disco do usuário: o núcleo cognitivo escreve
-// `[[FILE:/caminho/absoluto]]` (ver _LOCAL_FILE_INSTRUCTION no neo-core) e a bolha
-// troca o marcador por um cartão com nome, tamanho e "Mostrar no Finder".
+// A bolha usa caminhos locais citados na resposta para mostrar cartões do Finder.
+// Também aceita o marcador `[[FILE:/caminho/absoluto]]` com legenda opcional.
 //
 // É o par do botão de download do catálogo: aquele traz um arquivo GERADO NO
 // SANDBOX para a máquina; este aponta um arquivo que JÁ ESTÁ nela (o vídeo do
 // YouTube baixado pelo yt-dlp do Mac, session-3ed86282). Legenda opcional após `|`.
 
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import type { RootContent } from 'mdast';
 import { codeLookup } from './codeSpans';
 
 export interface LocalFileRef {
@@ -13,12 +14,14 @@ export interface LocalFileRef {
   path: string;
   /** Legenda opcional escrita após `|`. */
   caption?: string;
+  /** A bolha só mostra o cartão quando o arquivo inferido é confirmado no disco. */
+  inferred?: true;
 }
 
 export interface ExtractedLocalFiles {
   /** Texto sem os marcadores, pronto para o markdown. */
   text: string;
-  /** Arquivos citados, na ordem, sem repetir o mesmo caminho. */
+  /** Arquivos citados, com prioridade para os marcadores explícitos. */
   files: LocalFileRef[];
 }
 
@@ -51,13 +54,67 @@ function parseMarkerBody(body: string): LocalFileRef | null {
   return { path, caption: caption || undefined };
 }
 
+function inferredPath(text: string): string | null {
+  const path = text.trim();
+  return isLocalPath(path) && !path.startsWith('//')
+    && !isSandboxPath(path) && !/\p{Cc}/u.test(path) ? path : null;
+}
+
+function pathFromLink(url: string): string | null {
+  if (!isLocalPath(url)) return null;
+  try {
+    return inferredPath(decodeURIComponent(url));
+  } catch {
+    return inferredPath(url);
+  }
+}
+
+function inferFilesFromMarkdown(text: string, files: LocalFileRef[], seen: Set<string>): void {
+  if (!text.includes('/')) return;
+  const definitions = new Map<string, string>();
+  const citations: Array<() => string | null> = [];
+
+  const visit = (node: RootContent) => {
+    switch (node.type) {
+      case 'definition':
+        if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+        return;
+      case 'link':
+        citations.push(() => pathFromLink(node.url));
+        return;
+      case 'linkReference':
+        citations.push(() => pathFromLink(definitions.get(node.identifier) ?? ''));
+        return;
+      case 'inlineCode':
+        citations.push(() => inferredPath(node.value));
+        return;
+      case 'paragraph': {
+        const [child] = node.children;
+        if (node.children.length === 1 && child?.type === 'text') {
+          citations.push(() => inferredPath(child.value));
+          return;
+        }
+        break;
+      }
+    }
+    if ('children' in node) node.children.forEach(visit);
+  };
+
+  fromMarkdown(text).children.forEach(visit);
+  for (const getPath of citations) {
+    const path = getPath();
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    files.push({ path, inferred: true });
+  }
+}
+
 /**
- * Separa `content` em texto exibível + arquivos locais citados pelo marcador.
- *
- * Mensagem sem marcador volta byte a byte.
+ * Separa os marcadores do texto e reúne os arquivos locais para os cartões.
+ * Em respostas do Neo, também extrai caminhos locais citados no Markdown.
  */
-export function extractLocalFiles(content: string): ExtractedLocalFiles {
-  if (!content || !content.includes('[[')) return { text: content, files: [] };
+export function extractLocalFiles(content: string, inferFromMarkdown = false): ExtractedLocalFiles {
+  if (!content.includes('[[') && !inferFromMarkdown) return { text: content, files: [] };
 
   // Marcador que começa dentro de código (`inline` ou bloco) é citação: fica no
   // texto como o modelo escreveu (ver lib/codeSpans.ts).
@@ -90,16 +147,15 @@ export function extractLocalFiles(content: string): ExtractedLocalFiles {
     return '';
   });
 
-  if (!removed && !dangling) {
-    return { text: content, files: [] };
+  if (inferFromMarkdown) inferFilesFromMarkdown(text, files, seen);
+  if (removed || dangling) {
+    text = text
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+$/, ''))
+      .filter((line, idx, arr) => line.trim() !== '' || (idx > 0 && arr[idx - 1].trim() !== ''))
+      .join('\n')
+      .trim();
   }
-
-  text = text
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+$/, ''))
-    .filter((line, idx, arr) => line.trim() !== '' || (idx > 0 && arr[idx - 1].trim() !== ''))
-    .join('\n')
-    .trim();
 
   return { text, files };
 }

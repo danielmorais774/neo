@@ -53,7 +53,7 @@ class _Ledger:
     async def views(self, session_id, user_id=None):
         return build_views(await self.events(session_id, user_id), session_id=session_id)
 
-    async def block(self, session_id, user_id=None, anchor_text=None):
+    async def block(self, session_id, user_id=None, anchor_text=None, *, mensagem_original=None):
         return render_block(await self.views(session_id, user_id), anchor_text=anchor_text)
 
 
@@ -85,6 +85,19 @@ def _svc(ledger=None, store=None):
     ])
     svc._file_ledger_obj = ledger or _Ledger()
     svc._session_seen_files = {}
+
+    # Os outros blocos do contexto do sistema (fai_20261207_8x4r) saem vazios: aqui
+    # só o dos arquivos da conversa interessa.
+    async def _vazio(*a, **kw):
+        return None
+
+    async def _sem_artefatos(*a, **kw):
+        return None, {}
+
+    svc._neo_identity_block = _vazio
+    svc._build_attachments_manifest = _vazio
+    svc._build_recent_missions_context = _vazio
+    svc._recent_artifacts = _sem_artefatos
     return svc
 
 
@@ -285,3 +298,48 @@ async def test_file_offer_devolve_o_arquivo_existente_sem_publicar_de_novo():
     ok = await ex.execute("file_offer", {"file_id": A})
     assert ok["offered"] is True and ok["file_id"] == A and ok["name"] == CONC
     assert (await ex.execute("file_offer", {"file_id": L}))["error"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_classificador_que_larga_a_pasta_citada_desvia_para_o_cerebro():
+    """fai_20261206_s4ui: "pasta X da minha área de trabalho" virou /Users/<eu>/X."""
+    svc = _svc()
+    await _passos_ate_o_pdf_puxado(svc)
+    capturado = {}
+
+    async def _cerebro(session_id, user_message, history, decision, trace, sys_context, **kw):
+        capturado["decision"] = decision
+        yield AIServiceResponse(intent=IntentType.DIRECT_RESPONSE, session_id=session_id, message="ok", is_final=True)
+
+    svc._handle_direct_response = _cerebro
+    svc._build_system_context = lambda md: "base"
+    decision = RoutingDecision(
+        intent=IntentType.CLIENT_TOOL, tool_name="save_generated_file", needs_plan=False,
+        tool_arguments={"file_id": A, "file_name": CONC, "destination": "/Users/usuario/teste-de-analise"},
+    )
+    md = {"home_dir": "/Users/usuario", "desktop_dir": "/Users/usuario/Desktop"}
+    respostas = [r async for r in svc._handle_client_tool(
+        session_id=SESSAO, user_message="salva na pasta teste-de-analise da minha área de trabalho",
+        decision=decision, metadata=md,
+    )]
+    assert all(r.tool_request is None for r in respostas)
+    assert "desktop/teste-de-analise" in capturado["decision"].explanation
+
+
+@pytest.mark.asyncio
+async def test_classificador_com_atalho_e_subpasta_entrega_no_caminho_absoluto():
+    svc = _svc()
+    await _passos_ate_o_pdf_puxado(svc)
+    svc.settings = SimpleNamespace(neo_file_actuation_enabled=False)
+    decision = RoutingDecision(
+        intent=IntentType.CLIENT_TOOL, tool_name="save_generated_file", needs_plan=False,
+        tool_arguments={"file_id": A, "file_name": CONC, "destination": "desktop/teste-de-analise"},
+    )
+    md = {"home_dir": "/Users/usuario", "desktop_dir": "/Users/usuario/Desktop"}
+    respostas = [r async for r in svc._handle_client_tool(
+        session_id=SESSAO, user_message="salva na pasta teste-de-analise da minha área de trabalho",
+        decision=decision, metadata=md,
+    )]
+    import json
+    argumentos = json.loads(next(r.tool_request for r in respostas if r.tool_request)["arguments"])
+    assert argumentos["destination"] == TESTE_DIR

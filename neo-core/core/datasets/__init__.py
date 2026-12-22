@@ -6,7 +6,7 @@ O mesmo schema alimenta o DDL, a validação de write, o bloco lido pelo cérebr
 e a tela genérica do neo-panel.
 """
 
-from core.datasets.ddl import DATA_SCHEMA, build_table_name, new_code
+from core.datasets.ddl import build_table_name, new_code
 from core.datasets.registry import Dataset, DatasetNotFound, DatasetRegistry
 from core.datasets.schema import (
     FIELD_TYPES,
@@ -19,7 +19,6 @@ from core.datasets.schema import (
 from core.datasets.service import DatasetService
 
 __all__ = [
-    "DATA_SCHEMA",
     "FIELD_TYPES",
     "Dataset",
     "DatasetNotFound",

@@ -1,10 +1,10 @@
-"""Classificação de erro de comando client-side (CLIENT_TOOL) — "No such file or
-directory" (caminho ausente) precisa ser distinguido de "command not found"
-(binário ausente). Confundir os dois manda o playbook de flatpak/snap/dpkg
-(pensado pra achar um APP sumido) vasculhar o sistema atrás de um coreutil
-comum como `cp`, o que nunca acha nada e é caro o bastante pra travar o turno
-até o timeout do client (sessão c7e2d5ed: `cp /workspace/...` — caminho só
-existe no sandbox remoto, não no disco do usuário).
+"""Trava determinística contra comando que cruza o sandbox e o disco do usuário.
+
+Um comando para a máquina dele que cita `/workspace` (o sandbox da VPS) nunca roda lá:
+vira turno do cérebro. E `save_generated_file` só sai com `file_id` que existe no
+catálogo. A classificação de erro que morava aqui saiu com o roteiro de recuperação
+(docs/terminal-e-busca-local-plan.md, F1a); a falha de shell agora vai direto ao
+cérebro, ver tests/test_falha_de_shell_vai_ao_cerebro.py.
 """
 
 from uuid import uuid4
@@ -17,62 +17,6 @@ from shared.types import IntentType, RoutingDecision
 
 def _svc():
     return object.__new__(AIService)
-
-
-def test_no_such_file_is_path_not_found_not_command_not_found():
-    err = "cp: /workspace/financas_2026-07.csv: No such file or directory"
-    assert AIService._detect_error_type(err, command="cp /workspace/financas_2026-07.csv /Users/usuario/Desktop/x.csv") == "path_not_found"
-
-
-def test_command_not_found_still_classified_correctly():
-    assert AIService._detect_error_type("zsh: command not found: blender") == "command_not_found"
-    assert AIService._detect_error_type("bash: foo: código 127") == "command_not_found"
-
-
-def test_permission_denied_unaffected():
-    assert AIService._detect_error_type("Permission denied") == "permission_denied"
-
-
-def test_http_404_is_not_command_not_found():
-    """sessão 74539cf0: save_generated_file com file_id inválido devolveu
-    'Download falhou: 404 Not Found' — 'not found' sozinho casava com o
-    comando_not_found e mandava procurar o "programa" save_generated_file no
-    flatpak/snap (não é um binário, é um tool_name — nunca acha nada)."""
-    assert AIService._detect_error_type("Download falhou: 404 Not Found") == "unknown"
-
-
-@pytest.mark.asyncio
-async def test_recovery_skips_app_search_for_path_not_found():
-    """Sem isso, o recovery dispararia o comando de diagnóstico gigante
-    (which/flatpak/snap/dpkg/rpm/find) pra procurar "cp" no sistema — nunca
-    acha nada e é isso que estoura o timeout do client."""
-    svc = _svc()
-    recovery = await svc._recover_from_tool_error(
-        user_message="coloca esse arquivo na minha area de trabalho",
-        tool_name="run_command",
-        command="cp /workspace/financas_2026-07.csv /Users/usuario/Desktop/financas_2026-07.csv",
-        error="cp: /workspace/financas_2026-07.csv: No such file or directory",
-        retry_count=0,
-    )
-    assert recovery is None
-
-
-@pytest.mark.asyncio
-async def test_recovery_skips_app_search_for_named_tool_404():
-    """sessão 74539cf0, ponta a ponta: mesmo se o error_type escapasse pela
-    classificação de texto, uma tool nomeada (não run_command) nunca deveria
-    entrar no playbook de 'procurar o programa via flatpak/snap' — não é um
-    binário, é uma chamada estruturada."""
-    svc = _svc()
-    recovery = await svc._recover_from_tool_error(
-        user_message="tem um tool para isso save_generated_file_to_path",
-        tool_name="save_generated_file",
-        command="save_generated_file",
-        error="Download falhou: 404 Not Found",
-        tool_arguments={"file_id": "f8d", "file_name": "extrato.txt", "destination": "/Users/usuario/Desktop"},
-        retry_count=0,
-    )
-    assert recovery is None
 
 
 # ── Trava determinística contra comando cruzando sandbox↔disco do usuário ──
@@ -93,6 +37,12 @@ def _svc_que_desvia():
         yield AIServiceResponse(intent=IntentType.DIRECT_RESPONSE, session_id=session_id, message="cérebro", is_final=True)
 
     svc._handle_direct_response = _cerebro
+
+    # O contexto do turno que o cérebro recebe (fai_20261207_8x4r) não é o assunto aqui.
+    async def _sem_contexto(*a, **kw):
+        return "", {}, False
+
+    svc._contexto_do_sistema = _sem_contexto
     return svc, capturado
 
 

@@ -410,7 +410,8 @@ async def test_executor_le_o_catalogo_da_conversa_pelo_registro(monkeypatch):
 # ── 98c8bac7: adotado não vai a site; conferência mostra o texto inteiro ──
 
 
-def test_documento_so_adotado_nao_entra_no_catalogo_do_upload():
+@pytest.mark.parametrize("acao", ["adopted", "cited"])
+def test_documento_so_referenciado_nao_entra_no_catalogo_do_upload(acao):
     from datetime import datetime, timedelta
 
     from core.browser_local.pedido import arquivos_do_catalogo
@@ -428,11 +429,13 @@ def test_documento_so_adotado_nao_entra_no_catalogo_do_upload():
 
     eventos = [
         ev(0, "foto", "attached", outra, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
-        ev(1, "foto", "adopted", aqui, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
+        ev(1, "foto", acao, aqui, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
         ev(2, "cv", "attached", aqui, "curriculo.docx", "f1c004a4-d0a0-446d-9e3b-79c9bac4342f"),
     ]
     views = build_views(eventos, session_id=aqui)
-    assert all(v.in_session for v in views)  # o bloco do prompt continua igual
+    foto = next(v for v in views if v.key == "foto")
+    assert foto.in_session == (acao == "cited")
+    assert not foto.worked_in_session
     assert [c["nome"] for c in arquivos_do_catalogo(views)] == ["curriculo.docx"]
 
 

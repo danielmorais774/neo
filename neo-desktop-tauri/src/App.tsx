@@ -1,22 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { applySaved } from './lib/headlessLimits';
 import { ChatPage, QuickHelpPage } from './pages';
 import { WindowService } from './lib';
 import type { WindowResizeDirection } from './lib';
 import { DevicesTab } from './components/DevicesTab';
-import SettingsModal from './components/SettingsModal';
+import SettingsPage from './components/SettingsPage';
 import SessionsSidebar from './components/SessionsSidebar';
 import ConversationsPanel from './components/ConversationsPanel';
+import ChannelsPanel from './components/ChannelsPanel';
+import ChannelView from './components/ChannelView';
+import { closeChannel, openChannel, useOpenChannel } from './lib/channels';
+import { onExternalInputArrived } from './lib/externalInput';
+import { useLiveActive } from './lib/liveStatus';
 import AgentActivityPanel from './components/AgentActivityPanel';
 import ConversationHeader from './components/ConversationHeader';
 import JobsColumn from './components/JobsColumn';
+import CrewDesk from './components/CrewDesk';
+import CrewTextAutosaves from './components/CrewTextAutosaves';
+import DesktopRail, { type DesktopSection } from './components/DesktopRail';
+import { crew } from './lib/crew';
+import type { OpenTextDocument, UpdateRoomTextDocuments } from './lib/crewFiles';
+import { useCrewInbox } from './hooks/useCrewInbox';
 import { ColumnSplit, SideColumn } from './components/ChatColumns';
 import { useWideLayout } from './hooks/useWideLayout';
 import { readColumnOpen, storeColumnOpen } from './lib/chatPrefs';
 import { useTheme } from './themes/useTheme';
 import './App.css';
-import './index.css';
-import './styles/themes.css';
 
 const _urlMode = new URLSearchParams(window.location.search).get('mode');
 
@@ -35,9 +44,87 @@ function App() {
   const [coreStatus, setCoreStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking');
   const [activeTab, setActiveTab] = useState<'chat' | 'devices'>('chat');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [rendered, setRendered] = useState(false);
   const { theme, setTheme } = useTheme();
+  const [crewEnabled, setCrewEnabled] = useState(false);
+  const [roomFiles, setRoomFiles] = useState<Record<string, OpenTextDocument[]>>({});
+  const updateRoomFiles = useCallback<UpdateRoomTextDocuments>((room, update) => {
+    setRoomFiles((current) => ({ ...current, [room]: update(current[room] ?? []) }));
+  }, []);
+  const crewInbox = useCrewInbox(crewEnabled);
+  const [area, setArea] = useState<'neo' | 'rooms' | 'bots'>(() => {
+    const saved = localStorage.getItem('neo-area');
+    return saved === 'crew' || saved === 'rooms' ? 'rooms' : saved === 'bots' ? 'bots' : 'neo';
+  });
+  const [userName, setUserName] = useState(() => localStorage.getItem('neo-desktop-display-name') || 'Você');
+  const navigate = useCallback((section: DesktopSection) => {
+    setSessionsOpen(false);
+    setSettingsOpen(section === 'settings');
+    if (section === 'settings') return;
+    setActiveTab(section === 'devices' ? 'devices' : 'chat');
+    if (section !== 'devices') {
+      setArea(section);
+      localStorage.setItem('neo-area', section);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (_urlMode === 'quick-help' || coreStatus !== 'connected') return;
+    let active = true;
+    async function readStatus() {
+      try {
+        const status = await crew.status();
+        if (active) setCrewEnabled(status.enabled);
+      } catch {
+        // Preserva a seleção durante interrupções do Core.
+      }
+    }
+    void readStatus();
+    const timer = window.setInterval(readStatus, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [coreStatus]);
+  // Canal aberto no centro (neo-core/docs/canais-plan.md §9): o ChatPage continua
+  // montado por baixo, escondido, para não perder o turno da conversa.
+  const channelOpen = useOpenChannel();
+  // O overlay do Live mora no ChatPage: com o Live aberto, o chat volta à frente
+  // (o canal reaparece quando o Live termina).
+  const liveActive = useLiveActive();
+  // A palavra de despertar também pode abrir o Live enquanto os ajustes estão visíveis.
+  const [previousLiveActive, setPreviousLiveActive] = useState(liveActive);
+  if (previousLiveActive !== liveActive) {
+    setPreviousLiveActive(liveActive);
+    if (liveActive) setSettingsOpen(false);
+  }
+  const showChannel = channelOpen && !liveActive ? channelOpen : null;
+  const showCrew = activeTab === 'chat' && crewEnabled && area !== 'neo' && !liveActive;
+
+  // "Abrir no canal" no popup de um aviso do Neo (o Rust já trouxe a janela).
+  useEffect(() => {
+    const off = window.electronAPI?.onNotificationAction?.((event) => {
+      if (event.action_type !== 'open_channel') return;
+      const payload = (event.action_payload || {}) as { channel?: string; session_id?: string };
+      if (!payload.channel) return;
+      navigate('neo');
+      openChannel(String(payload.channel), payload.session_id ? String(payload.session_id) : null);
+    });
+    return () => off?.();
+  }, [navigate]);
+
+  // Entrada externa (POST /v1/input, src-tauri/src/entrada.rs): a mensagem entra
+  // numa CONVERSA, então o chat vem para a frente — da aba Dispositivos ou de um
+  // canal aberto. O ChatPage (que só existe na aba Chat) drena a fila ao montar.
+  useEffect(
+    () =>
+      onExternalInputArrived(() => {
+        navigate('neo');
+        closeChannel();
+      }),
+    [navigate]
+  );
 
   // Chat em três colunas (neo-core/docs/desktop-chat-tres-colunas-plan.md): só na
   // aba Chat e só com a janela larga. Abaixo de 960 px a tela é a de sempre.
@@ -81,7 +168,19 @@ function App() {
   const handleWindowDragStart = (event: React.MouseEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    WindowService.startDragging();
+    if (event.detail === 2) {
+      void WindowService.toggleMaximize();
+      return;
+    }
+    if (event.detail === 1) {
+      void WindowService.startDragging();
+    }
+  };
+
+  const handleTitlebarDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    void WindowService.toggleMaximize();
   };
 
   const handleResizeStart = (direction: WindowResizeDirection) => (event: React.MouseEvent<HTMLDivElement>) => {
@@ -95,35 +194,40 @@ function App() {
 
   useEffect(() => {
     console.log('[Neo] App mounted');
-    setRendered(true);
-    let cancelled = false;
 
     // Tetos do navegador headless: o Rust não persiste, então o que o usuário
     // escolheu na Config é reaplicado aqui, uma vez, no boot.
     void applySaved();
 
-    const checkCoreStatus = async () => {
-      try {
-        console.log('[Neo] Checking core status via window.electronAPI');
-        const api = window.electronAPI;
-        console.log('[Neo] electronAPI available:', !!api);
-        const result = await window.electronAPI?.getNeoCoreStatus?.();
-        console.log('[Neo] Core status result:', result);
-        if (cancelled) return;
+    if (_urlMode === 'quick-help') return;
 
-        setCoreStatus(result?.connected ? 'connected' : 'disconnected');
-      } catch (err) {
-        console.error('[Neo] Core status error:', err);
+    let cancelled = false;
+    let checking = false;
+    const checkCoreStatus = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const result = await window.electronAPI?.getNeoCoreStatus?.();
+        if (!cancelled) setCoreStatus(result?.connected ? 'connected' : 'disconnected');
+      } catch {
         if (!cancelled) setCoreStatus('disconnected');
+      } finally {
+        checking = false;
       }
     };
 
-    checkCoreStatus();
-    const interval = setInterval(checkCoreStatus, 8000);
+    void checkCoreStatus();
+    const interval = window.setInterval(checkCoreStatus, 8000);
+    window.addEventListener('focus', checkCoreStatus);
+    window.addEventListener('offline', checkCoreStatus);
+    window.addEventListener('online', checkCoreStatus);
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkCoreStatus);
+      window.removeEventListener('offline', checkCoreStatus);
+      window.removeEventListener('online', checkCoreStatus);
     };
   }, []);
 
@@ -133,11 +237,7 @@ function App() {
     });
   }, [activeTab]);
 
-  if (_urlMode === 'quick-help') {
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
-    return <QuickHelpPage />;
-  }
+  if (_urlMode === 'quick-help') return <QuickHelpPage />;
 
   return (
     <div className="app">
@@ -160,8 +260,17 @@ function App() {
         />
       ))}
 
-      <div className="window-titlebar" onMouseDown={handleWindowDragStart}>
-        <div className="window-controls" aria-label="Controles da janela" onMouseDown={(event) => event.stopPropagation()}>
+      <div
+        className="window-titlebar"
+        onMouseDown={handleWindowDragStart}
+        onDoubleClick={handleTitlebarDoubleClick}
+      >
+        <div
+          className="window-controls"
+          aria-label="Controles da janela"
+          onMouseDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
           <button
             type="button"
             className="window-control window-control-close"
@@ -182,158 +291,148 @@ function App() {
           />
         </div>
         <div className="window-title">Neo Assistant</div>
-        <div className="window-titlebar-spacer" />
-      </div>
-
-      <div className="titlebar">
-        <div className="titlebar-drag" onMouseDown={handleWindowDragStart}>
-          <div className="header-left">
-            <div className="header-avatar">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="11" width="18" height="10" rx="2" />
-                <circle cx="9" cy="16" r="1" fill="currentColor" />
-                <circle cx="15" cy="16" r="1" fill="currentColor" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </svg>
-            </div>
-            <div className="header-info">
-              <span className="header-name">Neo Assistant</span>
-              <span className={`header-status ${coreStatus}`}>
-                <span className="status-indicator"></span>
-                {coreStatus === 'connected'
-                  ? 'Conectado'
-                  : coreStatus === 'checking'
-                    ? 'Verificando conexão...'
-                    : 'Desconectado'}
-              </span>
-            </div>
+        {!settingsOpen && activeTab === 'chat' && !showCrew && (
+          <div
+            className="titlebar-buttons"
+            onMouseDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {/* Com a coluna de conversas na tela, "Novo chat" e a lista estão nela. */}
+            {!showLeft && (
+              <button
+                className="btn-new-chat-header"
+                onClick={() => window.dispatchEvent(new CustomEvent('neo-new-chat'))}
+                title="Novo chat"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                Novo chat
+              </button>
+            )}
+            {!showLeft && (
+              <button
+                className="btn-sessions-header"
+                title="Sessões anteriores"
+                onClick={() => setSessionsOpen(!sessionsOpen)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <polyline points="3 3 3 8 8 8" />
+                  <polyline points="12 7 12 12 15.5 14" />
+                </svg>
+              </button>
+            )}
+            {columns && (
+              <>
+                <button
+                  type="button"
+                  className={`btn-column-toggle${showLeft ? ' active' : ''}`}
+                  onClick={toggleLeft}
+                  aria-pressed={showLeft}
+                  aria-label={showLeft ? 'Esconder conversas' : 'Mostrar conversas'}
+                  title={showLeft ? 'Esconder conversas' : 'Mostrar conversas'}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <line x1="9" y1="3" x2="9" y2="21" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`btn-column-toggle${showRight ? ' active' : ''}`}
+                  onClick={() => setRight(!showRight)}
+                  aria-pressed={showRight}
+                  aria-label={showRight ? 'Esconder segundo plano' : 'Mostrar segundo plano'}
+                  title={showRight ? 'Esconder segundo plano' : 'Mostrar segundo plano'}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <line x1="15" y1="3" x2="15" y2="21" />
+                  </svg>
+                </button>
+              </>
+            )}
           </div>
-        </div>
-        <div className="titlebar-tabs">
-          <button
-            className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
-            onClick={() => setActiveTab('chat')}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-            </svg>
-            Chat
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'devices' ? 'active' : ''}`}
-            onClick={() => setActiveTab('devices')}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-              <line x1="8" y1="21" x2="16" y2="21"/>
-              <line x1="12" y1="17" x2="12" y2="21"/>
-            </svg>
-            Devices
-          </button>
-        </div>
-        <div className="titlebar-buttons">
-          {/* Com a coluna de conversas na tela, "Novo chat" e a lista estão nela. */}
-          {!showLeft && (
-            <button
-              className="btn-new-chat-header"
-              onClick={() => window.dispatchEvent(new CustomEvent('neo-new-chat'))}
-              title="Novo chat"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              Novo chat
-            </button>
-          )}
-          {!showLeft && (
-            <button
-              className="btn-sessions-header"
-              title="Sessões anteriores"
-              onClick={() => setSessionsOpen(!sessionsOpen)}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <polyline points="3 3 3 8 8 8" />
-                <polyline points="12 7 12 12 15.5 14" />
-              </svg>
-            </button>
-          )}
-          {columns && (
-            <>
-              <button
-                type="button"
-                className={`btn-column-toggle${showLeft ? ' active' : ''}`}
-                onClick={toggleLeft}
-                aria-pressed={showLeft}
-                aria-label={showLeft ? 'Esconder conversas' : 'Mostrar conversas'}
-                title={showLeft ? 'Esconder conversas' : 'Mostrar conversas'}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="9" y1="3" x2="9" y2="21" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className={`btn-column-toggle${showRight ? ' active' : ''}`}
-                onClick={() => setRight(!showRight)}
-                aria-pressed={showRight}
-                aria-label={showRight ? 'Esconder segundo plano' : 'Mostrar segundo plano'}
-                title={showRight ? 'Esconder segundo plano' : 'Mostrar segundo plano'}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="15" y1="3" x2="15" y2="21" />
-                </svg>
-              </button>
-              <span className="titlebar-divider" aria-hidden="true" />
-            </>
-          )}
-          <button
-            className="btn-settings-header"
-            title="Configurações"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
+        )}
+      </div>
+
+      <div className="desktop-shell">
+        <DesktopRail
+          active={settingsOpen ? 'settings' : activeTab === 'devices' ? 'devices' : showCrew ? area : 'neo'}
+          crewEnabled={crewEnabled} coreStatus={coreStatus} pending={crewInbox.length} userName={userName}
+          settingsButtonRef={settingsButtonRef} onNavigate={navigate} onProfile={(name) => {
+            setUserName(name);
+            localStorage.setItem('neo-desktop-display-name', name);
+          }}
+        />
+        {settingsOpen && (
+          <SettingsPage
+            theme={theme}
+            onThemeChange={setTheme}
+            onBack={() => {
+              setSettingsOpen(false);
+              settingsButtonRef.current?.focus();
+            }}
+          />
+        )}
+        {/* Mantém a conversa e o trabalho da Oficina montados ao abrir ajustes. */}
+        <div className="desktop-workspace" hidden={settingsOpen}>
+          <CrewTextAutosaves rooms={roomFiles} updateRoom={updateRoomFiles} />
+          {showCrew && <CrewDesk key={area} view={area === 'bots' ? 'bots' : 'rooms'} inbox={crewInbox} userName={userName}
+            roomFiles={roomFiles} updateRoomFiles={updateRoomFiles} />}
+          <div hidden={showCrew} className={`app-content${columns ? ` app-content--cols layout-${layout}` : ''}`}>
+            {activeTab === 'chat' ? (
+              <>
+                {showLeft ? (
+                  <SideColumn
+                    side="left"
+                    defaultWidth={layout === 'wide' ? 300 : 280}
+                    ariaLabel="Conversas e agentes da sessão"
+                  >
+                    <ColumnSplit
+                      top={
+                        <div className="left-top-stack">
+                          <ChannelsPanel />
+                          <ConversationsPanel />
+                        </div>
+                      }
+                      bottom={<AgentActivityPanel />}
+                    />
+                  </SideColumn>
+                ) : null}
+                <div className={`chat-center${columns ? ' chat-center--cols' : ''}`}>
+                  {showChannel ? <ChannelView key={showChannel.slug} open={showChannel} crewItems={showChannel.slug === "geral" ? crewInbox : []} /> : null}
+                  <div className="chat-center-chat" hidden={!!showChannel}>
+                    {columns ? <ConversationHeader onShowJobs={() => setRight(true)} /> : null}
+                    <ChatPage />
+                  </div>
+                </div>
+                {showRight ? (
+                  <SideColumn
+                    side="right"
+                    defaultWidth={layout === 'wide' ? 340 : 320}
+                    ariaLabel="Tarefas em segundo plano"
+                    className={layout === 'medium' ? 'side-drawer' : undefined}
+                  >
+                    <JobsColumn onClose={layout === 'medium' ? () => setRightDrawer(false) : undefined} />
+                  </SideColumn>
+                ) : null}
+              </>
+            ) : (
+              <DevicesTab />
+            )}
+          </div>
+
         </div>
       </div>
 
-      {/* As posições dos filhos são fixas (coluna | centro | coluna, com `null`
-          no lugar da que está escondida): mostrar ou esconder uma coluna, ou
-          mudar a largura da janela, NÃO remonta o ChatPage (perderia o turno). */}
-      <div className={`app-content${columns ? ` app-content--cols layout-${layout}` : ''}`}>
-        {activeTab === 'chat' ? (
-          <>
-            {showLeft ? (
-              <SideColumn
-                side="left"
-                defaultWidth={layout === 'wide' ? 300 : 280}
-                ariaLabel="Conversas e agentes da sessão"
-              >
-                <ColumnSplit top={<ConversationsPanel />} bottom={<AgentActivityPanel />} />
-              </SideColumn>
-            ) : null}
-            <div className={`chat-center${columns ? ' chat-center--cols' : ''}`}>
-              {columns ? <ConversationHeader onShowJobs={() => setRight(true)} /> : null}
-              <ChatPage />
-            </div>
-            {showRight ? (
-              <SideColumn
-                side="right"
-                defaultWidth={layout === 'wide' ? 340 : 320}
-                ariaLabel="Tarefas em segundo plano"
-                className={layout === 'medium' ? 'side-drawer' : undefined}
-              >
-                <JobsColumn onClose={layout === 'medium' ? () => setRightDrawer(false) : undefined} />
-              </SideColumn>
-            ) : null}
-          </>
-        ) : (
-          <DevicesTab />
+      <div role="status">
+        {coreStatus === 'disconnected' && (
+          <p className="core-offline-banner">
+            <span className="core-offline-dot" aria-hidden="true" />
+            Sem conexão com o servidor. Tentando reconectar…
+          </p>
         )}
       </div>
 
@@ -345,14 +444,6 @@ function App() {
           window.dispatchEvent(new CustomEvent('neo-load-session', { detail: { sessionId } }));
         }}
       />
-
-      {settingsOpen && (
-        <SettingsModal
-          theme={theme}
-          onThemeChange={setTheme}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
     </div>
   );
 }

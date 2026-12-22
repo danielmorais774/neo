@@ -1,0 +1,82 @@
+{
+  "caminho": "v2",
+  "pedido": "P3",
+  "rodada": 2,
+  "conta": "-",
+  "inicio": "2026-12-01T02:06:06.734826+00:00",
+  "modelos": [
+    "deepseek/deepseek-v4-flash@baidu",
+    "deepseek/deepseek-v4-flash@baidu"
+  ],
+  "resposta": "# Notícias do Dia sobre Inteligência Artificial: 1 de Dezembro de 2026\n\n## Resumo executivo\n\nEm 1º de dezembro de 2026, o noticiário de IA não registrou lançamentos comerciais ou avanços científicos, mas revelou dois movimentos contrastantes: ferramentas de IA estão ampliando a capacidade de execução de campanhas de invasão cibernética [6], enquanto o Rio de Janeiro anunciou uma política inédita de IA na Educação com restrições etárias progressivas [5]. O debate ético ganhou institucionalidade com o seminário da AGU sobre ética e integridade [1], e o secretário municipal de Educação justificou as restrições como proteção à criatividade e à leitura das crianças [5]. A ausência de ação federal e a escassez de detalhes técnicos sobre o uso ofensivo da tecnologia marcam as lacunas do dia.\n\n## Inovações e Lançamentos\n\nA cobertura de inovações e lançamentos em IA para o dia 1º de dezembro de 2026 é, na prática, escassa. A única evidência disponível — uma notícia datada de 30 de novembro [6] — não documenta nenhum anúncio empresarial, produto novo ou descoberta científica publicada no período coberto. Isso, por si só, é um dado relevante: o noticiário de IA do dia não foi dominado por releases comerciais, mas por um alerta sobre o uso ofensivo da tecnologia. Antes de especular, é preciso registrar essa lacuna: não há fontes que sustentem a existência de lançamentos específicos de empresas (como modelos, APIs ou plataformas) nem de avanços técnicos revisados por pares divulgados em 1º de dezembro. Qualquer afirmação concreta sobre esses tópicos seria fabricação.\n\nO que a evidência entrega é um sinal indireto de inovação: ferramentas de IA estão ampliando a capacidade de execução de campanhas de invasão [6]. Embora o trecho não especifique quais ferramentas, quais empresas ou quais técnicas, ele sugere um avanço aplicado em cibersegurança ofensiva. Isso aponta para um tipo de inovação que não é produto de prateleira, mas sim de capacitação tática: provavelmente envolve automação de reconhecimento, geração de mensagens de phishing personalizadas ou adaptação em tempo real a defesas. A notícia, no entanto, carece de detalhes técnicos — não informa se o avanço vem de modelos maiores, de integração com agentes autônomos ou de otimização de infraestrutura. Essa ausência limita a análise: pode-se afirmar que a IA está sendo empregada para escalar ataques, mas não se pode precisar o mecanismo.\n\nA menção a \"campanhas de invasão\" sugere que o desenvolvimento está no campo de sistemas multiagente ou de orquestração, onde a IA coordena múltiplos passos de um ataque. Se isso se confirmar, seria coerente com a tendência de agentes autônomos que executam sequências longas de tarefas — um tópico que esta seção esperaria encontrar em lançamentos comerciais, mas que aqui aparece apenas no contexto de uso malicioso. A ausência de notícias de lançamentos legítimos no mesmo dia pode indicar um ciclo de atenção midiática, mas não necessariamente uma paralisação da inovação: empresas podem ter feito anúncios menores, não capturados pela fonte [6]. Isso é uma limitação da evidência, não um fato sobre o setor.\n\nA relação com as outras seções do relatório é direta. Se ferramentas de IA ampliam a capacidade de invasão [6], isso alimenta tanto a discussão de regulação (quem controla o acesso a essas ferramentas? há barreiras legais?) quanto os debates éticos (responsabilidade por danos causados por ataques automatizados). A seção de Regulação e Políticas Públicas deverá tratar de respostas estatais, mas cabe notar aqui que a inovação ofensiva frequentemente corre à frente do marco normativo, criando uma defasagem que a evidência, mesmo limitada, ilustra.\n\nSobre avanços científicos, não há qualquer informação. A fonte [6] é uma notícia, não um paper ou preprint. Portanto, não posso afirmar que houve divulgação de pesquisas em IA hoje. Essa é uma lacuna que o relatório deve explicitar, recomendando acompanhamento de fontes especializadas (arXiv, conferências, comunicados de institutos de pesquisa) para preencher em edições futuras.\n\nEm suma: a seção de inovações e lançamentos de hoje é definida não por anúncios de produto, mas por um relato de uso ofensivo de IA, que evidencia um vetor de inovação preocupante. A ausência de outras notícias não deve ser interpretada como ausência de atividade — é antes um reflexo do que as fontes priorizaram. O relatório precisa reconhecer essa limitação e evitar inferir que o setor está parado. O dado concreto, ainda que singleton, é suficiente para indicar uma direção: a inovação em IA está sendo aplicada em táticas de invasão, com consequências que outras seções explorarão. Para uma cobertura completa, seria necessário consultar fontes adicionais — um esforço que fica registrado como recomendação.\n\n## Regulação e Políticas Públicas\n\nA principal movimentação regulatória registrada nesta data não vem de Brasília, mas de uma prefeitura: o Rio de Janeiro planeja instituir uma Política de Inteligência Artificial na Educação, descrita pela imprensa como \"iniciativa inédita no país\" [5]. O anúncio, veiculado em 29 de novembro, ganha relevância justamente por deslocar o eixo do debate regulatório para o plano municipal e setorial — a educação básica —, onde a atuação estatal tem sido mais tímida do que em áreas como saúde ou segurança. Trata-se de um plano, não de uma lei aprovada, o que indica uma regulação em gestação, possivelmente por decreto ou resolução, mas a arquitetura desenhada já permite antecipar o modelo de governança proposto.\n\nO traço mais distintivo da política é a progressividade etária do acesso à IA, com três faixas de restrição e flexibilização. Para crianças de 6 a 10 anos, o uso da IA fica restrito, e o professor só poderá utilizá-la \"com outras ferramentas\" [5] — uma fórmula ambígua, que parece exigir que a IA seja mediada, complementada ou contrabalançada por outros recursos pedagógicos, mas sem especificar quais ou com que critérios de avaliação. Já para alunos de 11 e 12 anos, o educador que quiser usar IA precisa \"apresentar o projeto pedagógico à secretaria\" [5], instituindo um crivo burocrático prévio, uma espécie de licenciamento caso a caso. Para maiores de 13 anos, o uso é liberado, mas sujeito à \"curadoria de atividades propostas pelos professores\" [5], o que transfere o controle para a prática docente, ainda que sem detalhar o que essa curadoria exige — seleção de material? validação de respostas? supervisão de uso?\n\nLidas em conjunto, as três faixas revelam uma lógica regulatória de escada: quanto menor a idade, maior o controle institucional; quanto maior, maior a autonomia, mas sempre ancorada na responsabilidade do professor. Não há proibição total em nenhuma faixa, nem liberação total. O mecanismo é o da condicionalidade progressiva, comum em políticas de proteção ao desenvolvimento infantil, mas raro no campo de IA, onde a maioria dos marcos discute transparência algorítmica ou risco sistêmico, não restrições etárias de uso pedagógico. Essa escolha sugere uma preocupação específica com a vulnerabilidade cognitiva das crianças pequenas — mas também abre questões: a faixa de 6 a 10 anos é justamente a do letramento, onde a IA poderia atuar como ferramenta de apoio à alfabetização; a restrição pode proteger, mas também pode excluir benefícios.\n\nComparativamente, o desenho carioca é mais granular do que experiências nacionais que tratam a IA educacional de forma homogênea. Não há, nas evidências disponíveis, qualquer menção a consulta pública, participação de especialistas em desenvolvimento infantil ou debate com a sociedade civil — o que não invalida a iniciativa, mas aponta a lacuna de transparência no processo de formulação. Ademais, a política é apenas anunciada como planejamento; faltam cronograma, orçamento e definição sobre quais ferramentas serão permitidas — comerciais, open-source, desenvolvidas pela própria prefeitura? —, bem como mecanismos de monitoramento e sanção para o descumprimento.\n\nO silêncio mais notável nas evidências é o da esfera federal. Não há registro de pronunciamento do Ministério da Educação, da ANPD ou do Congresso sobre o tema nesta data, o que pode indicar que a regulação de IA na educação segue descentralizada, na prática, ainda que o PL 2338/2023 tramite no Senado. O caso carioca, assim, funciona como um experimento local que pode gerar aprendizado para políticas nacionais — ou, ao contrário, aprofundar desigualdades inter-regionais no acesso e na qualidade do uso de IA nas escolas, já que não há sinal de coordenação federativa. A ausência de evidências sobre debates em outras instâncias, contudo, não permite afirmar que não ocorreram; apenas não chegaram ao noticiário coletado. Para um relatório mais robusto, seria necessário verificar atas do CNE, pautas do Congresso e comunicados do MEC — lacuna que fica registrada aqui.\n\n## Debates Éticos e Impactos Sociais\n\n### Institucionalização do debate ético\n\nO dia noticioso de 1º de dezembro de 2026 traz à tona um duplo movimento: enquanto a inteligência artificial avança em ritmo acelerado, as instituições públicas e a sociedade civil tentam traduzir princípios éticos em políticas concretas. Um sintoma desse processo é o seminário promovido pela Advocacia-Geral da União (AGU) em 23 e 24 de novembro, que dedicou sessões específicas a \"ética, integridade, tecnologia e inteligência artificial\" [1]. Ainda que o evento tenha caráter oficial e voltado ao serviço público, sua realização sinaliza que o Estado brasileiro não está tratando a IA apenas como tema de inovação, mas como questão de integridade institucional. O fato de a AGU — órgão de defesa e consultoria jurídica do Executivo — pautar esses temas indica uma preocupação com os riscos legais e morais do uso da tecnologia na administração pública, e não somente com sua eficiência.\n\n### Educação: restrição como proteção à infância\n\nNo campo educacional, a discussão ganha contornos mais concretos e, por isso, mais sensíveis. O secretário municipal de Educação, em declaração divulgada em 29 de novembro, defendeu explicitamente a adoção de restrições ao uso de IA no ensino, sob a justificativa de preservar a criatividade e o hábito da leitura das crianças [5]. Sua fala — \"Queremos estabelecer restrições para que o ensino, principalmente das crianças, não seja afetado\" — revela um diagnóstico, ainda que preliminar, de que a exposição precoce a ferramentas generativas pode atrofiar habilidades cognitivas fundamentais. Não se trata de\n\n## Conclusão\n\nO conjunto das evidências permite afirmar que a agenda de IA em 1º de dezembro de 2026 foi definida por dois polos: a aplicação ofensiva da tecnologia, que avança sem barreiras explícitas, e a tentativa local de conter seus efeitos na educação, por meio de restrições etárias. Não há discordância direta entre as fontes, mas emerge uma tensão fundamental — a mesma capacidade que potencializa ataques cibernéticos [6] é vista como ameaça ao desenvolvimento infantil [5], revelando o caráter dual da inovação. O que fica em aberto é a ausência de coordenação federativa: enquanto o Rio de Janeiro age, o governo federal silencia, e o debate ético promovido pela AGU [1] ainda não se traduziu em marcos normativos concretos. A falta de detalhes técnicos sobre as ferramentas ofensivas e a inexistência de consulta pública na formulação da política educacional limitam a profundidade da análise, apontando a necessidade de fontes mais diversificadas para cobrir a velocidade com que a IA se desloca entre a inovação e o risco.\n\n## Fontes\n\n[1] CGU Presente — https://www.gov.br/cgu/pt-br/acesso-a-informacao/acoes-e-programas/cgu-presente (2026-11-30)\n[5] Prefeitura do Rio estuda decreto para regulamentar uso da Inteligência Artificial nas escolas municipais — https://oglobo.globo.com/rio/noticia/2026/11/30/prefeitura-do-rio-regulamenta-uso-da-inteligencia-artificial-nas-escolas-municipais.ghtml (2026-11-29)\n[6] Empresas de cibersegurança ficam sobrecarregadas e recusam vítimas de ataques em meio a avanço de invasões com IA | G1 — https://g1.globo.com/tecnologia/ciberseguranca/noticia/2026/11/30/empresas-de-ciberseguranca-ficam-sobrecarregadas-e-recusam-vitimas-de-ataques-em-meio-a-avanco-de-invasoes-com-ia.ghtml (2026-11-30)\n",
+  "erro": null,
+  "stats": {
+    "queries": 4,
+    "searches": 4,
+    "fetches": 6,
+    "sources_used": 3,
+    "llm_calls": 23,
+    "duration_s": 211.8,
+    "rounds": 1,
+    "evidence_count": 11,
+    "revisions": 0,
+    "writer_model": "",
+    "empty_retries": 9,
+    "sources_with_evidence": 3
+  },
+  "duracao_s": 211.8,
+  "vistos": [
+    "https://exame.com/inteligencia-artificial/retrospectiva-2026-o-que-a-ia-mudou-no-trabalho-e-o-que-as-pesquisas-indicam-para-2027/",
+    "https://fatopaulista.com.br/frente-parlamentar-inteligencia-artificial-camara-sp/",
+    "https://g1.globo.com/tecnologia/ciberseguranca/noticia/2026/11/30/empresas-de-ciberseguranca-ficam-sobrecarregadas-e-recusam-vitimas-de-ataques-em-meio-a-avanco-de-invasoes-com-ia.ghtml",
+    "https://g1.globo.com/tecnologia/noticia/2026/11/30/anthropic-impoe-espera-de-14-dias-para-evitar-que-ia-acelere-o-proprio-desenvolvimento.ghtml",
+    "https://inforchannel.com.br/2026/11/30/aws-anuncia-ferramentas-de-escritorio-nativas-de-ia-e-amplia-uso-de-agentes-autonomos-nas-empresas/",
+    "https://newsletter.jornaldosjogos.com.br/p/steam-recebe-milhares-de-novos-jogos",
+    "https://oglobo.globo.com/brasil/educacao/noticia/2026/11/30/universitarios-incorporam-ia-a-rotina-academica-mas-ainda-enfrentam-duvidas-relativas-aos-limites-a-tecnologia.ghtml",
+    "https://oglobo.globo.com/economia/tecnologia/noticia/2026/11/30/anthropic-adia-lancamento-de-modelo-de-ia-para-melhorar-padrao-de-seguranca.ghtml",
+    "https://oglobo.globo.com/rio/noticia/2026/11/30/prefeitura-do-rio-regulamenta-uso-da-inteligencia-artificial-nas-escolas-municipais.ghtml",
+    "https://sempreupdate.com.br/ia-falhas-linux-squashfs-mantenedor-kernel/",
+    "https://veronoticias.com/economia/anthropic-suspende-lancamento-de-modelos-avancados-de-ia-para-reforcar-seguranca/",
+    "https://www.cmjornal.pt/tecnologia/detalhe/anthropic-prepara-revelacao-sobre-descoberta-que-pode-abalar-a-seguranca-da-criptografia-pos-quantica",
+    "https://www.cofen.gov.br/inteligencia-artificial-desafia-enfermagem-a-dominar-novas-tecnologias/",
+    "https://www.correiobraziliense.com.br/cbradar/captura-do-caranguejo-uca-volta-a-ser-liberada-no-litoral-do-parana-em-1o-de-dezembro-mas-so-de-machos-com-carapaca-a-partir-de-7-cm-e-feita-com-as-maos/",
+    "https://www.correiobraziliense.com.br/economia/2026/11/7546585-internet-concentra-407-dos-investimentos-em-midia-e-desafia-marcas.html",
+    "https://www.gizmodo.com.br/a-coreia-do-norte-criou-seu-proprio-chatgpt-mas-existe-uma-regra-que-muda-completamente-a-experiencia-de-usar-a-inteligencia-artificial-77155",
+    "https://www.gov.br/cgu/pt-br/acesso-a-informacao/acoes-e-programas/cgu-presente",
+    "https://www.msn.com/pt-pt/noticias/ultimas/a-in%C3%A9rcia-social-como-for%C3%A7a-sim%C3%A9trica-%C3%A0-inova%C3%A7%C3%A3o-na-difus%C3%A3o-da-ia/ar-AA2izrXq",
+    "https://www.segs.com.br/seguros/460209-por-que-empresas-enfrentam-dificuldades-para-ampliar-o-uso-da-inteligencia-artificial",
+    "https://www.yogonet.com/brasil/noticias/2026/11/30/10970-cibelae-promove-webinar-internacional-sobre-ciberseguranca-nas-loterias-e-ameacas-potencializadas-pela-inteligencia-artificial"
+  ],
+  "tools": [],
+  "chamadas_llm": 23,
+  "tokens": {
+    "entrada": 53493,
+    "saida": 87375
+  },
+  "fontes_citadas": 3,
+  "hosts_citados": [
+    "g1.globo.com",
+    "gov.br",
+    "oglobo.globo.com"
+  ],
+  "links": {
+    "citados": 3,
+    "no_diario": 3,
+    "fora": []
+  },
+  "numeros": {
+    "total": 5,
+    "conferidos": 5,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": 1.0
+  },
+  "fontes_relidas": 3,
+  "criterios": {
+    "P3.c1": false,
+    "P3.c2": null,
+    "P3.c3": null,
+    "P3.c4": null
+  },
+  "palavras": 1866
+}

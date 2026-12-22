@@ -1,5 +1,7 @@
 # Plano: Pesquisa Web + Deep Research — o Neo conectado à realidade
 
+> **Substituído em 01/12/2026** pela [pesquisa na web com o GPT Researcher](pesquisa-web-implementacao-plan.md) (F5). O código do Deep Research (`core/research/`, tool `deep_research`) foi removido; o que segue é histórico. A busca rápida (`web_search`/`web_fetch`) continua.
+
 > **Status:** ✅ IMPLEMENTADO E EM PRODUÇÃO (F1–F4, 2026-07-11). Validado na VPS:
 > "como foi o jogo do brasil contra a Noruega" → web_search → resposta com fato
 > real + fontes + data; deep_research → relatório em 3min24s (13 buscas, 21

@@ -1,0 +1,60 @@
+{
+  "caminho": "inline",
+  "pedido": "P4",
+  "rodada": 1,
+  "sessao": "6bcdd33c-4e8e-4456-98b5-1f66312a1b0a",
+  "conta": "dono",
+  "inicio": "2026-12-01T02:00:21.178951+00:00",
+  "duracao_s": 8.2,
+  "resposta": "Aqui está o resumo de IA dos nossos sites, gerado há 1 minuto.\n\n## Inteligência artificial — 30/11, 22:59\n1. **Keraunos Compute projeta 750 MW de capacidade de IA no Brasil em cinco anos** — A Keraunos Compute projeta alcançar até 750 megawatts de capacidade computacional voltada à inteligência artificial no Brasil nos próximos cinco anos, condicionada à demanda, infraestrutura e financiamento. Hoje a empresa tem cerca de 10 MW em projetos em desenvolvimento, incluindo um memorando de entendimento para reserva de 2 MW. A primeira estrutura de nuvem privada dedicada à IA deve entrar em operação no primeiro trimestre de 2027, na região de São Paulo. Segundo a ABDC, o Brasil ultrapassou 1 gigawatt de capacidade de TI comissionada em 2026 e concentra 41% do mercado latino-americano.\n   Fontes: [IA Brasil Notícias](https://iabrasilnoticias.com.br/keraunos-compute-projeta-alcancar-750-mw-de-capacidade-de-ia-no-brasil-em-cinco-anos/)\n2. **Nvidia anuncia mais de 200 mil chips de IA em Israel até 2030** — A Nvidia anunciou parceria com Crusoe, Highrise AI, Nebius e SDS AI para expandir a infraestrutura de inteligência artificial em Israel, com instalação de mais de 200 mil GPUs das plataformas Blackwell e Rubin. Os centros de processamento entrarão em operação gradualmente até 2030. A Nebius tem mais de 200 megawatts contratados no país, e a SDS AI adicionará 30.240 GPUs Rubin para atender à demanda ao longo de 2027, com plano de chegar a 100 mil GPUs até 2029.\n   Fontes: [CNN Brasil - IA](https://www.cnnbrasil.com.br/economia/money/inteligencia-artificial/nvidia-anuncia-instalacao-de-mais-de-200-mil-chips-de-ia-em-israel/)\n3. **Apenas 1% das ferramentas de IA catalogadas são brasileiras** — Levantamento da Tangerin AI aponta que cerca de 1% das ferramentas de IA ativas com origem identificada são brasileiras, enquanto quase 99% vêm de outros países, sendo aproximadamente metade dos Estados Unidos. O estudo analisou mais de 6 mil ferramentas registradas, das quais mais de 4 mil permanecem ativas, e identificou que mais de uma em cada quatro deixou de existir. Em produtividade, cerca de 40% saíram do ar; na geração de código, em torno de 30%; e em plataformas e infraestruturas, aproximadamente 10%.\n   Fontes: [IA Brasil Notícias](https://iabrasilnoticias.com.br/levantamento-da-tangerin-ai-indica-que-apenas-1-das-ferramentas-de-ia-catalogadas-sao-brasileiras/)\n4. **Brasil é 45º em índice que combina habilidades em IA e competências humanas** — O Brasil ocupa a 45ª posição mundial e o segundo lugar na América Latina e no Caribe no primeiro Índice de Sinergia entre IA e Competências Humanas, do Relatório Global de Competências 2026 da Coursera, que analisou 98 países. O indicador combina o desenvolvimento de competências em IA e humanas por estudantes e as condições do país para aplicá-las, usando dados do Índice de Preparação Governamental para IA da Oxford Insights. No Brasil, o indicador da Oxford Insights ficou no percentil 76, enquanto o desempenho de aprendizagem na Coursera ficou no percentil 30.\n   Fontes: [IA Brasil Notícias](https://iabrasilnoticias.com.br/brasil-ocupa-45a-posicao-global-em-indice-que-combina-habilidades-em-ia-e-competencias-humanas/)\n5. **67% das empresas recorrem a parceiros externos para implementar IA** — Pesquisa da Schneider Electric e da Omdia aponta que 67% das empresas recorrem a parceiros externos para implementar inteligência artificial. O estudo projeta que o mercado global de serviços de IA oferecidos por parceiros movimentará quase 350 bilhões de dólares até 2031.\n   Fontes: [IA Brasil Notícias](https://iabrasilnoticias.com.br/67-das-empresas-recorrem-a-parceiros-externos-para-implementar-ia-aponta-estudo/) · só manchete\n6. **AWS amplia Quick com suíte de escritório baseada em agentes de IA** — A AWS ampliou o Quick com uma suíte de escritório baseada em agentes de inteligência artificial. As novidades incluem ferramentas para documentos, planilhas e apresentações, soluções voltadas a sete setores econômicos e uma parceria com a HP para processamento híbrido de IA.\n   Fontes: [IA Brasil Notícias](https://iabrasilnoticias.com.br/aws-amplia-quick-com-suite-de-escritorio-baseada-em-agentes-de-ia/) · só manchete",
+  "erro": null,
+  "vistos": [
+    "https://iabrasilnoticias.com.br/67-das-empresas-recorrem-a-parceiros-externos-para-implementar-ia-aponta-estudo/",
+    "https://iabrasilnoticias.com.br/aws-amplia-quick-com-suite-de-escritorio-baseada-em-agentes-de-ia/",
+    "https://iabrasilnoticias.com.br/brasil-ocupa-45a-posicao-global-em-indice-que-combina-habilidades-em-ia-e-competencias-humanas/",
+    "https://iabrasilnoticias.com.br/keraunos-compute-projeta-alcancar-750-mw-de-capacidade-de-ia-no-brasil-em-cinco-anos/",
+    "https://iabrasilnoticias.com.br/levantamento-da-tangerin-ai-indica-que-apenas-1-das-ferramentas-de-ia-catalogadas-sao-brasileiras/",
+    "https://www.cnnbrasil.com.br/economia/money/inteligencia-artificial/nvidia-anuncia-instalacao-de-mais-de-200-mil-chips-de-ia-em-israel/"
+  ],
+  "jobs": [
+    {
+      "id": "2af66874-0d52-4527-9982-f059eecab78b",
+      "kind": "noticias",
+      "status": "completed",
+      "segundos": 0.3
+    }
+  ],
+  "duracao_entrega_s": 10.2,
+  "tools": [
+    "noticias_resumo"
+  ],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 6,
+  "hosts_citados": [
+    "cnnbrasil.com.br",
+    "iabrasilnoticias.com.br"
+  ],
+  "links": {
+    "citados": 6,
+    "no_diario": 6,
+    "fora": []
+  },
+  "numeros": {
+    "total": 29,
+    "conferidos": 29,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": 1.0
+  },
+  "fontes_relidas": 6,
+  "criterios": {
+    "P4.c1": true,
+    "P4.c2": true,
+    "P4.c3": null
+  },
+  "palavras": 567
+}

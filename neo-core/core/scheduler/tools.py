@@ -24,7 +24,10 @@ SCHEDULE_TOOLS: list[ToolSchema] = [
             "aviso de texto fixo (não gasta LLM), 'tool' quando existe uma ferramenta "
             "que faz o trabalho, e 'prompt' só quando na hora for preciso PENSAR — o "
             "prompt é reenviado a você como se o usuário tivesse falado. Depois de "
-            "criar, CONFIRME ao usuário o horário que voltou em 'proximo_local'."
+            "criar, CONFIRME ao usuário o horário que voltou em 'proximo_local'. "
+            "NÃO peça no texto para anotar ou comparar no caderno (wm_write/wm_read): "
+            "a memória da tarefa (o estado anterior e os últimos resultados) é guardada "
+            "pelo código quando 'so_se_mudar' ou 'memory' está ligado."
         ),
         module="scheduler",
         execution="server-side",
@@ -103,14 +106,22 @@ SCHEDULE_TOOLS: list[ToolSchema] = [
                 ),
                 required=False,
             ),
-            "sessao": ToolParameter(
-                type="string",
+            "max_runs": ToolParameter(
+                type="integer",
                 description=(
-                    "Para prompt: 'nova' (padrão), 'propria' (a tarefa acumula a própria "
-                    "conversa, útil para comparar com o resultado de ontem) ou 'ativa'."
+                    "Para tarefa que repete e tem fim: para sozinha depois de N execuções "
+                    "('para depois de 4 vezes', 'só nas próximas 3 manhãs')."
                 ),
                 required=False,
-                enum=["nova", "propria", "ativa"],
+            ),
+            "memory": ToolParameter(
+                type="boolean",
+                description=(
+                    "Para acao_tipo='prompt' que repete: lembrar das execuções anteriores "
+                    "para comparar (ex.: 'me diz o que mudou desde ontem'). Com "
+                    "so_se_mudar=true ela já liga sozinha."
+                ),
+                required=False,
             ),
         },
     ),
@@ -135,7 +146,8 @@ SCHEDULE_TOOLS: list[ToolSchema] = [
         name="schedule_update",
         description=(
             "Muda uma tarefa agendada já existente: o horário ('quando'), o texto do "
-            "prompt, o nome ou o canal. Para ligar/desligar use schedule_pause/resume."
+            "prompt, o nome, o canal ou liga a memória. Para ligar/desligar a tarefa use "
+            "schedule_pause/resume."
         ),
         module="scheduler",
         execution="server-side",
@@ -152,6 +164,14 @@ SCHEDULE_TOOLS: list[ToolSchema] = [
             "canal": ToolParameter(
                 type="string", description="Novo canal de entrega (opcional).", required=False,
                 enum=["chat", "notch", "both", "silent"],
+            ),
+            "memory": ToolParameter(
+                type="boolean",
+                description=(
+                    "true liga a memória das execuções anteriores. Daqui não dá para "
+                    "desligar: isso é na tela da agenda."
+                ),
+                required=False,
             ),
         },
     ),

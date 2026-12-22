@@ -171,5 +171,8 @@ def history_of(agent) -> object | None:
     morre no meio, o que existe é o acumulado em ``agent.state.history`` — é
     dele que saem os prints dos passos que levaram ao erro.
     """
-    hist = getattr(getattr(agent, "state", None), "history", None)
-    return hist if hist is not None and callable(getattr(hist, "screenshots", None)) else None
+    for dono in (agent, getattr(agent, "state", None)):  # 0.13: `agent.history`
+        hist = getattr(dono, "history", None)
+        if hist is not None and callable(getattr(hist, "screenshots", None)):
+            return hist
+    return None

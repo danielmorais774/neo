@@ -5,7 +5,7 @@ description = "Neo AI Assistant - Tauri Desktop App"
 authors = ["Neo"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.88.0"
 
 [lib]
 name = "neo_desktop_lib"
@@ -29,8 +29,9 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json", "multipart", "stream"] }
 log = "0.4"
+base64 = "0.22"
 uuid = { version = "1.11", features = ["v4"] }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 dirs = "5.0"
 lazy_static = "1.5"
 tonic = "0.12"
@@ -40,6 +41,9 @@ tower = "0.4"
 tungstenite = "0.24"
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 futures-util = "0.3"
+# Entrada externa (src/entrada.rs): servidor HTTP loopback. Já vinha na árvore
+# pelo tonic; aqui só liga o `serve` (tokio + http1), sem json/form/query.
+axum = { version = "0.7", default-features = false, features = ["tokio", "http1"] }
 urlencoding = "2.1"
 mime_guess = "2"
 # Arquivos do usuário (services/file_ops.rs): hash que prova "o arquivo ainda é o
@@ -48,12 +52,32 @@ sha2 = "0.10"
 hex = "0.4"
 # Shell (services/shell.rs): encerrar o GRUPO de processos no Parar e no timeout.
 libc = "0.2"
+# Política de comandos (F3a): segundo parser, usado apenas para medição.
+tree-sitter = "0.25.10"
+tree-sitter-bash = "0.25.1"
+# Busca de arquivos no desktop (F2a): motor do ripgrep e nomes sem acentos.
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+unicode-normalization = "0.1"
 # Só para desenhar as marcações NA IMAGEM (services/browser_local.rs). Desenhar
 # na página fazia a tela do usuário piscar a cada passo e atrapalhava SPAs
 # pesadas; aqui o navegador dele nunca é tocado. A versão já vinha na árvore
 # pelo tauri — o que entra de novo é só o decoder de jpeg.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 neo-imagem = { path = "crates/neo-imagem" }
+
+[target.'cfg(unix)'.dependencies]
+crew-host = { path = "crates/crew-host" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+tempfile = "3"
+toml = "0.8.2"
+unicode-casefold = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
 
 # O print do navegador local: as funções de imagem são genéricas e, sem isto,
 # rodam sem otimização no `tauri dev` (~5 s por print de tela Retina; com isto,

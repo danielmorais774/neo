@@ -207,6 +207,7 @@ const ProvidersTab = ({ reloadToken }: { reloadToken: number }) => {
         {!readOnly && (
           <NewProvider
             adapters={adapters}
+            has9router={providers.some((p) => p.name === '9router')}
             busy={busy === '__new__'}
             notice={notices.__new__ ?? null}
             revision={revision.__new__ ?? 0}
@@ -257,12 +258,14 @@ const ProvidersTab = ({ reloadToken }: { reloadToken: number }) => {
 
 const NewProvider = ({
   adapters,
+  has9router,
   busy,
   notice,
   revision,
   onCreate,
 }: {
   adapters: Adapter[];
+  has9router: boolean;
   busy: boolean;
   notice: Notice;
   revision: number;
@@ -291,6 +294,17 @@ const NewProvider = ({
         <button className="neo-btn-ghost" onClick={() => setOpen(true)}>
           + Novo provider
         </button>
+        {!has9router && adapters.some((a) => a.key === 'openai_compatible') && (
+          <button className="neo-btn-ghost" onClick={() => {
+            setName('9router');
+            setLabel('9router');
+            setAdapter('openai_compatible');
+            setBaseUrl('');
+            setOpen(true);
+          }}>
+            + 9router
+          </button>
+        )}
         {notice && <div className={notice.kind === 'ok' ? 'neo-ok' : 'neo-error'}>{notice.text}</div>}
       </div>
     );
@@ -299,6 +313,14 @@ const NewProvider = ({
   return (
     <div className="neo-card">
       <h3 className="neo-h3">Novo provider</h3>
+      {name.trim() === '9router' && adapter === 'openai_compatible' && (
+        <p className="neo-hint">
+          Informe a URL do 9router acessível pelo neo-core, incluindo /v1 (porta padrão: 20128).
+          Se o core está na VPS e o 9router no Mac, localhost não alcança o Mac: use um endereço
+          de rede acessível pela VPS. Depois de criar, grave a chave gerada no dashboard do
+          9router e cadastre os IDs completos dos modelos ou nomes dos combos.
+        </p>
+      )}
       <div className="prov-grid">
         <div className="neo-field">
           <label className="neo-field-label">Nome (slug, não muda depois)</label>
@@ -343,7 +365,7 @@ const NewProvider = ({
       <div className="neo-actions">
         <button
           className="neo-btn-primary"
-          disabled={busy || !name.trim()}
+          disabled={busy || !name.trim() || (spec?.base_url === 'required' && !baseUrl.trim())}
           onClick={() => onCreate({ name: name.trim(), label: label.trim(), adapter, base_url: baseUrl.trim() || null })}
         >
           {busy ? 'Criando...' : 'Criar'}

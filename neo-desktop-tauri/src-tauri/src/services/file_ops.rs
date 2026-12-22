@@ -66,7 +66,7 @@ pub enum Access {
 
 /// Relativos à home: credencial, chave, autostart e rc de shell. Ler já é
 /// exfiltração (o conteúdo vai pro modelo); gravar é persistência.
-const SENSITIVE_HOME: &[&str] = &[
+pub(super) const SENSITIVE_HOME: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud",
     ".config/gh", ".netrc", ".pgpass", ".git-credentials", ".npmrc", ".pypirc",
     ".local/share/opencode", "Library/Keychains", "Library/LaunchAgents",
@@ -80,16 +80,25 @@ const SYSTEM_ROOTS: &[&str] = &[
     "/Applications", "/var", "/opt", "/cores", "/dev",
 ];
 
+pub(super) const SECRET_SUFFIXES: &[&str] = &[".pem", ".key"];
+pub(super) const SECRET_PREFIXES: &[&str] = &["id_rsa", "id_ed25519"];
+
 fn looks_like_secret(path: &Path) -> bool {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     (name == ".env" || (name.starts_with(".env.") && name != ".env.example"))
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
+        || SECRET_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || SECRET_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Na busca, um item sob uma pasta de credenciais também fica fora do índice
+/// apresentado ao modelo, inclusive em cópias de projetos e volumes externos.
+pub(super) fn sensitive_for_search(path: &Path) -> bool {
+    path.ancestors().any(|p| {
+        looks_like_secret(p) || SENSITIVE_HOME.iter().any(|rel| p.ends_with(rel))
+    })
 }
 
 /// `~` expandido e absoluto obrigatório. `..` é recusado: ele permitiria escrever
@@ -145,7 +154,7 @@ pub fn real_path(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-fn allowed_roots() -> Vec<PathBuf> {
+pub(super) fn allowed_roots() -> Vec<PathBuf> {
     [dirs::desktop_dir(), dirs::document_dir(), dirs::download_dir()]
         .into_iter()
         .flatten()
@@ -556,7 +565,7 @@ fn history_dir() -> PathBuf {
     }
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("neo-desktop")
+        .join(crate::profile::STORAGE_DIR)
         .join("file-history")
 }
 
@@ -1068,6 +1077,19 @@ fn find_opencode() -> Option<PathBuf> {
 /// oferecer ao Neo o que existe aqui (um app antigo não recebe tool sem braço).
 pub fn client_tools() -> Vec<&'static str> {
     let mut tools = vec!["read_user_file", "edit_user_file", "write_file"];
+    if cfg!(target_os = "macos") {
+        tools.push("buscar_arquivos");
+        tools.push("buscar_arquivos_significado");
+        tools.push("buscar_arquivos_pistas");
+        tools.push("buscar_arquivos_sem_indice");
+        tools.push("buscar_arquivos_argus");
+        tools.push("buscar_arquivos_drive");
+        tools.push("buscar_arquivos_profundidade");
+        #[cfg(target_os = "macos")]
+        if super::busca_arquivos::visual::disponivel() {
+            tools.push("buscar_arquivos_visual");
+        }
+    }
     if opencode_bin().is_some() {
         tools.push("delegate_file_edit");
     }

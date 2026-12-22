@@ -95,27 +95,37 @@ function sireneProxy(): Plugin {
   }
 }
 
-// https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), sireneProxy()],
-  server: {
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
-      },
-      // O painel fala DIRETO com o neo-voice (o neo-core na VPS não o alcança).
-      //
-      // Tem de ser o MESMO neo-voice que o desktop usa — o do neo-host na LAN.
-      // Antes isto apontava p/ 127.0.0.1:5002, que hoje é o Core Tunnel pro
-      // neo-voice velho da VPS: o painel listava vozes e ligava/desligava o
-      // fallback numa instância que NÃO é a que fala no Modo Live (e o toggle do
-      // hedge nem existe lá — dava "neo-voice indisponível").
-      '/neo-voice': {
-        target: process.env.NEO_VOICE_URL || 'http://192.0.2.210:5002',
-        changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/neo-voice/, ''),
+export default defineConfig(({ mode }) => {
+  const isDevPanel = mode === 'neo-dev'
+  const core = isDevPanel ? 'http://127.0.0.1:8001' : 'http://127.0.0.1:8000'
+  return {
+    plugins: [
+      react(),
+      isDevPanel ? {
+        name: 'neo-panel-dev-voice',
+        configureServer(server) {
+          server.middlewares.use('/neo-voice', (_req, res) => {
+            res.statusCode = 503
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ detail: 'O serviço de voz local está disponível no Panel de Produção.' }))
+          })
+        },
+      } : sireneProxy(),
+    ],
+    server: {
+      ...(isDevPanel ? { host: '127.0.0.1', port: 5174, strictPort: true } : {}),
+      proxy: {
+        '/api': { target: core, changeOrigin: true, ws: true },
+        '/health': { target: core, changeOrigin: true },
+        ...(!isDevPanel ? {
+          // A voz do painel estável acompanha o neo-voice do Desktop na LAN.
+          '/neo-voice': {
+            target: process.env.NEO_VOICE_URL || 'http://192.0.2.210:5002',
+            changeOrigin: true,
+            rewrite: (p: string) => p.replace(/^\/neo-voice/, ''),
+          },
+        } : {}),
       },
     },
-  },
+  }
 })

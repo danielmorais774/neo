@@ -6,6 +6,8 @@ import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
+from api.access_log import protect_access_logs
+
 # Configure logging early so all loggers (including modules) respect LOG_LEVEL
 _log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
 
@@ -28,6 +30,7 @@ logging.basicConfig(
     format="%(levelname)s:     %(name)s - %(message)s",
     force=True,
 )
+protect_access_logs()
 # Silence noisy third-party loggers
 for _noisy in ("pymongo", "grpc", "grpc._cython", "httpcore", "httpx", "hpack"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
@@ -35,7 +38,7 @@ for _noisy in ("pymongo", "grpc", "grpc._cython", "httpcore", "httpx", "hpack"):
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routes import affect, auth, context, desktop, health, debug, quick_help, session_logs, knowledge_graph, whatsapp, missions, devices, app_logs, intent_config, llm_catalog, model_config, voice_config, file_edit_config, claude_code_config, transcricao_config, spotify, skills, research, files, connections, datasets, events, schedules, release
+from api.routes import affect, auth, context, desktop, health, debug, quick_help, session_logs, knowledge_graph, whatsapp, missions, devices, app_logs, intent_config, llm_catalog, model_config, voice_config, file_edit_config, claude_code_config, transcricao_config, spotify, skills, research, pesquisa_interna, files, connections, datasets, events, schedules, release, noticias, presence, attention, channels, crew
 from api.auth import assert_secret_configured, auth_mode, require_owner, require_principal
 from api.security import require_panel_jwt
 from core import (
@@ -60,6 +63,7 @@ from core.notifications import NotificationBroker
 from db import AsyncPostgresClient
 from modules.desktop import AIService, DesktopService, DESKTOP_TOOLS
 from api.routes.devices import ws_router as devices_ws_router
+from api.routes import argus_drive, email_watch
 from modules.weather import WEATHER_TOOLS, WeatherExecutor
 from modules.devices import DEVICE_CONTROL_TOOLS, DEVICES_TOOLS, DevicesExecutor
 from modules.voice import VOICE_TOOLS, VoiceExecutor
@@ -94,6 +98,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # ── Database (async) ──────────────────────────────────────────
     _db = AsyncPostgresClient(settings.database_url)
+    if settings.neo_environment == "development":
+        from sqlalchemy import text
+
+        async with _db.get_session() as session:
+            is_dev = await session.scalar(
+                text("SELECT current_schema() = :schema AND current_user = :schema"),
+                {"schema": settings.database_schema},
+            )
+        if not is_dev:
+            await _db.dispose()
+            raise RuntimeError("O Core Dev precisa conectar com a role e o schema neo_dev.")
     print(f"✅ Async database pool ready")
 
     # ── Observability (MongoDB, fire-and-forget) ──────────────────
@@ -107,8 +122,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # ── Core components ───────────────────────────────────────────
     _tool_registry = ToolRegistry()
-    _tool_executor = ToolExecutor(_tool_registry)
+    _tool_executor = ToolExecutor(_tool_registry, db=_db)
+    from core.workbench.saidas_servidor import limpar_saidas_expiradas
+
+    _saidas_gc_task = asyncio.create_task(limpar_saidas_expiradas(_db), name="limpar-saidas-expiradas")
     _llm_router = LLMRouter()
+    app.state.crew_llm_router = _llm_router
     # Catálogo de providers/modelos (painel → Providers): troca a semente pelo
     # banco e remonta os providers com as chaves gravadas lá. Nunca levanta —
     # sem as tabelas, segue com a semente (o mesmo catálogo de antes do CRUD).
@@ -232,6 +251,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         app.state.gateway_service = _gateway_service
         app.state.credential_store = _cred_store
+        # Oficina (P6 do Planejador): conta = conexão do gateway com credencial do Cofre. A Oficina só vê o nome
+        # e o estado; a verificação passa pelo mesmo pipeline do gateway.
+        from core.crew.planner_guard import GatewayAccess, set_probe
+
+        set_probe(GatewayAccess(_gateway_service, _cred_store))
         print(
             "✅ Service Gateway wired (tools service_*; cofre: "
             f"{'ON' if _cred_store else 'OFF — sem NEO_CRED_KEY'})"
@@ -260,6 +284,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _workbench_sandbox = None
     _job_manager = None
     _faxina_task = None
+    _attention_task = None
+    _observed_task = None
     if settings.workbench_enabled:
         from core.workbench import WORKBENCH_TOOLS, WorkbenchExecutor, WorkbenchSandbox
 
@@ -307,6 +333,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
         )
 
+        # Áudio como arquivo (core/audio): busca, escolha, download e conversão no
+        # sandbox, sem perguntar e sem YouTube (docs/audio-obter.md).
+        from core.audio import AUDIO_TOOLS, AudioExecutor
+
+        _tool_registry.register_many(AUDIO_TOOLS)
+        _tool_executor.register_module_executor("audio", AudioExecutor(sandbox=_workbench_sandbox))
+
+        # Conectores da pesquisa (F10): Openverse, dados oficiais BCB/IBGE e código
+        # público (este clona no sandbox). Sempre
+        # registrados; quem decide se o cérebro os vê é a flag de cada um em
+        # `[pesquisa.conectores]` (core/conectores/tools.py).
+        from core.conectores import CONECTORES_TOOLS, ConectoresExecutor
+
+        _tool_registry.register_many(CONECTORES_TOOLS)
+        _tool_executor.register_module_executor("conectores", ConectoresExecutor(sandbox=_workbench_sandbox))
+
         # Faxina do /workspace: nada mais apagava o que o Neo baixa ou gera ali.
         # Regras e liga/desliga em `[faxina]` no neo.toml (core/workbench/faxina.py).
         from core.workbench.faxina import faxina_loop
@@ -331,28 +373,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             print(f"✅ Agenda: {len(SCHEDULE_TOOLS)} tools schedule_* registradas")
 
         if settings.jobs_enabled:
-            from core.jobs import JOB_TOOLS, JobManager, build_research_runner
+            from core.jobs import JOB_TOOLS, JobManager
 
             # As tools do Claude entram sempre: quem liga e desliga é a chave do
             # neo-panel (core/claude_code/chave.py), conferida por quem as lista
             # (classificador, agente do SERVER_TOOL, cérebro) e por quem executa.
             _tool_registry.register_many(JOB_TOOLS)
-            # Runner de deep_research (kind=research), injetado sem acoplar o
-            # JobManager ao core/research (docs/web-search-deep-research-plan.md).
-            _research_runner = None
-            if settings.research_enabled and _web_search_executor is not None:
-                _research_runner = build_research_runner(
-                    db=_db,
-                    llm_router=_llm_router,
-                    web_search=_web_search_executor,
-                    sandbox=_workbench_sandbox,
-                    research_model=settings.research_model,
-                    research_model_writer=settings.research_model_writer,
-                )
-                print(
-                    f"✅ Research runner wired (volume={settings.research_model}, "
-                    f"writer={settings.research_model_writer})"
-                )
+            from core.jobs import NOTICIAS_TOOLS
+
+            _tool_registry.register_many(NOTICIAS_TOOLS)
+            # Pesquisa em segundo plano (kind=research): GPT Researcher no
+            # neo-research (docs/pesquisa-web-implementacao-plan.md §2.5).
+            from core.jobs.runner_pesquisa import build_pesquisa_runner
+
+            _research_runner = build_pesquisa_runner(
+                db=_db, sandbox=_workbench_sandbox, llm_router=_llm_router, web_search=_web_search_executor
+            )
             # Runner de browser_task (kind=browser) — delega ao container
             # neo-browser-agent (docs/browser-agent-plan.md).
             _browser_runner = None
@@ -372,6 +408,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     get_credential_store=lambda: getattr(app.state, "credential_store", None),
                     default_screenshots=settings.browser_screenshots_default,
                     max_screenshots=settings.browser_max_screenshots,
+                    trace_dir=settings.browser_trace_dir,
                 )
                 print(f"✅ Browser runner wired (url={settings.browser_agent_url})")
             # Runner do navegador LOCAL (kind=browser_local) — dirige o navegador
@@ -450,6 +487,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     max_parts_per_doc=settings.deep_read_max_parts_per_doc,
                 )
                 print("✅ Deep read runner wired (leitura delegada de documentos)")
+            # Resumo de notícias (docs/noticias-plan.md): o registry de cadastros e
+            # o File Store nascem mais abaixo neste boot — por isso os getters.
+            _noticias_runner = None
+            if settings.noticias_enabled:
+                from core.jobs import build_noticias_runner
+
+                _noticias_runner = build_noticias_runner(
+                    db=_db,
+                    llm_router=_llm_router,
+                    get_file_store=lambda: getattr(app.state, "file_store", None),
+                    get_dataset_registry=lambda: getattr(app.state, "dataset_registry", None),
+                    openrouter_key=settings.openrouter_api_key,
+                )
+                print("✅ Noticias runner wired (resumo de notícias)")
             # Claude Code delegado (docs/claude-code-delegation-plan.md): o
             # orquestrador é um só; o corpo (Mac do usuário) vem do spec do job.
             # Montado SEMPRE: a chave do neo-panel liga sem reiniciar, e o
@@ -477,6 +528,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from core.jobs import build_claude_sessao_runner
 
             _claude_sessao_runner = build_claude_sessao_runner()
+            # Chamado de suporte por e-mail (G3): lê o e-mail e as regras, tria e
+            # entrega a ficha. Montado SEMPRE; quem enfileira é o vigia, que só
+            # age com `[suporte] habilitado = true`.
+            from core.suporte import build_chamado_runner
+            from core.suporte.fechar import build_enviar_equipe
+            from core.suporte.llm import fabrica as _fabrica_triagem
+            from shared.ajustes import ajustes as _ajustes_chamado
+
+            _chamado_runner = build_chamado_runner(
+                db=_db,
+                get_store=lambda: getattr(app.state, "credential_store", None),
+                ajustes=_ajustes_chamado,
+                llm_factory=_fabrica_triagem(db=_db, llm_router=_llm_router),
+            )
+            # Revisão do PR do coder (G7): conferência em código + revisor trocável
+            # (docs/suporte-revisor-plan.md). Só roda para um chamado em `revisando`.
+            from core.suporte.revisao import build_revisao_runner
+
+            _revisao_runner = build_revisao_runner(
+                db=_db,
+                get_store=lambda: getattr(app.state, "credential_store", None),
+                ajustes=_ajustes_chamado,
+                llm_factory=_fabrica_triagem(db=_db, llm_router=_llm_router, papel="revisao"),
+                sandbox=_workbench_sandbox,
+            )
             _job_manager = JobManager(
                 db=_db,
                 sandbox=_workbench_sandbox,
@@ -489,8 +565,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 browser_local_runner=_browser_local_runner,
                 download_watch_runner=_download_watch_runner,
                 deep_read_runner=_deep_read_runner,
+                noticias_runner=_noticias_runner,
                 claude_runner=_claude_runner,
                 claude_sessao_runner=_claude_sessao_runner,
+                chamado_runner=_chamado_runner,
+                revisao_runner=_revisao_runner,
+                chamado_enviar_equipe=build_enviar_equipe(
+                    get_store=lambda: getattr(app.state, "credential_store", None),
+                    ajustes=_ajustes_chamado,
+                ),
             )
             app.state.job_manager = _job_manager
             print("✅ JobManager created (background jobs)")
@@ -508,7 +591,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _tool_registry.register_many(FILE_TOOLS)
         # conferir_cupom: gated pela skill nota-fiscal (fora do read set default).
         _tool_registry.register_many(CUPOM_TOOLS)
-        _tool_executor.register_module_executor("files", FilesExecutor(_file_store, llm=_llm_router))
+        # Composição de imagens (docs/composicao-como-tool-do-cerebro-plan.md): gated
+        # pela skill composicao-imagens; o executor é por requisição (precisa do
+        # usuário, da conversa e da mensagem do turno), ligado no laço cognitivo.
+        from core.composition.tools import COMPOSITION_TOOLS
+
+        _tool_registry.register_many(COMPOSITION_TOOLS)
+        _tool_executor.register_module_executor("files", FilesExecutor(_file_store, llm=_llm_router, db=_db))
         files.set_store(_file_store)
         app.state.file_store = _file_store
         _files_gc_task = asyncio.create_task(gc_loop(_file_store, settings.neo_files_gc_interval_s))
@@ -567,7 +656,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "datasets", DatasetsExecutor(db=_db, registry=_dataset_registry)
         )
         app.state.dataset_registry = _dataset_registry
-        print(f"✅ Datasets wired ({len(ALL_DATASET_TOOLS)} tools data_*, schema neo_data)")
+        print(f"✅ Datasets wired ({len(ALL_DATASET_TOOLS)} tools data_*, schema {settings.datasets_schema})")
 
     # ── Agregador de tools (docs/datasets-crud-plan.md §2) ────────
     # Espelha TUDO que foi registrado até aqui e dá endereço único a cada tool,
@@ -605,7 +694,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Catálogo de 1 linha/skill no prompt cognitivo + corpo sob demanda via
     # skill_read (progressive disclosure). Ver docs/skills-library-plan.md.
     _skill_library = None
+    _email_watch_editor = None
     if settings.skills_library_enabled:
+        from core.email_watch.edit import TOOLS as email_watch_tools, RuleEditor
         from core.skills.library import SkillLibrary
         from modules.skills_library import SKILLS_LIBRARY_TOOLS, SkillsLibraryExecutor
 
@@ -618,6 +709,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _tool_executor.register_module_executor(
             "skills_library", SkillsLibraryExecutor(_skill_library, _dataset_registry)
         )
+        _email_watch_editor = RuleEditor(
+            _skill_library, lambda: getattr(app.state, "credential_store", None), _db,
+        )
+        _tool_registry.register_many(email_watch_tools)
+        _tool_executor.register_module_executor("email_watch", _email_watch_editor)
 
         # Tools "gated" por skill (tool_backed): registradas no executor/registry
         # globais para despachar, mas FORA do read set default — o cognitivo só
@@ -634,6 +730,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         _tool_registry.register_many(FINANCE_TOOLS)
         _tool_executor.register_module_executor("finance", FinanceExecutor(db=_db))
+
+        # Contato e fila de atenção (presence-attention F2): gated pela skill
+        # `contato`, user-scoped como as fin_* (o global, sem usuário, recusa).
+        from modules.attention import ALL_ATTENTION_TOOLS, AttentionToolExecutor
+
+        _tool_registry.register_many(ALL_ATTENTION_TOOLS)
+        _tool_executor.register_module_executor("attention", AttentionToolExecutor(db=_db))
 
         # load() só DEPOIS de registrar as tools gated: ele valida `tools:` do
         # frontmatter contra o registry e avisaria "tools não registradas" para
@@ -773,6 +876,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pks=_pks,
         preference_extractor=preference_extractor,
         working_memory=_working_memory,
+        llm_compactacao=_llm_router,
     )
     print("✅ PromptContextSelector ready")
     context.set_context_selector(context_selector)
@@ -863,6 +967,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Agenda: None com a flag off — as tools schedule_* nem entram no toolset.
         schedule_service=_schedule_service,
     )
+    # Busca por item (docs/busca-por-item-plan.md): antes do `_job_manager.start()`,
+    # porque o boot já pode reatar um lote que o reinício interrompeu.
+    if _job_manager is not None and _file_store is not None:
+        from core.lote.servico import ServicoDeLote
+
+        _ai_service.lote_service = ServicoDeLote(
+            db=_db, jobs=_job_manager, store=_file_store, web=_web_search_executor,
+            contato=getattr(settings, "neo_wikimedia_contact", "") or "",
+        )
+        _job_manager.set_lote_runner(_ai_service.lote_service.rodar)
+        print("✅ Busca por item wired")
     # Panel /context/prompt-preview reproduces the real turn's prompt assembly
     # (classify → recover_context → register → build_prompt) read-only.
     context.set_ai_service(_ai_service)
@@ -881,13 +996,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # notifications reach the user. See docs/workbench-background-jobs-plan.md.
     if _job_manager is not None:
         from core.jobs import ProactiveDispatcher
+        from core.email_watch.actions import WatchActions
 
+        _email_watch_actions = WatchActions(_db, _ai_service)
+        _job_manager.set_email_watch_runner(_email_watch_actions.run)
         _job_manager.set_dispatcher(
             ProactiveDispatcher(
                 db=_db,
                 broker=_notification_broker,
                 llm_router=_llm_router,
                 default_model=settings.default_model,
+                file_store=_file_store,
                 # O resultado de um job só existe aqui: ele não passa por turno
                 # cognitivo nenhum, então é o dispatcher que anota no caderno.
                 # `None` com a flag desligada (o store nem é construído).
@@ -896,6 +1015,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await _job_manager.start()
         print("✅ JobManager started (dispatcher wired)")
+
+    # ── Sessão filha: o runner da etapa (docs/bots-sessao-filha-plan.md) ──
+    # Depende do AIService (o turno da filha), como o da agenda. Com
+    # [delegation] mode = "off" nenhum job bot_step nasce, e isto só fica de pé.
+    if _job_manager is not None and _ai_service is not None:
+        try:
+            from core.bots.self.runner import build_bot_step_runner
+
+            _job_manager.set_bot_step_runner(build_bot_step_runner(db=_db, ai_service=_ai_service))
+        except Exception as exc:  # noqa: BLE001 — sem a sessão filha, o resto segue
+            print(f"⚠️ Sessão filha sem runner: {exc}")
 
     # ── Agenda: runner dos disparos + o relógio ────────────────────
     # O runner precisa do AIService (turno agendado) e o JobManager precisa do
@@ -938,6 +1068,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Wire devices route
     devices.set_db(_db)
+    # Sinais de presença do Mac (docs/presence-attention-plan.md, F0): a rota
+    # resolve o aparelho pelo token, pela mesma função das rotas de device.
+    presence.set_db(_db)
+    attention.set_db(_db)
+    # Canais e blocos (docs/canais-plan.md §8, C1): leitura para a vista do desktop.
+    channels.set_db(_db)
+    crew.set_db(_db)
+    # Fila de atenção (presence-attention F2): a entrega na volta usa o mesmo
+    # broker dos jobs; o laço olha fim de silêncio/janela e expiração. Com
+    # NEO_ATTENTION_MODE=off o laço dorme sem tocar no banco.
+    from core.attention.release import attention_loop, set_context as _attention_ctx
+
+    _attention_ctx(_db, _notification_broker, _llm_router)
+    _attention_task = asyncio.create_task(attention_loop(_db), name="attention-loop")
+    # Rotina observada (presence-attention §20.7, V4): rollup das saídas uma vez
+    # por dia lógico (a 1ª passada é o backfill dos 14 dias do log). Em sombra.
+    from core.presence.observed_store import rollup_loop as _observed_loop
+
+    _observed_task = asyncio.create_task(_observed_loop(_db), name="observed-rollup")
 
     # Login de usuário (docs/api-auth-plan.md §5). O portão de autenticação em si
     # não precisa de wiring: ele resolve o token de aparelho pela mesma função das
@@ -952,7 +1101,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # registrada no registry global de propósito — ela é inline no cognitivo
     # (que tem o usuário do turno). Registrar sem executor por-request é a
     # armadilha do "registrar ≠ ligar" (neo-job-tools-dead-on-server-tool-path).
-    from core.release import ReleaseService
+    from core.release import ReleaseError, ReleaseService
     from core.release.notify import (
         build_decision_announcer,
         build_release_notifier,
@@ -969,24 +1118,61 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     set_release_service(_release_service)
 
-    release.set_service(
-        _release_service,
-        announcer=build_decision_announcer(_db),
-        # A retomada roda um turno a partir do clique. O AIService entra por
-        # getter tardio (ele é construído depois deste ponto), e o resultado
-        # volta como bolha na mesma sessão.
-        resumer=build_resumer(
-            get_ai_service=lambda: getattr(app.state, "ai_service", None),
-            announce=build_text_announcer(_db),
-            # Pedido que nasceu de uma tarefa do navegador parada no campo:
-            # aprovar CONTINUA aquela tarefa, na mesma aba, sem turno no meio.
-            resume_job=build_job_resumer(
-                db=_db, job_manager=_job_manager, announce=build_text_announcer(_db)
-            ),
-        ),
+    _announce_text = build_text_announcer(_db)
+    _announce_decision = build_decision_announcer(_db)
+    _resume_release = build_resumer(
+        get_ai_service=lambda: getattr(app.state, "ai_service", None),
+        announce=_announce_text,
+        resume_job=build_job_resumer(db=_db, job_manager=_job_manager, announce=_announce_text),
     )
+
+    async def _announce_or_edit(row):
+        from core.email_watch.edit import EDIT_RELEASE
+        from core.email_watch.owner import owner_id as watch_owner_id
+        from core.email_watch.send_card import SEND_RELEASE, send_approved
+
+        if row.tool == SEND_RELEASE:
+            try:
+                if row.user_id != await watch_owner_id(_db):
+                    result = "O dono da configuração do vigia mudou. O rascunho não foi enviado."
+                else:
+                    result = await send_approved(
+                        row, _release_service, getattr(app.state, "credential_store", None)
+                    )
+            except Exception:
+                result = "Não foi possível enviar o rascunho aprovado do vigia."
+            return await _announce_text(row, result)
+        if row.tool != EDIT_RELEASE:
+            return await _announce_decision(row)
+        if _email_watch_editor is None:
+            return await _announce_text(row, "A biblioteca de skills está indisponível.")
+        try:
+            if await _email_watch_editor.apply_approved(row, _release_service):
+                await _announce_text(row, f"Regra atualizada em {row.destino}.")
+            else:
+                await _announce_text(row, f"Alteração da regra recusada em {row.destino}.")
+        except (OSError, ValueError, ReleaseError) as exc:
+            await _announce_text(row, f"A regra não foi gravada. {exc}")
+
+    async def _resume_public_release(row):
+        from core.email_watch.edit import EDIT_RELEASE
+        from core.email_watch.send_card import SEND_RELEASE
+
+        if row.tool in {EDIT_RELEASE, SEND_RELEASE}:
+            return False
+        return await _resume_release(row)
+
+    release.set_service(_release_service, announcer=_announce_or_edit, resumer=_resume_public_release)
     # Card de liberação que VENCE sem resposta: a tarefa que esperava por ele é
     # encerrada com aviso, em vez de ficar "esperando você" para sempre.
+    from core.email_watch.decide import EmailWatchDecider
+    from core.email_watch.loop import EmailWatchLoop
+    from core.email_watch.notifications import warn as warn_email_watch
+    from shared.ajustes import ajustes as _ajustes_neo
+
+    _email_watch_decider = EmailWatchDecider(_db, _llm_router)
+    app.state.email_watch_decider = _email_watch_decider
+    _email_watch_loop = None
     if _job_manager is not None:
         from core.jobs.release_resume import build_varredura_de_vencidas
 
@@ -995,9 +1181,56 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             every_s=60,
         )
 
+        # Vigia da caixa de suporte (G1 do docs/demo-suporte-ponta-a-ponta.md): em
+        # código, sem LLM. Montado SEMPRE e dono do próprio liga/desliga
+        # (`[suporte] habilitado` no neo.toml, lido a cada varredura).
+        from core.suporte import build_vigia
+
+        _job_manager.add_periodic(
+            build_vigia(
+                db=_db,
+                get_store=lambda: getattr(app.state, "credential_store", None),
+                ajustes=_ajustes_neo,
+            ),
+            every_s=_ajustes_neo().suporte.intervalo_s,
+        )
+
+        if _skill_library is not None:
+            _email_watch_loop = EmailWatchLoop(
+                db=_db,
+                library=_skill_library,
+                get_store=lambda: getattr(app.state, "credential_store", None),
+                decider=_email_watch_decider,
+                config=lambda: _ajustes_neo().email_watch,
+                warn=lambda mailbox, message: warn_email_watch(_db, mailbox, message),
+                actions=_email_watch_actions,
+            )
+            _job_manager.add_periodic(_email_watch_loop.tick, every_s=1)
+
+        # Vigia do merge (G10): olha o PR de cada chamado aberto; visto o merge, avisa a
+        # equipe por e-mail (código) e o chat. Só age com `github_credencial` no neo.toml.
+        from core.suporte.fechar import build_enviar_equipe as _enviar_equipe
+        from core.suporte.merge import build_avisar_no_chat, build_vigia_de_merge
+
+        _get_store_suporte = lambda: getattr(app.state, "credential_store", None)  # noqa: E731
+        _job_manager.add_periodic(
+            build_vigia_de_merge(
+                db=_db,
+                get_store=_get_store_suporte,
+                ajustes=_ajustes_neo,
+                enviar_equipe=_enviar_equipe(get_store=_get_store_suporte, ajustes=_ajustes_neo),
+                avisar=build_avisar_no_chat(_db),
+            ),
+            every_s=_ajustes_neo().suporte.merge_intervalo_s,
+        )
+
     # Wire research route (neo-panel → aba Pesquisas)
     research.set_db(_db)
     research.set_job_manager(_job_manager)
+
+    # Rotas internas da pesquisa web (retriever + proxy de LLM do neo-research,
+    # docs/pesquisa-web-implementacao-plan.md §2.2–§2.3).
+    pesquisa_interna.configurar(db=_db, llm_router=_llm_router, web_search=_web_search_executor)
 
     # Wire intent classifier config route (neo-panel → Config page)
     intent_config.set_dependencies(_db, _llm_router)
@@ -1085,8 +1318,47 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         print("⚠️ Failed to start gRPC server:")
         traceback.print_exc()
 
+    _indice_tasks = []
+    if settings.openrouter_api_key:
+        from core.memory.indice import IndiceDeContextoService, gravar_em_sombra
+
+        _ai_service.indice_sombra = IndiceDeContextoService(
+            _db, settings.openrouter_api_key, settings.openrouter_base_url,
+            caminho_blob=_file_store.blob_path if _file_store is not None else None,
+        )
+
+        _indice_tasks.append(asyncio.create_task(
+            gravar_em_sombra(_ai_service.indice_sombra),
+            name="indice-contexto-sombra",
+        ))
+        if _file_store is not None:
+            _indice_tasks.append(asyncio.create_task(
+                gravar_em_sombra(_ai_service.indice_sombra, arquivos=True),
+                name="indice-conteudo-arquivos",
+            ))
+
+    from core.crew.execution import loop as crew_loop
+    from core.crew.outcomes import loop as crew_outcomes_loop
+    from core.crew.panel import loop as crew_panel_loop
+    from core.crew.planning import loop as crew_planning_loop
+
+    crew_tasks = (
+        asyncio.create_task(crew_loop(
+            _db, file_store=_file_store, datasets_enabled=_dataset_registry is not None,
+        ), name="crew-reconcile"),
+        asyncio.create_task(crew_panel_loop(
+            _db, _llm_router, file_store=_file_store, datasets_enabled=_dataset_registry is not None,
+        ), name="crew-panel"),
+        asyncio.create_task(crew_outcomes_loop(_db), name="crew-outcomes"),
+        asyncio.create_task(crew_planning_loop(_db), name="crew-planning"),
+    )
     print(f"🟢 Neo Core 2 fully initialized")
-    yield
+    try:
+        yield
+    finally:
+        for task in crew_tasks:
+            task.cancel()
+        await asyncio.gather(*crew_tasks, return_exceptions=True)
 
     # ── Shutdown ──────────────────────────────────────────────────
     print("🛑 Shutting down Neo Core 2...")
@@ -1105,6 +1377,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as e:
             print(f"⚠️ JobManager stop error: {e}")
 
+    if _email_watch_loop is not None:
+        await _email_watch_loop.stop()
+
+    if _attention_task is not None:
+        _attention_task.cancel()
+        try:
+            await _attention_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    if _observed_task is not None:
+        _observed_task.cancel()
+        try:
+            await _observed_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
     if _faxina_task is not None:
         _faxina_task.cancel()
         try:
@@ -1112,6 +1401,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except (asyncio.CancelledError, Exception):
             pass
         print("✅ Faxina do workspace stopped")
+
+    _saidas_gc_task.cancel()
+    await asyncio.gather(_saidas_gc_task, return_exceptions=True)
 
     if _files_gc_task is not None:
         _files_gc_task.cancel()
@@ -1137,10 +1429,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             pass
         print("✅ Working memory GC stopped")
 
+    for task in _indice_tasks:
+        task.cancel()
+    await asyncio.gather(*_indice_tasks, return_exceptions=True)
+
     grpc_server = getattr(app.state, "grpc_server", None)
     if grpc_server is not None:
         await grpc_server.stop(0)
         print("✅ gRPC server stopped")
+
+    if _ai_service is not None:
+        await _ai_service.encerrar_indice_sombra()
 
     if _db:
         await _db.dispose()
@@ -1195,14 +1494,32 @@ app.include_router(whatsapp.router)
 # aqui. `require_principal` aceita as duas credenciais (painel e aparelho).
 app.include_router(missions.router, dependencies=[Depends(require_principal)])
 app.include_router(research.router, dependencies=[Depends(require_panel_jwt)])
+# Quem chama é o contêiner neo-research, não o usuário: a autenticação é o
+# segredo + job da própria rota (Bearer <NEO_RESEARCH_TOKEN>.<job_id>).
+app.include_router(pesquisa_interna.router)
 # File Store: guardas POR ROTA, não no router — o upload pede dono, o download
 # também aceita URL assinada (âncora `<a download>` não manda header nenhum) e a
 # gestão do catálogo segue no panel JWT. Ver docs/file-store-plan.md §8,
 # docs/api-auth-plan.md §7.3 e o cabeçalho de api/routes/files.py.
 app.include_router(files.router)
+# Faixas do resumo de notícias para o player do desktop (docs/noticias-plan.md §15.6):
+# mesma auth de dono do download de arquivos.
+app.include_router(noticias.router)
+# Presença do Mac (docs/presence-attention-plan.md §3.2): sem a dependência do
+# router de propósito — a rota EXIGE token de aparelho em qualquer modo de auth
+# (é nova, não tem fase permissiva), e o user_id/device_id saem só dele.
+app.include_router(presence.router)
+# Política de contato e fila de atenção (presence-attention F2), guarda de dono por rota.
+app.include_router(attention.router)
+# Canais e blocos (docs/canais-plan.md §8), guarda de dono por rota.
+app.include_router(channels.router)
+app.include_router(crew.router)
 # Service Gateway (docs/service-gateway-dsl-plan.md §8): tela de administração
 # (conexões, cofre de credenciais, auditoria) — sempre atrás do panel JWT.
 app.include_router(connections.router, dependencies=[Depends(require_panel_jwt)])
+argus_drive.protect_callback_logs()
+app.include_router(argus_drive.router)
+app.include_router(argus_drive.integrations)
 app.include_router(devices.router, prefix="/api/v1", dependencies=[Depends(require_panel_jwt)])
 app.include_router(devices_ws_router, prefix="/api/v1")  # WebSocket — desktop, sem JWT
 app.include_router(app_logs.router, prefix="/api/v1", dependencies=[Depends(require_panel_jwt)])
@@ -1222,6 +1539,7 @@ app.include_router(schedules.router)
 app.include_router(release.router)
 app.include_router(release.panel_router)
 app.include_router(skills.router, prefix="/api/v1", dependencies=[Depends(require_panel_jwt)])
+app.include_router(email_watch.router, prefix="/api/v1", dependencies=[Depends(require_panel_jwt)])
 # Spotify OAuth: open (the callback is a browser redirect from Spotify, no JWT);
 # identity is bound via a signed `state`. See api/routes/spotify.py.
 app.include_router(spotify.router, prefix="/api/v1")

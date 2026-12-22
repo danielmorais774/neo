@@ -1,4 +1,4 @@
-"""Scripts da skill docx contra um template no formato do MAPA da session-20cb02b6.
+"""Scripts da skill docx contra um template no formato do trabalho da session-20cb02b6.
 
 O template de verdade é dele e não entra no repositório: este é montado aqui com a
 mesma anatomia — logo numa imagem do cabeçalho de página, tabela de identificação
@@ -68,14 +68,14 @@ def _template(tmp_path: Path) -> Path:
     cab.paragraphs[0].add_run().add_picture(str(_png(tmp_path / "logo.png")), width=Cm(16))
     cab.add_paragraph("")
 
-    titulo = doc.add_paragraph("MAPA – Material de Avaliação Prática da Aprendizagem")
+    titulo = doc.add_paragraph("ATIVIDADE – Modelo de Entrega")
     titulo.alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph("")
     tab = doc.add_table(rows=4, cols=3)
     tab.cell(0, 0).paragraphs[0].add_run("Acadêmico:").bold = True
     tab.cell(0, 1).merge(tab.cell(0, 2)).paragraphs[0].add_run("R.A.").bold = True
     for linha, (rotulo, valor) in ((1, ("Curso: ", "Curso de Exemplo")),
-                                   (2, (" Disciplina: ", "Processos de Software"))):
+                                   (2, (" Disciplina: ", "Matéria de Exemplo"))):
         cel = tab.cell(linha, 0).merge(tab.cell(linha, 2))
         cel.paragraphs[0].add_run(rotulo).bold = True
         cel.paragraphs[0].add_run(valor)
@@ -94,7 +94,7 @@ def _template(tmp_path: Path) -> Path:
 
 
 OPS = [
-    {"op": "campo", "rotulo": "Acadêmico:", "valor": "Carlos Daniel Morais"},
+    {"op": "campo", "rotulo": "Acadêmico:", "valor": "Maria Souza Lima"},
     {"op": "campo", "rotulo": "R.A.", "valor": "12345678-9"},
     {"op": "campo", "rotulo": "Prazo:", "valor": "29/11/2026 até 23:59"},
 ]
@@ -132,23 +132,23 @@ def test_preenche_os_campos_da_tabela_sem_tocar_no_logo(tmp_path):
     r = docx_preencher.preencher(str(entrada), str(saida), OPS)
 
     assert r["ok"], r
-    assert _tabela(saida)[0] == ["Acadêmico: Carlos Daniel Morais", "R.A.: 12345678-9"]
+    assert _tabela(saida)[0] == ["Acadêmico: Maria Souza Lima", "R.A.: 12345678-9"]
     assert _tabela(saida)[3] == ["Valor da atividade: 3,5", "Prazo: 29/11/2026 até 23:59"]
     assert r["conferencia"]["depois"]["imagens nos cabeçalhos"] == 1
 
     from docx import Document
 
     runs = Document(str(saida)).tables[0].cell(0, 0).paragraphs[0].runs
-    assert [(x.text, bool(x.bold)) for x in runs] == [("Acadêmico:", True), (" Carlos Daniel Morais", False)]
+    assert [(x.text, bool(x.bold)) for x in runs] == [("Acadêmico:", True), (" Maria Souza Lima", False)]
 
 
 def test_rodar_de_novo_troca_o_valor_e_nao_duplica(tmp_path):
     entrada = _template(tmp_path)
     v1, v2 = tmp_path / "v1.docx", tmp_path / "v2.docx"
     assert docx_preencher.preencher(str(entrada), str(v1), OPS)["ok"]
-    nova = [dict(OPS[0], valor="Carlos D. Morais"), *OPS[1:]]
+    nova = [dict(OPS[0], valor="Maria S. Lima"), *OPS[1:]]
     assert docx_preencher.preencher(str(v1), str(v2), nova)["ok"]
-    assert _tabela(v2)[0] == ["Acadêmico: Carlos D. Morais", "R.A.: 12345678-9"]
+    assert _tabela(v2)[0] == ["Acadêmico: Maria S. Lima", "R.A.: 12345678-9"]
 
 
 def test_rotulo_que_nao_existe_reprova_e_nao_gera_a_saida(tmp_path):
@@ -163,7 +163,7 @@ def test_rotulo_que_nao_existe_reprova_e_nao_gera_a_saida(tmp_path):
 def test_inserir_de_arquivo_copia_o_texto_com_acento_e_formata(tmp_path):
     entrada = _template(tmp_path)
     fonte = tmp_path / "questoes.txt"
-    fonte.write_text("# QUESTÃO 1\nA análise semiótica estuda a relação entre signo e objeto.\n\n> 1) alternativa\n",
+    fonte.write_text("# QUESTÃO 1\nA análise estatística estuda a relação entre amostra e população.\n\n> 1) alternativa\n",
                      encoding="utf-8")
     saida = tmp_path / "saida.docx"
     r = docx_preencher.preencher(str(entrada), str(saida), [
@@ -184,17 +184,17 @@ def test_inserir_de_arquivo_copia_o_texto_com_acento_e_formata(tmp_path):
     assert pars[i + 3].text == "1) alternativa" and pars[i + 3].paragraph_format.left_indent is not None
     # Título e instruções do template continuam lá.
     textos = [p.text for p in pars]
-    assert "MAPA – Material de Avaliação Prática da Aprendizagem" in textos and REGRA in textos
+    assert "ATIVIDADE – Modelo de Entrega" in textos and REGRA in textos
 
 
 def test_substituir_atravessando_runs_mantem_a_formatacao_do_primeiro(tmp_path):
     entrada = _template(tmp_path)
     saida = tmp_path / "s.docx"
     r = docx_preencher.preencher(str(entrada), str(saida), [
-        {"op": "substituir", "de": "Software", "para": "Software (EAD)", "onde": "tabela"},
+        {"op": "substituir", "de": "Software", "para": "Software (Online)", "onde": "tabela"},
     ])
     assert r["ok"], r
-    assert _tabela(saida)[1] == ["Curso: Curso de Exemplo (EAD)"]
+    assert _tabela(saida)[1] == ["Curso: Curso de Exemplo (Online)"]
 
 
 # ── conferir: os defeitos da sessão ──────────────────────────────────────────
@@ -205,7 +205,7 @@ def test_conferir_pega_o_logo_apagado_do_turno_2(tmp_path):
     entrada = _template(tmp_path)
     doc = Document(str(entrada))
     # O que o turno 2 fez: `p.text = ...` nos parágrafos do cabeçalho de página.
-    for p, linha in zip(doc.sections[0].header.paragraphs, ["Nome: Carlos Daniel Morais", "R.A.: 12345678-9"]):
+    for p, linha in zip(doc.sections[0].header.paragraphs, ["Nome: Maria Souza Lima", "R.A.: 12345678-9"]):
         p.text = linha
     ruim = tmp_path / "turno2.docx"
     doc.save(ruim)
@@ -220,12 +220,12 @@ def test_conferir_pega_o_ra_vazio_e_o_acento_perdido_do_turno_4(tmp_path):
 
     entrada = _template(tmp_path)
     doc = Document(str(entrada))
-    doc.tables[0].cell(0, 0).paragraphs[0].runs[0].text = "Academico: Carlos Daniel Morais"
-    doc.add_paragraph("QUESTAO 1 — A analise semiotica")
+    doc.tables[0].cell(0, 0).paragraphs[0].runs[0].text = "Academico: Maria Souza Lima"
+    doc.add_paragraph("QUESTAO 1 — A analise estatistica")
     ruim = tmp_path / "turno4.docx"
     doc.save(ruim)
     fonte = tmp_path / "fonte.txt"
-    fonte.write_text("QUESTÃO 1 — A análise semiótica", encoding="utf-8")
+    fonte.write_text("QUESTÃO 1 — A análise estatística", encoding="utf-8")
 
     r = docx_conferir.conferir(str(entrada), str(ruim), esperados=["12345678-9"], fontes=[str(fonte)])
     texto = " ".join(r["problemas"])
@@ -246,7 +246,7 @@ def test_conferir_pega_titulo_e_instrucoes_apagados_do_turno_5(tmp_path):
     r = docx_conferir.conferir(str(entrada), str(ruim))
     assert not r["ok"]
     sumidos = next(p for p in r["problemas"] if "sumiram" in p)
-    assert "MAPA – Material" in sumidos and "Bons estudos" in sumidos
+    assert "ATIVIDADE – Modelo" in sumidos and "Bons estudos" in sumidos
 
 
 def test_cli_do_conferir_sai_com_1_quando_reprova(tmp_path):

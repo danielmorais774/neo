@@ -160,7 +160,7 @@ async def test_success_without_screenshots_keeps_terminal_clean(monkeypatch):
     terminal, _ = await _run(payload, store, monkeypatch)
 
     assert terminal["status"] == "completed"
-    assert "extra_metadata" not in terminal
+    assert not terminal["extra_metadata"].get("images")
     assert "📸" not in terminal["result_summary"]
     assert store.saved == []
 
@@ -189,7 +189,7 @@ async def test_broken_screenshot_never_breaks_the_job(monkeypatch):
     terminal, _ = await _run(payload, store, monkeypatch)
 
     assert terminal["status"] == "failed"  # veredito da lib, preservado
-    assert "extra_metadata" not in terminal  # nenhum print sobreviveu — e tudo bem
+    assert not terminal["extra_metadata"].get("images")  # relatório sobrevive sem prints
     assert "não consegui" in terminal["result_summary"]
 
 
@@ -201,7 +201,7 @@ async def test_runner_without_file_store(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", _fake_httpx({"ok": False, "error": "x", "screenshots": [_shot()]}))
     runner = build_browser_runner(db=db, base_url="http://browser:5100")  # sem getter
     terminal = await runner(job)
-    assert terminal["status"] == "failed" and "extra_metadata" not in terminal
+    assert terminal["status"] == "failed" and not terminal["extra_metadata"].get("images")
 
 
 # ── screenshots.py ──────────────────────────────────────────────────────────
@@ -386,7 +386,7 @@ async def test_sem_veredito_e_sem_resultado_nao_e_sucesso(monkeypatch):
     terminal, _ = await _run(payload, store, monkeypatch)
     assert terminal["status"] == "failed"
     assert "sem veredito" in terminal["result_summary"]
-    assert "about:blank" in terminal["result_summary"]
+    assert "about:blank" in terminal["extra_metadata"]["entrega"]["bastidores"][0]
 
 
 @pytest.mark.asyncio

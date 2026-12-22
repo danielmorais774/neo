@@ -3,7 +3,7 @@
 Por que existe (session-20cb02b6, 09/11/2026): o bloco de Alta Prioridade
 `neo-communication-preferences` carregava, em `examples`, sete mensagens de
 continuação de job ("[Continuação automática — não é mensagem do usuário…] Job:
-'Extrair questões do Portal para .txt'… Q1–Q10 extraídas…"). A continuação entra
+'Extrair questões do sistema para .txt'… Q1–Q10 extraídas…"). A continuação entra
 no laço como se fosse o usuário falando e o extrator de política de comunicação a
 guardou. Esse conteúdo ia em TODO prompt; numa conversa nova sobre um template de
 outra disciplina, o Neo foi buscar aquelas questões. A causa foi fechada em

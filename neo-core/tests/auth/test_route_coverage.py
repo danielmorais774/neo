@@ -37,6 +37,13 @@ SEM_GUARDA_POR_DESIGN: dict[str, str] = {
         "a rota resolve o principal por dentro"
     ),
     "POST /api/v1/devices/pair": "a autorização é o código de uso único do pareamento",
+    # Pesquisa web (docs/pesquisa-web-implementacao-plan.md §2.2–2.3): quem chama é
+    # o contêiner neo-research, sem JWT. A credencial é `Bearer <NEO_RESEARCH_TOKEN>.<job>`,
+    # conferida em tempo constante no handler (`_job_autorizado`), com job research vivo.
+    "POST /internal/pesquisa/buscar": "segredo do neo-research + job research vivo, no handler",
+    "GET /internal/pesquisa/buscar": "idem",
+    "GET /internal/llm/v1/models": "idem",
+    "POST /internal/llm/v1/chat/completions": "idem; o teto de tokens é por job",
     "GET /api/v1/spotify/authorize": "redirect de navegador; identidade no state assinado",
     "GET /api/v1/spotify/callback": "redirect do Spotify; idem",
     "GET /api/v1/spotify/status": "só diz se há conexão, sem token nem dado",
@@ -56,6 +63,47 @@ SEM_GUARDA_POR_DESIGN: dict[str, str] = {
         "token de aparelho obrigatório no handler — é DELE que sai o host_device_id "
         "(docs/browser-surface-plan.md §4)"
     ),
+    "POST /api/v1/presence/signal": (
+        "token de aparelho obrigatório no handler, em qualquer modo de auth — rota "
+        "nova, sem fase permissiva; user_id e device_id saem do token "
+        "(docs/presence-attention-plan.md §3.2)"
+    ),
+    "POST /api/v1/attention/contacts/{contact_id}/action": (
+        "botão do contato no desktop: exige o token do aparelho pareado em qualquer modo "
+        "(docs/presence-attention-plan.md §18)"
+    ),
+    "GET /api/v1/devices/wake-word-config": "token de aparelho obrigatório no handler",
+    # Argus Drive e contas Google (api/routes/argus_drive.py): `_owner` exige, em
+    # qualquer modo de auth, credencial que resolva para um usuário. Não dá para usar
+    # `require_owner`: parte das rotas aceita também a sessão curta do próprio Argus.
+    "GET /api/v1/argus/drive/sources": "`_owner` no handler: login, aparelho ou sessão do Argus",
+    "GET /api/v1/argus/drive/browser": "idem",
+    "POST /api/v1/argus/drive/search": "idem",
+    "POST /api/v1/argus/drive/open": "idem",
+    "POST /api/v1/argus/drive/authorize": "`_owner(browser=True)` no handler: só login de usuário",
+    "DELETE /api/v1/argus/drive/sources/{source}": "idem",
+    "GET /api/v1/integrations/google/accounts": "idem",
+    "POST /api/v1/integrations/google/authorize": "idem",
+    "DELETE /api/v1/integrations/google/accounts/{source}": "idem",
+    "GET /api/v1/argus/drive/callback": (
+        "redirect do Google; exige o cookie de consentimento criado no authorize, "
+        "conferido pelo host do Argus"
+    ),
+    # Entrada do Argus: quem começa ainda não tem credencial.
+    "POST /api/v1/argus/drive/client/start": (
+        "só abre um pedido pendente de 5 min, com teto; não dá acesso sem o approve"
+    ),
+    "POST /api/v1/argus/drive/client/approve": (
+        "`_owner(browser=True)` no handler + código de verificação, com 5 tentativas"
+    ),
+    "POST /api/v1/argus/drive/client/exchange": (
+        "a credencial é o verifier do desafio enviado no start, e só vale depois do approve"
+    ),
+    "DELETE /api/v1/argus/drive/client/session": "a credencial É a sessão do Argus que está sendo encerrada",
+    # MCP da Oficina (core/crew/mcp.py): quem chama é o agente, com token por atribuição.
+    "POST /api/v1/crew/mcp": "Bearer da atribuição, conferido pelo hash no handler",
+    "DELETE /api/v1/crew/mcp": "idem; encerra a própria atribuição",
+    "GET /api/v1/crew/mcp": "nunca devolve dado: 405, ou recusa antes disso",
 }
 
 
@@ -114,8 +162,13 @@ def _por_caminho(caminho: str) -> list[tuple[APIRoute, tuple]]:
 
 
 def _guardas_de(rota: APIRoute, herdadas: tuple = ()) -> set:
-    """Tudo que guarda esta rota: o que veio no decorator e o que veio no include."""
-    achados = {getattr(dep, "call", None) for dep in rota.dependant.dependencies}
+    """Tudo que guarda esta rota, incluindo dependências do contexto autenticado."""
+    pendentes = list(rota.dependant.dependencies)
+    achados = set()
+    while pendentes:
+        dep = pendentes.pop()
+        achados.add(dep.call)
+        pendentes.extend(dep.dependencies)
     achados |= {getattr(d, "dependency", None) for d in (rota.dependencies or [])}
     achados |= {getattr(d, "dependency", None) for d in herdadas}
     return achados
@@ -173,6 +226,16 @@ def test_rotas_de_dado_pessoal_exigem_dono():
         "/api/v1/context/retrieve",
         "/api/v1/context/prompt-preview",
         "/api/v1/quick-help/ask",
+        "/api/v1/crew/bots",
+        "/api/v1/crew/bots/access-sources",
+        "/api/v1/crew/bots/model-options",
+        "/api/v1/crew/bots/{bot_id}",
+        "/api/v1/crew/bots/{bot_id}/avatar",
+        "/api/v1/crew/bots/{bot_id}/routines",
+        "/api/v1/crew/bots/{bot_id}/routines/{routine_id}",
+        "/api/v1/crew/bots/{bot_id}/routines/{routine_id}/history",
+        "/api/v1/crew/bots/{bot_id}/publications",
+        "/api/v1/crew/bots/{bot_id}/publications/{room_id}",
     )
     faltando = []
     for caminho in exigem_dono:

@@ -11,21 +11,46 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, Integer, String, Text, Uuid as SAUuid, JSON
+from sqlalchemy import Column, Index, Integer, String, Text, Uuid as SAUuid, JSON
 from sqlmodel import Field, SQLModel
+
+from db.models.scheduled_task import CREW_ROUTINE_JOB_KIND
 
 # Estados terminais — o dispatcher só entrega uma vez, ao alcançar um destes.
 TERMINAL_STATUSES = frozenset({"completed", "failed", "timeout", "cancelled", "continued"})
 
 # Jobs cujo trabalho roda FORA do core e sobrevive a um reinício dele: no boot
 # voltam para a fila (o runner reata) em vez de virar 'failed'.
-REATTACHABLE_JOB_KINDS = frozenset({"claude_code", "claude_sessao", "comando_local"})
+REATTACHABLE_JOB_KINDS = frozenset({
+    "claude_code", "claude_sessao", "comando_local", "chamado", "revisao", "lote", "email_watch_notify",
+    CREW_ROUTINE_JOB_KIND,
+})
+
+
+def job_reatavel(job: "AgentJob") -> bool:
+    """Volta para a fila no boot em vez de virar ``failed``?
+
+    Por kind (``REATTACHABLE_JOB_KINDS``) ou, no ``research``, pelo motor: a
+    pesquisa do GPT Researcher roda no contêiner ``neo-research`` e sobrevive ao
+    reload do core; o runner faz ``GET`` antes de ``POST`` e reata
+    (docs/pesquisa-web-implementacao-plan.md §2.5). O Deep Research v2 roda
+    DENTRO do core e morre com ele. O job da régua (``spec.regua``) é de um
+    processo à parte, que nenhum runner do core acompanha.
+    """
+    if job.kind in REATTACHABLE_JOB_KINDS:
+        return True
+    spec = job.spec_json or {}
+    return job.kind == "research" and spec.get("motor") == "gptr" and not spec.get("regua")
 
 
 class AgentJob(SQLModel, table=True):
     __tablename__ = "agent_job"
+    __table_args__ = (Index("ux_agent_job_operation_id", "operation_id", unique=True),)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    operation_id: Optional[uuid.UUID] = Field(
+        default=None, sa_column=Column("operation_id", SAUuid, nullable=True),
+    )
     user_id: Optional[uuid.UUID] = Field(
         default=None,
         sa_column=Column("user_id", SAUuid, nullable=True, index=True),

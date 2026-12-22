@@ -9,7 +9,12 @@ local (`ws://127.0.0.1:17872`). Ela só faz duas coisas:
    vídeo (`watch?v=<id>`); se não houver aba, abre uma nova. Numa **fila**, a aba
    é sempre a mesma do começo ao fim (ver *A aba da fila é uma só*).
 
-Sem loop de IA próprio, sem content scripts, sem painel. É só a ponte.
+3. **Toca uma playlist sozinha** (v1.5.0): o Neo entrega a lista, e a extensão
+   emenda faixa atrás de faixa sem LLM e sem servidor, com um **chip** flutuante
+   na guia (ver *A playlist autônoma* abaixo).
+
+Sem loop de IA próprio e sem content script declarado no manifest: o vigia e o
+chip são injetados só na guia que o Neo está controlando.
 
 ## O que a ponte reporta (por aba)
 
@@ -173,6 +178,107 @@ Durante um **comercial** o vigia não faz nada: o `<video>` é o do anúncio, co
 outra duração; pausar ali seria pausar o comercial e pedir a próxima antes de a
 música tocar um segundo.
 
+## A playlist autônoma (v1.5.0)
+
+Plano: `neo-core/docs/musica-playlist-ext-plan.md`.
+
+A fila acima precisa do neo-core a cada faixa (página → desktop → core →
+desktop → extensão). A playlist não: o Neo manda a lista uma vez e **a extensão
+toca sozinha** — terminou a faixa, ela mesma navega a guia para a próxima. Fecha
+o Neo Desktop no meio e a música segue.
+
+**Onde mora cada parte**
+
+| parte | onde | por quê |
+|---|---|---|
+| estado (`neoPlaylist`) | `chrome.storage.local` | o service worker morre a qualquer hora |
+| motor (`plOp`, `plAvancar`) | `background.js` | acordado pelo aviso do vigia, sem timer próprio |
+| trava + fim da faixa | o mesmo vigia da fila, em modo `local` | já resolve o autoplay do YouTube |
+| relógio + controles | `chip.js`, na guia | o tempo vem do `<video>`, sem mensagem por segundo |
+
+No modo `local` o vigia avisa `faixa_terminou` **na hora da trava** (pausa a
+~0,9 s do fim + recuo do playhead), avisa `faixa_erro` quando o vídeo não toca
+(`.ytp-error` no player, ou — vídeo removido, página inteira de erro — o
+`player-unavailable` no `ytd-watch-flexy`; vale se durar 1,5 s sem `<video>`), **não** mexe no switch de autoplay (a guia navega logo depois e o
+switch ficaria desligado para sempre) e não manda batida.
+
+**Cada dono só mexe na vigia dele.** O desktop manda `unwatch` a cada comando de
+música sem `observar` (um simples "pausa"), e isso vira `desarmarTodas`. A vigia
+da playlist tem código `pl:<n>` e o `desarmarVigia` da fila passa reto por ela.
+
+**Regras**
+
+- A guia é **uma só**: a que a playlist já tem; senão o `tabId` do Neo (se for do
+  YouTube); senão uma guia **nova** (ativa — o Chrome adia mídia em guia de fundo
+  nunca exibida). Nunca a primeira guia do YouTube que aparecer.
+- O usuário trocou o vídeo na guia → a playlist fica **solta**: larga o player e
+  não briga. Volta pelo "Retomar" do chip ou `play` do Neo.
+- Faixa que não toca (tela de erro, não abriu em 30 s, não começou em 90 s) é
+  pulada e marcada `erro`; **3 seguidas** param a playlist.
+- A fila do neo-core começou, ou um "toca X" avulso caiu em outra guia → a
+  playlist **para e pausa** (duas músicas ao mesmo tempo é o pior desfecho).
+- `next`/`previous` do comando antigo (`media_command`) com a playlist tocando
+  vão para a **playlist**, não para o `nextVideo` do YouTube — mesmo que o
+  `tabId` aponte outra guia (session-21a04c95: o "próxima" caiu no vídeo do
+  usuário).
+- Guia fechada → parada (a faixa interrompida volta a pendente). Navegador
+  reiniciado → parada, sem guia; o próximo `play` abre uma.
+
+**O chip** (`chip.js`) aparece só na guia da playlist, em shadow DOM fechado,
+canto inferior esquerdo, arrastável (posição em `neoChipUi`). Recolhido: faixa,
+tempo, anterior / tocar-pausar / próxima. Aberto: a lista com o estado de cada
+faixa (✓ tocada, ↷ pulada, ! erro), a duração das já tocadas, a barra da atual,
+"Repetir" e "Limpar" (dois cliques). Clicar numa linha toca; o × tira. Só clique
+de verdade (`isTrusted`) age, e o worker só aceita pedido do chip vindo da guia
+da playlist.
+
+Trocar de faixa é navegar a guia, e o documento novo nasce sem chip. Para não
+piscar, enquanto há playlist o `chip.js` fica **registrado em `document_start`**
+nas páginas de vídeo (`chrome.scripting.registerContentScripts`): ele monta com a
+primeira pintura da página nova (antes: ~1,5 s depois). Em outra guia do YouTube
+ele pergunta ao worker de quem é a guia e some sem desenhar. Sem playlist, o
+registro sai; o laço do worker continua injetando como reserva.
+
+**Protocolo** (Desktop → Extensão):
+
+```json
+{"type":"playlist","id":"<uuid>","op":"load","nome":"Churrasco",
+ "itens":[{"url":"https://youtu.be/…","titulo":"…"},"dQw4w9WgXcQ"],
+ "modo":"substituir","comecarEm":1,"repetir":"nao","tocar":true,"tabId":123,"novaAba":false}
+```
+
+| `op` | argumentos |
+|---|---|
+| `load` | `itens`, `modo` (`substituir`/`acrescentar`), `nome`, `comecarEm` (posição), `repetir`, `tocar` (padrão sim), `tabId`, `novaAba`, `ativar` |
+| `add` | `itens`, `onde` (`fim` · `proxima` · posição), `tocar`; sem playlist vira `load` |
+| `remove` | `item` · `posicao` · `indice` · `videoId`; se for a atual, toca a seguinte |
+| `clear` | `parar` (sem ele a faixa atual termina, travada) |
+| `play` | qual (como `remove`); sem nada = retoma |
+| `pause` / `resume` / `next` / `previous` | — (`previous` com > 3 s volta ao começo da faixa) |
+| `move` | qual + `para` (posição) |
+| `repeat` | `modo`: `nao` · `tudo` · `uma` |
+| `status` | — (a resposta traz a lista inteira) |
+
+Posições são **1-based**. A resposta é o `result` de sempre com `playlist` (o
+resumo: `estado` `ativa`/`parada`/`solta`, `motivo`, `posicao`, `total`, `atual`,
+`proximas`) e, em `load`/`add`, `adicionados`/`invalidos`/`cortados`. O snapshot
+`tabs` leva o mesmo resumo em `playlist`, na guia dela.
+
+**Do Neo até aqui.** O neo-core tem a tool `playlist_youtube` (o modelo escolhe só
+a ação e o NOME da playlist; a lista sai do cadastro por código, em
+`core/skills/music/playlist_ext.py`). O Neo Desktop a anuncia só com esta extensão
+conectada e repassa o pedido já montado (`ext_bridge.rs`, `send_playlist`),
+devolvendo ao core o `result` inteiro, com o estado da playlist.
+
+O popup não mostra a lista: ela e os controles ficam no **chip**. O popup só avisa
+que há playlist e tem "Ir para a guia da playlist". Para testar sem o Neo, use
+"Testar playlist" (em Diagnóstico) ou o console do service worker:
+
+```js
+playlist("load", { itens: ["dQw4w9WgXcQ", "https://youtu.be/kJQP7kiw5Fk"], novaAba: true })
+playlist("next") · playlist("add", { itens: ["9bZkp7q19f0"], onde: "proxima" }) · playlist("status")
+```
+
 ## Instalar no Microsoft Edge
 
 1. Abra `edge://extensions`.
@@ -206,6 +312,7 @@ Sem navegador (roda o `background.js` de verdade num VM):
 node scripts/testar-sinais.mjs   # sonda, tipo de página, snapshot, controle
 node scripts/testar-vigia.mjs    # a vigia de fila: pausa, eventos, código, limpeza
 node scripts/testar-aba-da-fila.mjs  # em QUE ABA a fila toca (com várias abertas)
+node scripts/testar-playlist.mjs     # a playlist autônoma: emenda, erros, métodos, donos
 ```
 
 No navegador:
