@@ -1,17 +1,10 @@
-# Reverse proxy que expõe o session-worker da LAN para fora.
-# Alvo: 198.51.100.3:4100 — Mac local, acessível pela VPS via WireGuard.
-#
-# Só passa quem manda o header X-Session-Token igual ao SESSION_TOKEN do .env;
-# qualquer outra coisa => 403. ${SESSION_TOKEN} é substituído no start do container
-# pelo envsubst da imagem nginx (só env vars reais são trocadas; os $vars do próprio
-# nginx sobrevivem).
+# Reverse proxy do session-worker. Defina SESSION_WORKER_UPSTREAM e SESSION_TOKEN no ambiente privado.
 
 # Rate limit modesto só como defesa contra abuso — generoso p/ não atrapalhar o uso.
 limit_req_zone $binary_remote_addr zone=session_zone:10m rate=30r/s;
 
-# IP fixo do worker na ZeroTier. Estático, então não precisa de resolver.
 upstream session_worker {
-    server 198.51.100.3:4100;
+    server ${SESSION_WORKER_UPSTREAM};
 }
 
 server {

@@ -34,7 +34,7 @@ func logErr(_ message: String) {
 struct VoiceConfig {
     // Fallback ate o Rust mandar o config por IPC (get_voice_config). neo-voice
     // roda no neo-host (LXC) da LAN; o Rust sobrescreve com NEO_VOICE_WS_URL.
-    var wsBaseUrl: String = "ws://192.0.2.210:5002"
+    var wsBaseUrl: String = "ws://127.0.0.1:5002"
     var apiKey: String?
     var voice: String?
     var backend: String = "coqui"

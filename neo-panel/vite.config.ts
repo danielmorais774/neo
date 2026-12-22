@@ -6,7 +6,7 @@ import http from 'node:http'
  * Proxy da Sirene (ESP32) — /sirene/<ip>/api/... → http://<ip>/api/...
  *
  * O firmware NÃO manda Access-Control-Allow-Origin e responde 404 no preflight
- * OPTIONS (medido em 2026-08-03 contra 192.0.2.85). Sem isso o browser
+ * OPTIONS (medido em 2026-08-03 contra 127.0.0.1). Sem isso o browser
  * bloqueia tanto o GET quanto o POST, mesmo com o device respondendo 200 no
  * curl. E o neo-core não serve de ponte: ele roda na VPS e não enxerga a LAN.
  *
@@ -120,7 +120,7 @@ export default defineConfig(({ mode }) => {
         ...(!isDevPanel ? {
           // A voz do painel estável acompanha o neo-voice do Desktop na LAN.
           '/neo-voice': {
-            target: process.env.NEO_VOICE_URL || 'http://192.0.2.210:5002',
+            target: process.env.NEO_VOICE_URL || 'http://127.0.0.1:5002',
             changeOrigin: true,
             rewrite: (p: string) => p.replace(/^\/neo-voice/, ''),
           },

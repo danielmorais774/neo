@@ -1661,8 +1661,7 @@ fn idle_timeout_env(key: &str, default: f64) -> f64 {
 }
 
 /// Returns neo-voice connection settings for the Live (voice) mode, read from
-/// env with sensible defaults. O neo-voice roda no neo-host (LXC do Proxmox) na
-/// LAN em 192.0.2.210:5002, alcancavel direto pelo desktop (sem Core Tunnel).
+/// the environment, with loopback as the default.
 /// Sobrescreva com NEO_VOICE_WS_URL (ex.: ws://127.0.0.1:5002 p/ um tunnel local).
 #[tauri::command]
 pub fn get_voice_config() -> Result<VoiceConfig, String> {
@@ -1674,7 +1673,7 @@ pub fn get_voice_config() -> Result<VoiceConfig, String> {
     let ws_base_url = match std::env::var(url_var).ok().filter(|v| !v.is_empty()) {
         Some(url) => url.trim_end_matches('/').to_string(),
         None if crate::profile::DEV => return Err("O Neo Desktop Dev precisa de um servidor de voz Dev.".into()),
-        None => "ws://192.0.2.210:5002".to_string(),
+        None => "ws://127.0.0.1:5002".to_string(),
     };
     let api_key = std::env::var(key_var).ok().filter(|v| !v.is_empty());
     let voice = std::env::var("NEO_VOICE_TTS_VOICE")
@@ -1864,9 +1863,6 @@ pub fn wake_set_test_mode(on: bool) {
 // na mão. Caminhos/portas conferidos no PC gamer (memórias neo-voice /
 // pcgamer-engine-scripts / neo-voice-fish-s2-feasibility).
 
-const PC_GAMER_HOST: &str = "192.0.2.185";
-const PC_GAMER_USER: &str = "usuario";
-
 struct EngineDef {
     key: &'static str,
     label: &'static str,
@@ -1886,7 +1882,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "Windows",
         port: 5005,
         backend: None,
-        script: r"C:\Users\usuario\neo-stt-engine\engine_ctl.ps1",
+        script: r".\neo-stt-engine\engine_ctl.ps1",
     },
     EngineDef {
         key: "qwen",
@@ -1894,7 +1890,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "WSL2",
         port: 5006,
         backend: Some("qwen"),
-        script: r"C:\Users\usuario\engine_ctl_wsl.ps1",
+        script: r".\engine_ctl_wsl.ps1",
     },
     EngineDef {
         key: "coqui",
@@ -1902,7 +1898,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "WSL2",
         port: 5007,
         backend: Some("coqui"),
-        script: r"C:\Users\usuario\engine_ctl_coqui_wsl.ps1",
+        script: r".\engine_ctl_coqui_wsl.ps1",
     },
     EngineDef {
         key: "cosyvoice",
@@ -1910,7 +1906,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "WSL2",
         port: 5009,
         backend: Some("cosyvoice"),
-        script: r"C:\Users\usuario\engine_ctl_cosyvoice_wsl.ps1",
+        script: r".\engine_ctl_cosyvoice_wsl.ps1",
     },
     EngineDef {
         key: "f5",
@@ -1918,7 +1914,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "WSL2",
         port: 5010,
         backend: Some("f5"),
-        script: r"C:\Users\usuario\engine_ctl_f5_wsl.ps1",
+        script: r".\engine_ctl_f5_wsl.ps1",
     },
     EngineDef {
         key: "chatterbox",
@@ -1926,7 +1922,7 @@ const VOICE_ENGINES: &[EngineDef] = &[
         kind: "WSL2",
         port: 5011,
         backend: Some("chatterbox"),
-        script: r"C:\Users\usuario\engine_ctl_chatterbox_wsl.ps1",
+        script: r".\engine_ctl_chatterbox_wsl.ps1",
     },
 ];
 
@@ -1969,7 +1965,13 @@ pub async fn voice_engine_health(key: String) -> Result<bool, String> {
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| format!("Falha ao criar HTTP client: {}", e))?;
-    let url = format!("http://{}:{}/health", PC_GAMER_HOST, def.port);
+    let Some(host) = std::env::var("PCGAMER_HOST")
+        .ok()
+        .filter(|host| !host.trim().is_empty())
+    else {
+        return Ok(false);
+    };
+    let url = format!("http://{}:{}/health", host.trim(), def.port);
     match client.get(&url).send().await {
         Ok(resp) => Ok(resp.status().is_success()),
         Err(_) => Ok(false),
@@ -1991,6 +1993,14 @@ pub async fn voice_engine_action(key: String, action: String) -> Result<String, 
     };
     let def = find_engine(&key).ok_or_else(|| format!("Engine desconhecido: {}", key))?;
 
+    let host = std::env::var("PCGAMER_HOST")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("Configure PCGAMER_HOST para controlar os engines de voz.")?;
+    let user = std::env::var("PCGAMER_USER")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("Configure PCGAMER_USER para controlar os engines de voz.")?;
     let key_path = dirs::home_dir()
         .ok_or_else(|| "Não foi possível resolver o HOME para a chave SSH".to_string())?
         .join(".ssh")
@@ -2012,7 +2022,8 @@ pub async fn voice_engine_action(key: String, action: String) -> Result<String, 
         .arg("StrictHostKeyChecking=accept-new")
         .arg("-o")
         .arg("BatchMode=yes")
-        .arg(format!("{}@{}", PC_GAMER_USER, PC_GAMER_HOST))
+        .arg("--")
+        .arg(format!("{}@{}", user.trim(), host.trim()))
         .arg(&remote)
         .output();
 

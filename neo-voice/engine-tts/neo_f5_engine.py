@@ -133,7 +133,7 @@ def _gw():
 _STT_URL = os.environ.get("NEO_STT_URL")
 # LAN IP do PC primeiro (alcançável da WSL); gateway/.1 como fallback. Curto timeout + cache.
 STT_HOSTS = ([_STT_URL] if _STT_URL else
-             ["http://%s:5005" % h for h in ["192.0.2.185", _gw(), "172.19.48.1"] if h])
+             ["http://%s:5005" % h for h in ["127.0.0.1", _gw(), "172.19.48.1"] if h])
 _stt_ok = None  # host que respondeu (cache p/ não repetir timeouts)
 
 app = FastAPI(title="neo-voice F5-TTS engine", version="1.0")

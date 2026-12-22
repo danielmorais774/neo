@@ -23,7 +23,7 @@ import './SirenePanel.css';
  */
 
 const STORAGE_KEY = 'neo.sirene.ip';
-const DEFAULT_IP = '192.0.2.85';
+const DEFAULT_IP = '192.0.2.1';
 const POLL_MS = 2000;
 const TIMEOUT_MS = 4000;
 const MAX_SLOTS = 8;

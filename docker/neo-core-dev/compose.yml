@@ -36,8 +36,8 @@ services:
     ports:
       - "127.0.0.1:8001:8000"
       - "127.0.0.1:50052:50051"
-      - "${NEO_DEV_WIREGUARD_IP:-198.51.100.1}:8001:8000"
-      - "${NEO_DEV_WIREGUARD_IP:-198.51.100.1}:50052:50051"
+      - "${NEO_DEV_WIREGUARD_IP:?configure o IP do tunel no ambiente privado}:8001:8000"
+      - "${NEO_DEV_WIREGUARD_IP:?configure o IP do tunel no ambiente privado}:50052:50051"
     networks:
       - dev-data
       - zion

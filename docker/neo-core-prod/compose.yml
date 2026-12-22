@@ -18,8 +18,8 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
       - "127.0.0.1:50051:50051"
-      - "${NEO_PROD_WIREGUARD_IP:-198.51.100.1}:8000:8000"
-      - "${NEO_PROD_WIREGUARD_IP:-198.51.100.1}:50051:50051"
+      - "${NEO_PROD_WIREGUARD_IP:?configure o IP do tunel no ambiente privado}:8000:8000"
+      - "${NEO_PROD_WIREGUARD_IP:?configure o IP do tunel no ambiente privado}:50051:50051"
     networks:
       - default
       - browser

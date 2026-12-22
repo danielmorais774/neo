@@ -235,17 +235,14 @@ services:
     depends_on:
       - neo-whatsapp
 
-  # Reverse proxy que expõe o session-worker da LAN (203.0.113.109:4100, alcançado
-  # pela VPS via ZeroTier + MASQUERADE do host — mesmo caminho das engines de voz
-  # em 203.0.113.x) na porta pública 4100. Exige o header X-Session-Token igual ao
-  # SESSION_TOKEN do .env; qualquer outra coisa => 403. Abra a 4100 no firewall da
-  # Contabo. Sem depends_on: o alvo é externo (IP ZeroTier), não um serviço docker.
+  # Proxy do session-worker. O destino e o token vêm do ambiente privado.
   session-worker-proxy:
     image: nginx:1.27-alpine
     container_name: session-worker-proxy
     restart: unless-stopped
     environment:
       - SESSION_TOKEN=${SESSION_TOKEN:?defina SESSION_TOKEN no .env}
+      - SESSION_WORKER_UPSTREAM=${SESSION_WORKER_UPSTREAM:-127.0.0.1:4100}
     volumes:
       - ./session-worker-proxy/default.conf.template:/etc/nginx/templates/default.conf.template:ro
     ports:
@@ -340,13 +337,13 @@ services:
       - NEO_TTS_ENGINE_TIMEOUT=12
       - NEO_TTS_ENGINE_DOWN_COOLDOWN=30
       # Engines do PC gamer via tunnel ZeroTier. PCGAMER_HOST vem do .env da raiz.
-      - NEO_STT_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5005
-      - NEO_TTS_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5006
-      - NEO_COQUI_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5007
-      - NEO_DIA_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5008
-      - NEO_COSYVOICE_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5009
-      - NEO_F5_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5010
-      - NEO_CHATTERBOX_ENGINE_URL=http://${PCGAMER_HOST:-192.0.2.185}:5011
+      - NEO_STT_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5005
+      - NEO_TTS_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5006
+      - NEO_COQUI_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5007
+      - NEO_DIA_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5008
+      - NEO_COSYVOICE_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5009
+      - NEO_F5_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5010
+      - NEO_CHATTERBOX_ENGINE_URL=http://${PCGAMER_HOST:-127.0.0.1}:5011
     volumes:
       # persiste o override do fallback (ligado/desligado pelo neo-panel) entre redeploys
       - neo-voice-state:/app/state
@@ -478,7 +475,7 @@ services:
     environment:
       - ZION_DATA_DIR=/data
       - ZION_TOKEN_FILE=/run/zion/token
-      - ZION_ALLOWED_HOSTS=198.51.100.1:7077
+      - ZION_ALLOWED_HOSTS=${ZION_ALLOWED_HOSTS:-localhost:7077}
       # Os .md dos planos que o Claude do Mac aponta são lidos pela cópia do Mutagen.
       - ZION_PATH_MAP=${ZION_MAC_PROJECTS:-/Users/usuario/Documents/projects}=/projects
     volumes:

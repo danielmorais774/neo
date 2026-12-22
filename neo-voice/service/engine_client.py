@@ -4,7 +4,7 @@ Cliente do neo-stt engine (Parakeet v3 rodando no PC gamer).
 O Mac orquestra; a transcricao pesada acontece na RTX 5070 Ti via rede.
 
     from engine_client import EngineClient
-    c = EngineClient("http://192.0.2.185:5005")
+    c = EngineClient("http://127.0.0.1:5005")
     print(c.health())
     print(c.transcribe_pcm(pcm_int16_bytes, sample_rate=16000))
     print(c.transcribe_file("audio.wav"))
@@ -15,7 +15,7 @@ import os
 import httpx
 
 
-DEFAULT_ENGINE_URL = os.environ.get("NEO_STT_ENGINE_URL", "http://192.0.2.185:5005")
+DEFAULT_ENGINE_URL = os.environ.get("NEO_STT_ENGINE_URL", "http://127.0.0.1:5005")
 
 
 class EngineClient:

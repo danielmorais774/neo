@@ -9,7 +9,7 @@ retornando 'Errno 65 No route to host'. Este script testa o python ATUAL.
 import sys
 import socket
 
-host = sys.argv[1] if len(sys.argv) > 1 else "192.0.2.185"
+host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 5005
 
 print(f"python: {sys.executable}")

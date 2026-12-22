@@ -10,8 +10,8 @@ o PC gamer como motor (duas engines na RTX). Serve tambem o painel web com 2 aba
   GET /health   -- status do service + engines STT/TTS.
 
 Config (env):
-  NEO_STT_ENGINE_URL   default http://192.0.2.185:5005  (engine STT no PC)
-  NEO_TTS_ENGINE_URL   default http://192.0.2.185:5006  (engine TTS no PC)
+  NEO_STT_ENGINE_URL   default http://127.0.0.1:5005  (engine STT no PC)
+  NEO_TTS_ENGINE_URL   default http://127.0.0.1:5006  (engine TTS no PC)
   NEO_STT_APIKEY       opcional, repassado aos engines
   NEO_CORE_URL         opcional, ex http://localhost:8000/message
   NEO_STT_PORT         default 5002
@@ -20,7 +20,7 @@ Config (env):
   Cascata de STT: PC gamer (GPU) -> parakeet-cpu (LXC) -> celular -> OpenRouter (so
   finais). Cada fala vai direto ao 1o engine que o monitor ve como UP, nessa ordem;
   quem nao esta disponivel nem e tentado (ver `stt_route` em /engines/status).
-  NEO_STT_CPU_ENGINE_URL        default http://192.0.2.230:5005 ("" desliga a camada)
+  NEO_STT_CPU_ENGINE_URL        default http://127.0.0.1:5005 ("" desliga a camada)
   NEO_STT_PHONE_URL             ws://<celular>:5007 (Parakeet no Termux; "" = sem)
   NEO_STT_PHONE_TOKEN           token do engine do celular, se ele exigir
 
@@ -93,20 +93,20 @@ except ImportError:
     pass
 
 SAMPLE_RATE = 16000
-ENGINE_URL = os.environ.get("NEO_STT_ENGINE_URL", "http://192.0.2.185:5005").rstrip("/")
+ENGINE_URL = os.environ.get("NEO_STT_ENGINE_URL", "http://127.0.0.1:5005").rstrip("/")
 # 2o engine local: mesmo Parakeet em CPU pura (LXC parakeet-cpu). Cobre o PC gamer
 # desligado sem mandar audio (nem dinheiro) pra nuvem. Vazio desliga a camada.
-CPU_ENGINE_URL = os.environ.get("NEO_STT_CPU_ENGINE_URL", "http://192.0.2.230:5005").rstrip("/")
+CPU_ENGINE_URL = os.environ.get("NEO_STT_CPU_ENGINE_URL", "http://127.0.0.1:5005").rstrip("/")
 # 3o engine local: Parakeet no celular (Termux), por WebSocket. Sem default: o IP e
 # de cada rede.
 PHONE_STT_URL = os.environ.get("NEO_STT_PHONE_URL", "").strip().rstrip("/")
 PHONE_STT_TOKEN = os.environ.get("NEO_STT_PHONE_TOKEN") or None
-TTS_ENGINE_URL = os.environ.get("NEO_TTS_ENGINE_URL", "http://192.0.2.185:5006").rstrip("/")
-COQUI_ENGINE_URL = os.environ.get("NEO_COQUI_ENGINE_URL", "http://192.0.2.185:5007").rstrip("/")
-DIA_ENGINE_URL = os.environ.get("NEO_DIA_ENGINE_URL", "http://192.0.2.185:5008").rstrip("/")
-COSYVOICE_ENGINE_URL = os.environ.get("NEO_COSYVOICE_ENGINE_URL", "http://192.0.2.185:5009").rstrip("/")
-F5_ENGINE_URL = os.environ.get("NEO_F5_ENGINE_URL", "http://192.0.2.185:5010").rstrip("/")
-CHATTERBOX_ENGINE_URL = os.environ.get("NEO_CHATTERBOX_ENGINE_URL", "http://192.0.2.185:5011").rstrip("/")
+TTS_ENGINE_URL = os.environ.get("NEO_TTS_ENGINE_URL", "http://127.0.0.1:5006").rstrip("/")
+COQUI_ENGINE_URL = os.environ.get("NEO_COQUI_ENGINE_URL", "http://127.0.0.1:5007").rstrip("/")
+DIA_ENGINE_URL = os.environ.get("NEO_DIA_ENGINE_URL", "http://127.0.0.1:5008").rstrip("/")
+COSYVOICE_ENGINE_URL = os.environ.get("NEO_COSYVOICE_ENGINE_URL", "http://127.0.0.1:5009").rstrip("/")
+F5_ENGINE_URL = os.environ.get("NEO_F5_ENGINE_URL", "http://127.0.0.1:5010").rstrip("/")
+CHATTERBOX_ENGINE_URL = os.environ.get("NEO_CHATTERBOX_ENGINE_URL", "http://127.0.0.1:5011").rstrip("/")
 # motores de TTS selecionaveis no painel
 TTS_BACKENDS = {"qwen": TTS_ENGINE_URL, "coqui": COQUI_ENGINE_URL, "dia": DIA_ENGINE_URL,
                 "cosyvoice": COSYVOICE_ENGINE_URL, "f5": F5_ENGINE_URL,

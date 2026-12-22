@@ -42,3 +42,7 @@ Selecione um SHA aprovado que inclua a revisão Alembic do banco em uso e teste 
 Na VPS, use `docker/neo-core-prod/compose.yml` em um diretório dedicado fora do Mutagen. Prepare `core.env` com as variáveis de Produção e `overrides.toml` com os ajustes privados. O Core aplica esse TOML sobre os ajustes versionados, permitindo que novas versões atualizem os padrões sem expor dados de instalação. Confirme a rede, os volumes e as portas preservados pelo Compose. Prepare a imagem validada de retorno antes de substituir o Core atual. Promova em uma janela curta e grave o SHA e o ID da imagem em `current-release` depois de confirmar HTTP e gRPC.
 
 Teste cada migration com o binário anterior antes de aprovar a promoção. Quando o código anterior precisar da estrutura antiga, prepare o procedimento de recuperação de dados antes do deploy.
+
+## Endereços privados
+
+Defina `NEO_PROD_WIREGUARD_IP` e `NEO_DEV_WIREGUARD_IP` no ambiente de interpolação do Compose de cada instalação, por exemplo no arquivo passado com `--env-file`. Configure `SESSION_WORKER_UPSTREAM` como `host:porta` quando usar o proxy de sessões e `ZION_ALLOWED_HOSTS` para os hosts autorizados na configuração local.
