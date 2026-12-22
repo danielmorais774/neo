@@ -2,6 +2,7 @@ import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool, text
+from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel
 
 from alembic import context
@@ -30,13 +31,17 @@ from db.models.dataset import (  # noqa: F401
 
 config = context.config
 
-# Override sqlalchemy.url from env var if available
-database_url = os.environ.get("DATABASE_URL_SYNC") or os.environ.get("DATABASE_URL", "")
-# Alembic uses sync driver — replace asyncpg with psycopg2 if needed
-if "asyncpg" in database_url:
-    database_url = database_url.replace("postgresql+asyncpg", "postgresql")
+# Keep the migration driver aligned with the dependency installed in the image.
+database_url = (
+    os.environ.get("DATABASE_URL_SYNC")
+    or os.environ.get("DATABASE_URL")
+    or config.get_main_option("sqlalchemy.url")
+)
 if database_url:
-    config.set_main_option("sqlalchemy.url", database_url)
+    url = make_url(database_url)
+    if url.drivername in {"postgresql", "postgresql+asyncpg"}:
+        url = url.set(drivername="postgresql+psycopg2")
+    config.set_main_option("sqlalchemy.url", url.render_as_string(hide_password=False).replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

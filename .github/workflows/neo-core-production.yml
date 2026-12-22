@@ -17,6 +17,18 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: neo-production
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: neo_ci
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,9 +39,12 @@ jobs:
             --tag "neo-core-production:$GITHUB_SHA" neo-core
       - name: Validate the packaged Core
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE/neo-core/tests:/app/tests:ro" \
+          docker run --rm --network host \
+            -e DATABASE_URL_SYNC=postgresql://postgres:neo_ci@127.0.0.1:55432/postgres \
+            -v "$GITHUB_WORKSPACE/neo-core/tests:/app/tests:ro" \
             "neo-core-production:$GITHUB_SHA" sh -ec '
               alembic heads
+              alembic current
               python -c "import api.main"
               uv pip install --system pytest pytest-asyncio
               python -m pytest -q -p no:cacheprovider tests/skills/test_datasets.py tests/auth/test_route_coverage.py
