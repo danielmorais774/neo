@@ -17,7 +17,7 @@ import time
 import logging
 import re
 import shlex
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from db.models.agent_job import AgentJob
@@ -45,6 +45,14 @@ _PEDE_ARQUIVO = re.compile(
 #: lista do `_com_itens` do dispatcher.
 _RODAPE_DA_ENTREGA = ("-", "•", "⏸", "⬇", "⏳", "📸", "(")
 
+#: Tipos cuja entrega fala com o usuário MESMO quando há continuação (`then`).
+#: O que eles entregam é o próprio resultado, montado por código: os itens do
+#: navegador, o relatório literal do Claude, as fotos do lote. Calar a entrega
+#: trocaria isso pela paráfrase da continuação. O outro lado da regra está no
+#: `_run_prompt` da agenda: a continuação destes tipos só fala se fez trabalho,
+#: quando `[jobs] continuacao_calada_sem_trabalho` está ligado.
+ENTREGA_FALA_COM_THEN = frozenset({"browser_local", "claude_code", "claude_sessao", "lote"})
+
 #: Marcas do texto da continuação automática (`_enqueue_continuation`). O
 #: montador e o leitor (`intencao_da_continuacao`) usam as MESMAS constantes,
 #: senão um texto novo no montador cegaria o leitor em silêncio.
@@ -61,6 +69,52 @@ _MARCA_FIM_COMBINADO = (
 _MARCA_CONTRATO = "Contrato desta leitura ("
 
 
+#: Início do aviso de falha: é por ele que o turno sabe que é continuação de falha.
+_MARCA_FALHA = "O JOB FALHOU"
+
+#: Na continuação de um job que FALHOU, antes do combinado.
+_AVISO_FALHA = (
+    "O JOB FALHOU: o combinado abaixo NÃO foi feito. Antes de desistir, tente UMA rota "
+    "diferente da que falhou (outra fonte, outra ferramenta; nunca o mesmo comando de novo). "
+    "Link quebrado ou fora do ar: procure a mesma informação na fonte oficial com `web_search` "
+    "e baixe de lá. Áudio como arquivo: `neo_audio_obter`. O YouTube barra o sandbox. Se não houver outra "
+    "rota, ou ela também falhar, diga ao Daniel em poucas frases o que falhou, o que você "
+    "tentou e o que ficou faltando, e faça o resto do combinado que não dependia disto. "
+    "{restantes}\n"
+)
+
+_RESTAM_CONTINUACOES = (
+    "Se a rota nova também falhar em segundo plano, ainda há {n} continuação(ões) automática(s) "
+    "como esta; depois disso, ele só verá o aviso de falha."
+)
+_ULTIMA_CONTINUACAO = (
+    "Esta é a ÚLTIMA continuação automática por falha nesta conversa por um tempo: se a rota "
+    "nova também falhar em segundo plano, ele só verá o aviso de falha."
+)
+
+
+def _entrega_vai_ao_chat(job: AgentJob, terminal: dict) -> bool:
+    """A entrega deste job aparece no chat mesmo com a continuação enfileirada?
+
+    Só os tipos de ``ENTREGA_FALA_COM_THEN``, e só se a política final do job
+    publica no chat: um job calado pelo próprio runner deixa a continuação
+    como a única voz.
+    """
+    politica = str(terminal.get("notify_policy") or getattr(job, "notify_policy", None) or "chat")
+    return getattr(job, "kind", None) in ENTREGA_FALA_COM_THEN and politica in ("chat", "both")
+
+
+def eh_continuacao_de_falha(texto: str | None) -> bool:
+    """O turno é a continuação de um job que FALHOU (``_AVISO_FALHA`` no texto)?
+
+    Nesse turno a 1ª rodada exige tool: no E2E 5fef07e8 (01/12) o modelo respondeu
+    numa rodada só, sem tool nenhuma, "tentei buscar o arquivo, mas a fonte segue
+    inacessível" — a rota alternativa ficou só no texto.
+    """
+    t = str(texto or "")
+    return t.startswith(CONTINUACAO_PREFIXO.rstrip("\n")) and _MARCA_FALHA in t
+
+
 def intencao_da_continuacao(texto: str | None) -> str | None:
     """Título do job + o combinado (``then``) de uma continuação automática.
 
@@ -69,7 +123,7 @@ def intencao_da_continuacao(texto: str | None) -> str | None:
     sistema — e casar skill por palavra-chave ali é ruído. Medido nos session
     logs (15/11): das 11 continuações que carregavam skill, 9 eram `compras` por
     causa de "preço" no aviso fixo dos jobs de navegador (quiz, formulário,
-    Portal, cota do Claude) e a 6e483f5d carregou `financas` pelo `ls` do job.
+    Sistema, cota do Claude) e a 6e483f5d carregou `financas` pelo `ls` do job.
     Só no título + combinado, sobra a legítima ("AliExpress: preços NV3").
     """
     t = str(texto or "")
@@ -88,6 +142,13 @@ def intencao_da_continuacao(texto: str | None) -> str | None:
             combinado = combinado[: min(cortes)]
     partes = [titulo.group(1).strip() if titulo else "", combinado.strip()]
     return "\n".join(p for p in partes if p)
+
+
+def guardar_pedido_da_continuacao(spec: dict, pedido: str) -> None:
+    """O passo combinado é separado do pedido que originou o job."""
+    pedido = pedido.strip()
+    if spec.get("then") and pedido and not pedido.startswith(CONTINUACAO_PREFIXO.rstrip()):
+        spec.setdefault("contexto_da_continuacao", {"pedido": pedido})
 
 
 def _nome_de_arquivo(titulo: str) -> str:
@@ -118,8 +179,12 @@ class JobManager:
         download_watch_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
         scheduled_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
         deep_read_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
+        noticias_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
         claude_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
         claude_sessao_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
+        chamado_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
+        revisao_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None,
+        chamado_enviar_equipe: "Callable[[str, str], Awaitable[dict]] | None" = None,
     ) -> None:
         self.db = db
         self.sandbox = sandbox
@@ -128,7 +193,7 @@ class JobManager:
         self.workspace_root = workspace_root.rstrip("/") or "/workspace"
         self._dispatcher = dispatcher
         # Runner de jobs kind="research", injetado no bootstrap (o JobManager
-        # NÃO importa core/research — docs/web-search-deep-research-plan.md §5.4).
+        # NÃO importa o motor de pesquisa — docs/web-search-deep-research-plan.md §5.4).
         self._research_runner = research_runner
         # Runner de jobs kind="browser" (subagente browser-use no container
         # neo-browser-agent — docs/browser-agent-plan.md), mesmo padrão.
@@ -144,12 +209,26 @@ class JobManager:
         # Leitura delegada de documentos (docs/deep-read-plan.md): subagentes
         # leem no sandbox e escrevem notas + síntese, fora do contexto do cérebro.
         self._deep_read_runner = deep_read_runner
+        # Resumo de notícias (docs/noticias-plan.md): fontes → manchetes → matérias
+        # pela escada de vias → resumo por categoria → áudio → cadastro.
+        self._noticias_runner = noticias_runner
         # Claude Code delegado (docs/claude-code-delegation-plan.md): o processo
         # roda fora do core e o job sobrevive a reinício (REATTACHABLE_JOB_KINDS).
         self._claude_runner = claude_runner
+        # Chamado de suporte que chegou por e-mail (docs/demo-suporte-ponta-a-ponta.md):
+        # lê o e-mail, as regras, tria e entrega a ficha. O vigia da caixa o enfileira.
+        self._chamado_runner = chamado_runner
+        self._revisao_runner = revisao_runner
+        # G11: o aviso de fechamento à equipe (core/suporte/fechar.py), em código.
+        self.chamado_enviar_equipe = chamado_enviar_equipe
         # A volta de um pedido entregue numa sessão do Claude do DANIEL
         # (docs/ambiente-de-trabalho-plan.md §9.4): espera ela terminar no Mac.
         self._claude_sessao_runner = claude_sessao_runner
+        #: Sessão filha (docs/bots-sessao-filha-plan.md): injetado depois do boot.
+        self._bot_step_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None
+        #: Busca por item (docs/busca-por-item-plan.md): injetado depois do catálogo de arquivos.
+        self._lote_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None
+        self._email_watch_runner: "Callable[[AgentJob], Awaitable[dict]] | None" = None
         self._sem = asyncio.Semaphore(max_concurrent)
         self._max_concurrent = max_concurrent
         self._active: dict[str, asyncio.Task] = {}
@@ -178,9 +257,24 @@ class JobManager:
             except Exception as e:  # noqa: BLE001 — uma varredura nunca derruba o tick
                 logger.warning("[Jobs] tarefa periódica falhou: %s", e)
 
+    def set_bot_step_runner(self, runner: "Callable[[AgentJob], Awaitable[dict]]") -> None:
+        """Injeta o runner da sessão filha (docs/bots-sessao-filha-plan.md), que depende do AIService."""
+        self._bot_step_runner = runner
+
+    def set_lote_runner(self, runner: "Callable[[AgentJob], Awaitable[dict]]") -> None:
+        """Injeta o runner da busca por item, que depende do catálogo de arquivos."""
+        self._lote_runner = runner
+
+    def iniciar(self, job: AgentJob) -> None:
+        """Roda agora um job que já nasceu ``running``, sem passar pela fila."""
+        self._spawn_worker(job)
+
     def set_scheduled_runner(self, runner: "Callable[[AgentJob], Awaitable[dict]]") -> None:
         """Injeta o runner da agenda depois do boot (ele depende do AIService)."""
         self._scheduled_runner = runner
+
+    def set_email_watch_runner(self, runner: "Callable[[AgentJob], Awaitable[dict]]") -> None:
+        self._email_watch_runner = runner
 
     def job_log_path(self, job_id) -> str:
         """Caminho absoluto do log do job dentro do sandbox."""
@@ -275,6 +369,16 @@ class JobManager:
             # poucos segundos: não ocupa vaga do pool (mesma regra da adoção).
             await self._run_comando_local(job)
             return
+        if job.kind == "bot_step":
+            # A etapa espera os jobs da PRÓPRIA filha: segurando uma das vagas do pool,
+            # três filhas esperando travariam tudo. O teto é o `max_running_per_user`.
+            await self._run_bot_step(job)
+            return
+        if job.kind == "lote":
+            # Quem espera é o turno do usuário: o lote não entra atrás de três navegadores.
+            # O limite dele é o próprio (`[lote] concorrencia`).
+            await self._run_lote(job)
+            return
         async with self._sem:
             terminal: dict = {"status": "failed", "result_summary": "Falha desconhecida."}
             try:
@@ -290,12 +394,20 @@ class JobManager:
                     terminal = await self._download_watch_runner(job)
                 elif job.kind == "deep_read" and self._deep_read_runner is not None:
                     terminal = await self._deep_read_runner(job)
+                elif job.kind == "noticias" and self._noticias_runner is not None:
+                    terminal = await self._noticias_runner(job)
                 elif job.kind == "claude_code" and self._claude_runner is not None:
                     terminal = await self._claude_runner(job)
                 elif job.kind == "claude_sessao" and self._claude_sessao_runner is not None:
                     terminal = await self._claude_sessao_runner(job)
+                elif job.kind == "chamado" and self._chamado_runner is not None:
+                    terminal = await self._chamado_runner(job)
+                elif job.kind == "revisao" and self._revisao_runner is not None:
+                    terminal = await self._revisao_runner(job)
                 elif job.kind.startswith("scheduled_") and self._scheduled_runner is not None:
                     terminal = await self._scheduled_runner(job)
+                elif job.kind in {"email_watch_notify", "email_watch_task"} and self._email_watch_runner is not None:
+                    terminal = await self._email_watch_runner(job)
                 else:
                     terminal = {
                         "status": "failed",
@@ -316,25 +428,58 @@ class JobManager:
 
             await self._settle(job, terminal)
 
+    async def _run_lote(self, job: AgentJob) -> None:
+        terminal: dict = {"status": "failed", "result_summary": "Busca por item indisponível neste processo."}
+        if self._lote_runner is not None:
+            try:
+                terminal = await self._lote_runner(job)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.exception("[Jobs] lote %s caiu", job.id)
+                terminal = {"status": "failed", "result_summary": f"Erro na busca por item: {e}"}
+        await self._settle(job, terminal)
+
+    async def _run_bot_step(self, job: AgentJob) -> None:
+        runner = getattr(self, "_bot_step_runner", None)
+        terminal: dict = {"status": "failed", "result_summary": "Sessão filha indisponível neste processo."}
+        if runner is not None:
+            try:
+                terminal = await runner(job)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.exception("[Jobs] etapa %s caiu", job.id)
+                terminal = {"status": "failed", "result_summary": f"Erro na tarefa à parte: {e}"}
+        await self._settle(job, terminal)
+
     async def _settle(self, job: AgentJob, terminal: dict) -> None:
         """Persiste o estado terminal, enfileira a continuação (se houver) e entrega."""
         then = str((job.spec_json or {}).get("then") or "").strip() or await self._then_pendurado(job)
+        status = terminal.get("status")
+        falhou = status in ("failed", "timeout")
+        restam = await self._continuacoes_de_falha_restantes(job) if (then and falhou) else 0
         if (
             then
-            and terminal.get("status") == "completed"
+            and (status == "completed" or (falhou and restam > 0))
             and self._scheduled_runner is not None
-            and await self._enqueue_continuation(job, then, terminal)
+            and await self._enqueue_continuation(
+                job, then, terminal, falhou=falhou, restam_depois=max(restam - 1, 0)
+            )
         ):
             # Quem fala com o usuário é a continuação, com o trabalho TERMINADO.
             # Avisar "terminei o OCR" agora e de novo com o arquivo pronto é ruído.
             # O caderno anota do mesmo jeito: `_note_result` fica acima do silent.
             #
-            # O navegador é a exceção: o que ele entrega SÃO os itens (preço, link,
-            # vendedor), colados íntegros pelo dispatcher. Silenciar trocaria a lista
-            # pela paráfrase da continuação — ela vem logo depois, só com a conclusão.
-            # O Claude Code também: o relatório dele vai literal. Silenciado, o do
-            # job 8f83b37c virou "Arquivos salvos e disponíveis para download."
-            if job.kind not in ("browser_local", "claude_code", "claude_sessao"):
+            # `ENTREGA_FALA_COM_THEN` é a exceção: a entrega desses tipos É o
+            # resultado, montado por código. O navegador cola os itens íntegros (preço,
+            # link) e, desde as 3 camadas (28/11), já traz a conclusão. O relatório do
+            # Claude vai literal: silenciado, o do job 8f83b37c virou "Arquivos salvos
+            # e disponíveis para download". As fotos do lote vão com legenda. Então,
+            # para esses tipos, quem PODE se calar é a continuação que não fez trabalho
+            # (`_run_prompt` da agenda, com `[jobs] continuacao_calada_sem_trabalho`): só
+            # relatar repetia a entrega (fai_20261203_aj4n).
+            if job.kind not in ENTREGA_FALA_COM_THEN:
                 terminal = {**terminal, "notify_policy": "silent"}
         updated = None
         try:
@@ -347,6 +492,55 @@ class JobManager:
             logger.error("[Jobs] failed to persist terminal state for %s: %s", job.id, e)
         if updated is not None:
             await self._dispatch(updated)
+
+    async def _pode_continuar_falha(self, job: AgentJob) -> bool:
+        return await self._continuacoes_de_falha_restantes(job) > 0
+
+    async def _continuacoes_de_falha_restantes(self, job: AgentJob) -> int:
+        """Quantas continuações por falha esta conversa ainda pode abrir (0 = só o aviso).
+
+        E2E 57c8cd12 (01/12): o yt-dlp do job morreu no bot-check e, como só o
+        sucesso continuava, o pedido acabou no aviso de falha. A trava contra laço
+        é a janela: no máximo ``[jobs] continuacoes_falha_max`` continuações por
+        falha na conversa a cada ``continuacao_falha_janela_s``; depois, a rota
+        nova que falhou só avisa. Eram 1; o Daniel passou para 2 em 02/12 (no E2E
+        e4b0195c uma bobagem do pandas na 2ª tentativa encerrava a tarefa).
+        """
+        try:
+            from shared.ajustes import ajustes
+
+            aj = ajustes().jobs
+        except Exception:  # noqa: BLE001 — ajuste ilegível: como era antes
+            return 0
+        if not aj.continuacao_na_falha or job.session_id is None:
+            return 0
+        if job.kind == "scheduled_prompt":
+            return 0  # a própria continuação falhou: não há o que retomar
+        try:
+            recentes = await self.db.list_agent_jobs(job.user_id, limit=50)
+        except Exception as e:  # noqa: BLE001 — sem banco, sem continuação (só o aviso)
+            logger.warning("[Jobs] não deu para conferir continuações por falha: %s", e)
+            return 0
+        limite = datetime.utcnow() - timedelta(seconds=aj.continuacao_falha_janela_s)
+        feitas = 0
+        for j in recentes:
+            criado = j.created_at
+            if criado is not None and criado.tzinfo is not None:
+                criado = criado.astimezone(timezone.utc).replace(tzinfo=None)
+            if (
+                j.kind == "scheduled_prompt"
+                and j.session_id == job.session_id
+                and (j.spec_json or {}).get("continuacao_de_falha")
+                # Sem data ainda (acabou de nascer): conta como recente.
+                and (criado is None or criado >= limite)
+            ):
+                feitas += 1
+        restam = max(aj.continuacoes_falha_max - feitas, 0)
+        if not restam:
+            logger.info(
+                "[Jobs] falha do job %s sem continuação: a conversa já teve %d na janela", job.id, feitas
+            )
+        return restam
 
     async def _then_pendurado(self, job: AgentJob) -> str:
         """O `then` que chegou DEPOIS de o job começar (o verificador de promessa
@@ -364,7 +558,7 @@ class JobManager:
 
         A continuação recebe o resultado em até 6000 caracteres, e gravar o arquivo
         com ``neo_write_file`` obrigava o modelo a REDIGITAR o conteúdo: as dez
-        questões do Portal (job d73fa72a) passam de 20 mil caracteres, mais do que
+        questões do sistema (job d73fa72a) passam de 20 mil caracteres, mais do que
         cabe numa resposta. Os itens já estão guardados íntegros na entrega (o
         dispatcher os cola no chat sem redator), e o arquivo sai deles, sem passar
         por modelo nenhum.
@@ -402,7 +596,9 @@ class JobManager:
             return ""
         return self.sandbox.resolve_path(nome)
 
-    async def _enqueue_continuation(self, job: AgentJob, then: str, terminal: dict) -> bool:
+    async def _enqueue_continuation(
+        self, job: AgentJob, then: str, terminal: dict, *, falhou: bool = False, restam_depois: int = 0
+    ) -> bool:
         """Enfileira o turno em que o Neo termina o que o job começou.
 
         Sem isto, "rodar em background" era "parar no meio": o resultado virava um
@@ -415,8 +611,14 @@ class JobManager:
         não existe.
         """
         resumo = str(terminal.get("result_summary") or "").strip()
+        from core.jobs.texto_em_arquivo import ja_entregue
+
+        # O `then` pode ter sido pendurado com o job já rodando: aí o código
+        # entregou o arquivo no fim, e a continuação não entrega outro igual.
+        arquivo_entregue = ja_entregue(terminal) if (job.spec_json or {}).get("texto_em_arquivo") else ""
         arquivo_dos_itens = (
-            await self._itens_em_arquivo(job, terminal) if job.kind == "browser_local" else ""
+            await self._itens_em_arquivo(job, terminal)
+            if job.kind == "browser_local" and not arquivo_entregue else ""
         )
         if arquivo_dos_itens:
             # Para o caderno também, e não só para a continuação: a entrada do job
@@ -440,12 +642,19 @@ class JobManager:
             CONTINUACAO_PREFIXO
             + f"Job: '{job.title}' (job_id={job.id}), estado {terminal.get('status')}.\n"
             f"Resultado (pode estar truncado):\n{resumo[:6000] or '(sem saída)'}\n\n"
-            + leitura_skill
             + (
-                "Os itens que o navegador coletou JÁ foram entregues ao usuário, íntegros, "
-                "numa mensagem logo antes desta. Responda SÓ o combinado (o veredito, a "
-                "conclusão), citando os itens pelo nome e pelo preço — sem repetir a lista.\n"
-                if job.kind == "browser_local" else ""
+                _AVISO_FALHA.format(
+                    restantes=_RESTAM_CONTINUACOES.format(n=restam_depois) if restam_depois
+                    else _ULTIMA_CONTINUACAO
+                )
+                if falhou else ""
+            )
+            + leitura_skill
+            + (_ja_entregue_pelo_navegador(job) if job.kind == "browser_local" else "")
+            + (
+                "Os itens achados e o que faltou JÁ foram entregues ao usuário numa mensagem logo "
+                "antes desta. Faça SÓ o combinado, sem repetir a lista.\n"
+                if job.kind == "lote" else ""
             )
             + (
                 "O relatório do Claude, a lista de arquivos e o comando para retomar JÁ "
@@ -460,6 +669,11 @@ class JobManager:
                 "resposta e sairia cortado.\n"
                 if arquivo_dos_itens else ""
             )
+            + (
+                f"O arquivo `{arquivo_entregue}`, com o texto lido, JÁ foi entregue com o botão de "
+                "download na mensagem logo antes desta. Não grave nem entregue outro igual.\n"
+                if arquivo_entregue else ""
+            )
             + _MARCA_COMBINADO
             + f"{then}\n"
             + (_deep_read_contract(job) if job.kind == "deep_read" else "")
@@ -469,6 +683,13 @@ class JobManager:
             "poucas frases o que entregou; NÃO cole o arquivo inteiro no chat. Se o combinado "
             "pede para MOSTRAR um trecho (uma saída, um resultado), cole esse trecho."
         )
+        spec = job.spec_json or {}
+        contexto = spec.get("contexto_da_continuacao") or {}
+        pedido = contexto.get("pedido") or spec.get("pedido")
+        if not pedido or str(pedido).startswith(CONTINUACAO_PREFIXO.rstrip()):
+            contexto = {}
+        else:
+            contexto = {"pedido": str(pedido), "feito": contexto.get("feito")}
         try:
             continuation = await self.db.create_agent_job(
                 AgentJob(
@@ -480,6 +701,11 @@ class JobManager:
                         "action_kind": "prompt",
                         "action": {"texto": texto},
                         "continuation_of": str(job.id),
+                        **({"contexto_da_continuacao": contexto} if contexto else {}),
+                        **({"continuacao_de_falha": True} if falhou else {}),
+                        # A entrega deste job vai ao chat antes da continuação:
+                        # sem trabalho, ela não fala de novo (`_run_prompt`).
+                        **({"entrega_do_job_fala": True} if _entrega_vai_ao_chat(job, terminal) else {}),
                     },
                     status="queued",
                     notify_policy="chat",
@@ -696,7 +922,7 @@ class JobManager:
         # qualquer momento por job_logs). O exit code do pipeline é o do comando.
         wrapped = (
             f"mkdir -p {shlex.quote(log_dir)} && "
-            f"( {command} ) > {shlex.quote(log_abs)} 2>&1"
+            f"(\n{command}\n) > {shlex.quote(log_abs)} 2>&1"
         )
         try:
             await self.db.update_agent_job(
@@ -752,6 +978,38 @@ class JobManager:
             await self._dispatcher.dispatch(job)
         except Exception as e:  # noqa: BLE001
             logger.error("[Jobs] dispatch failed for %s: %s", job.id, e)
+
+
+def _ja_entregue_pelo_navegador(job: AgentJob) -> str:
+    """O aviso de "já entregue" conforme o CONTRATO do job, não um texto de loja.
+
+    Era um só para todo job do navegador: "citando os itens pelo nome e pelo
+    preço". No job ad9db2e9 (responder um quiz) não havia preço nenhum, e a
+    continuação pedia para citar o preço das questões.
+    """
+    contrato = (job.spec_json or {}).get("delivery_contract")
+    contrato = contrato if isinstance(contrato, dict) else {}
+    tipo = str(contrato.get("tipo") or "")
+    if tipo == "acao":
+        return (
+            "O desfecho que o navegador conferiu (a primeira linha do resultado acima, e o "
+            "placar ou os campos que a página mostrou) JÁ foi entregue ao usuário, íntegro, "
+            "numa mensagem logo antes desta. Responda SÓ o combinado, sem contradizer esse "
+            "desfecho e sem repetir a lista.\n"
+        )
+    if tipo == "arquivo":
+        return (
+            "O resultado do download JÁ foi entregue ao usuário numa mensagem logo antes "
+            "desta. Faça SÓ o combinado, sem repetir a lista.\n"
+        )
+    com_preco = tipo == "ranqueada" or "preco" in (contrato.get("campos") or [])
+    return (
+        "Os itens que o navegador coletou JÁ foram entregues ao usuário, íntegros, "
+        "numa mensagem logo antes desta. Responda SÓ o combinado (o veredito, a "
+        "conclusão), citando os itens pelo nome"
+        + (" e pelo preço" if com_preco else "")
+        + " — sem repetir a lista.\n"
+    )
 
 
 def _deep_read_contract(job: AgentJob) -> str:

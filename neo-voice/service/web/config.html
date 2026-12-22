@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração de voz · Neo</title>
+<style>
+:root{color-scheme:dark;--bg:#101219;--surface:#181c27;--border:#303646;--muted:#aeb8cd;--text:#f3f5fb;--accent:#b9d7ff;--error:#ffb4ac}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,sans-serif}
+main{width:min(100% - 32px,920px);margin:36px auto 60px}
+header{margin-bottom:24px}
+a{color:var(--accent)}
+h1{font-size:clamp(28px,6vw,40px);margin:10px 0 4px;letter-spacing:-.04em}
+h2{font-size:18px;margin:0 0 4px}
+p{margin:0;color:var(--muted)}
+section{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:19px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
+.row{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:10px}
+.row label{flex:1;min-width:120px}
+label{display:grid;gap:5px;margin-top:10px}
+.check{display:flex;align-items:center;gap:8px}
+input,select,textarea,button{font:inherit;color:inherit}
+input:not([type=checkbox]),select,textarea{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;min-width:0;width:100%}
+textarea{resize:vertical;min-height:70px}
+button{border:1px solid var(--border);border-radius:8px;background:#252c3b;padding:9px 14px;cursor:pointer}
+button.primary{background:var(--accent);color:#142136;border-color:transparent;font-weight:650}
+button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+fieldset{margin:0;padding:0;border:0;min-width:0}
+#status{margin-left:4px;align-self:center}
+.error{color:var(--error)}
+#results{margin-top:14px}
+#results dl{margin:8px 0 0}
+#results dt{color:var(--muted)}
+#results dd{margin:0 0 8px;overflow-wrap:anywhere;white-space:pre-wrap}
+[hidden]{display:none!important}
+@media (max-width:660px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <a href="/">← Painel neo-voice</a>
+  <h1>Configuração de voz</h1>
+  <p id="health" aria-live="polite">Carregando a configuração do serviço…</p>
+</header>
+<section id="access" hidden>
+  <h2>Acesso às configurações</h2>
+  <form id="access-form" class="row">
+    <label>Chave do neo-voice
+      <input id="access-key" type="password" autocomplete="off" placeholder="NEO_STT_APIKEY">
+    </label>
+    <button type="submit">Abrir configurações</button>
+  </form>
+</section>
+<form id="settings" hidden>
+<fieldset id="fields">
+<div class="grid">
+  <section>
+    <h2>Fim da fala</h2>
+    <p id="smart-status"></p>
+    <label>Detecção
+      <select id="turn_detection"><option value="silence">Silero + silêncio</option><option value="smart_turn">Silero + Smart Turn</option></select>
+    </label>
+    <div class="row">
+      <label>Silêncio inicial (s)<input id="silence_seconds" type="number" min="0.01" max="3" step="any" required></label>
+      <label>Pausa máxima (s)<input id="max_pause_seconds" type="number" min="0.01" max="4" step="any" required></label>
+    </div>
+    <label>Limiar do Smart Turn
+      <input id="turn_threshold" type="number" min="0.01" max="0.99" step="any" required>
+    </label>
+  </section>
+  <section>
+    <h2>Transcrição</h2>
+    <p>OpenRouter recebe os finais em modo exclusivo. O provedor do áudio é escolhido pelo modelo e pelo gateway.</p>
+    <label>Rota
+      <select id="stt_route"><option value="auto">Local com reserva configurada</option><option value="local">Somente local</option><option value="openrouter">Somente OpenRouter</option></select>
+    </label>
+    <label>Modelo de transcrição<input id="stt_model" required maxlength="160"></label>
+    <div class="row">
+      <label>Idioma<input id="stt_language" placeholder="Automático" maxlength="16"></label>
+      <label>Formato<select id="stt_format"><option value="json">JSON</option><option value="multipart">Multipart</option></select></label>
+    </div>
+  </section>
+  <section>
+    <h2>Correção da transcrição</h2>
+    <label class="check"><input id="correction_enabled" type="checkbox"> Usar o LLM durante a captura</label>
+    <label>Modo do corretor
+      <select id="correction_mode">
+        <option value="aliases">Variantes cadastradas</option>
+        <option value="contextual">Sugerir ajustes em toda fala final</option>
+      </select>
+    </label>
+    <p>O modo de sugestões envia cada fala final ao OpenRouter. Os ajustes ficam visíveis no painel para conferência.</p>
+    <label class="check"><input id="correction_use_history" type="checkbox"> Enviar também as quatro últimas falas da conexão ao corretor</label>
+    <label>Modelo do corretor<input id="correction_model" required maxlength="160"></label>
+    <div class="row">
+      <label>Provider do corretor<input id="correction_provider" placeholder="Automático" maxlength="64"></label>
+      <label>Prazo (s)<input id="correction_timeout" type="number" min="0.2" max="10" step="any" required></label>
+    </div>
+    <label>Variantes, uma por linha
+      <textarea id="correction_aliases" placeholder="Zaion = Zion" spellcheck="false"></textarea>
+    </label>
+  </section>
+  <section>
+    <h2>Testar OpenRouter</h2>
+    <p>O teste de arquivo usa a configuração salva e envia áudio. A prévia usa o modo do corretor selecionado acima e envia o texto de teste. Ambos funcionam fora da conversa do Neo.</p>
+    <label>Arquivo de áudio de até 20 s<input id="test-audio" type="file" accept="audio/*,.wav"></label>
+    <div class="row"><button type="button" id="test-stt">Transcrever arquivo</button></div>
+    <label>Texto para prévia<textarea id="test-text" maxlength="2000" placeholder="Revise os registros do Zaion."></textarea></label>
+    <div class="row"><button type="button" id="test-correction">Testar correção</button></div>
+  </section>
+</div>
+<div class="row">
+  <button class="primary" type="submit">Salvar configuração</button>
+  <p id="status" role="status"></p>
+</div>
+</fieldset>
+</form>
+<section id="results" hidden aria-live="polite">
+  <h2>Resultado do teste</h2>
+  <dl id="result-data"></dl>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const api = '/api/voice/config';
+const textFields = ['turn_detection', 'stt_route', 'stt_model', 'stt_format', 'stt_language',
+  'correction_mode', 'correction_model', 'correction_provider'];
+const numberFields = ['silence_seconds', 'max_pause_seconds', 'turn_threshold', 'correction_timeout'];
+let accessKey = '';
+let hasRouter = false;
+
+async function request(path = '', options = {}) {
+  const response = await fetch(api + path, {
+    ...options, headers: {'X-API-Key': accessKey, ...options.headers}
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const detail = Array.isArray(data.detail)
+      ? data.detail.map(issue => issue.loc.slice(1).join('.') + ' · ' + issue.msg).join(' / ')
+      : data.detail;
+    throw Object.assign(new Error(detail || 'Falha de comunicação com o serviço.'), {status: response.status});
+  }
+  return data;
+}
+
+function fill(data) {
+  const config = data.config;
+  for (const key of [...textFields, ...numberFields]) el(key).value = config[key];
+  el('correction_enabled').checked = config.correction_enabled;
+  el('correction_use_history').checked = config.correction_use_history;
+  el('correction_aliases').value = Object.entries(config.correction_aliases)
+    .map(([alias, term]) => alias + ' = ' + term).join('\n');
+  hasRouter = data.openrouter_key;
+  el('health').textContent = 'Rota atual: ' + (data.route || 'sem motor disponível') +
+    ' · OpenRouter ' + (hasRouter ? 'com chave no serviço' : 'sem chave no serviço');
+  el('smart-status').textContent = data.smart_turn_active ? 'Smart Turn ativo.'
+    : data.smart_turn_model ? 'Modelo ONNX disponível.' : 'Modelo ONNX ainda precisa ser instalado.';
+  el('test-stt').disabled = !hasRouter;
+}
+
+async function load() {
+  try {
+    fill(await request());
+    el('access').hidden = true;
+    el('settings').hidden = false;
+  } catch (error) {
+    el('health').textContent = error.message;
+    if (error.status === 401) el('access').hidden = false;
+  }
+}
+
+function payload() {
+  const config = {};
+  for (const key of textFields) config[key] = el(key).value.trim();
+  for (const key of numberFields) config[key] = el(key).valueAsNumber;
+  config.correction_enabled = el('correction_enabled').checked;
+  config.correction_use_history = el('correction_use_history').checked;
+  config.correction_aliases = Object.fromEntries(el('correction_aliases').value
+    .split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+      const pair = line.split('=').map(value => value.trim());
+      if (pair.length !== 2 || !pair.every(Boolean)) throw new Error('Use uma variante e um nome por linha no formato Variante = Nome.');
+      return pair;
+    }));
+  return config;
+}
+
+async function run(work, pending) {
+  el('status').textContent = pending;
+  el('status').className = '';
+  el('fields').disabled = true;
+  try {
+    await work();
+  } catch (error) {
+    el('status').textContent = error.message;
+    el('status').className = 'error';
+  } finally {
+    el('fields').disabled = false;
+  }
+}
+
+async function pcmFromFile(file) {
+  if (!file) throw new Error('Selecione um arquivo de áudio.');
+  if (file.size > 16 * 1024 * 1024) throw new Error('Selecione um arquivo de até 16 MB.');
+  const context = new OfflineAudioContext(1, 1, 16000);
+  const audio = await context.decodeAudioData(await file.arrayBuffer());
+  if (audio.duration > 20 || audio.length === 0) throw new Error('Use áudio com duração entre 0 e 20 segundos.');
+  const samples = new Float32Array(audio.length);
+  for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+    const track = audio.getChannelData(channel);
+    for (let i = 0; i < track.length; i++) samples[i] += track[i] / audio.numberOfChannels;
+  }
+  const pcm = new DataView(new ArrayBuffer(samples.length * 2));
+  for (let i = 0; i < samples.length; i++) {
+    const sample = Math.min(1, Math.max(-1, samples[i]));
+    pcm.setInt16(i * 2, sample * (sample < 0 ? 32768 : 32767), true);
+  }
+  return pcm.buffer;
+}
+
+function showResult(data) {
+  const box = el('result-data');
+  box.replaceChildren();
+  const states = {applied: 'aplicada', suggested: 'sugestões disponíveis', kept: 'texto preservado', no_candidates: 'nenhuma variante cadastrada',
+    rejected: 'trocas fora dos limites, texto preservado',
+    missing_key: 'chave ausente', failed: 'falhou, texto preservado'};
+  const values = [
+    ['Transcrição bruta', data.raw_text || '∅'], ['Texto tratado', data.text || '∅'],
+    ['Ajustes', data.fixes?.map(fix => fix.from + ' → ' + fix.to).join(', ')],
+    ['Sugestões do LLM', data.suggestions?.map(fix => fix.from + ' → ' + fix.to).join(', ')],
+    ['Modelo STT', data.asr_model], ['Provider STT', data.asr_provider],
+    ['Transcrição', data.stt_ms == null ? null : data.stt_ms + ' ms'],
+    ['Corretor', data.correction_status && (states[data.correction_status] || data.correction_status)],
+    ['Modelo do corretor', data.correction_model], ['Provider do corretor', data.correction_provider],
+    ['Correção', data.correction_ms == null ? null : data.correction_ms + ' ms'],
+    ['Custo informado', data.usage?.cost == null ? null : 'US$ ' + data.usage.cost],
+  ];
+  for (const [label, value] of values) {
+    if (!value && value !== 0) continue;
+    const term = document.createElement('dt');
+    const description = document.createElement('dd');
+    term.textContent = label;
+    description.textContent = value;
+    box.append(term, description);
+  }
+  el('results').hidden = false;
+  el('status').textContent = 'Teste concluído.';
+}
+
+el('access-form').addEventListener('submit', event => {
+  event.preventDefault();
+  accessKey = el('access-key').value;
+  el('access-key').value = '';
+  load();
+});
+el('settings').addEventListener('submit', event => {
+  event.preventDefault();
+  run(async () => {
+    fill(await request('', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload())}));
+    el('status').textContent = 'Configuração salva.';
+  }, 'Salvando…');
+});
+el('test-stt').addEventListener('click', () => run(async () => {
+  el('results').hidden = true;
+  const pcm = await pcmFromFile(el('test-audio').files[0]);
+  showResult(await request('/test-transcription', {
+    method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:pcm
+  }));
+}, 'Transcrevendo…'));
+el('test-correction').addEventListener('click', () => run(async () => {
+  el('results').hidden = true;
+  const text = el('test-text').value.trim();
+  if (!text) throw new Error('Digite o texto que deseja revisar.');
+  showResult(await request('/test-correction', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text, mode:el('correction_mode').value})
+  }));
+}, 'Verificando a correção…'));
+load();
+</script>
+</body>
+</html>

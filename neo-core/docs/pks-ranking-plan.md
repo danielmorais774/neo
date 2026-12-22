@@ -337,7 +337,7 @@ dispositivos". Cada ajuste abaixo consertou um caso medido:
 5. **O prior não decide** se entra (o limiar é conferido sem ele).
 6. **Dinheiro** (`looks_like_money_query`) → só as globais obrigatórias.
 7. **Caminho/URL** viram o nome do arquivo antes de tokenizar
-   ("/Users/daniel/…" trazia o usuário inteiro).
+   ("/Users/usuario/…" trazia o usuário inteiro).
 8. **Sombreamento de frase**: token solto que faz parte de uma frase maior
    casada por outra entidade vale metade ("daniel" em "daniel ferreira") e não
    conta como pedido de tipo ("treino" em "pré-treino").

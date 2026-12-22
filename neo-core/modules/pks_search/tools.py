@@ -21,6 +21,8 @@ PKS_SEARCH_TOOLS: list[ToolSchema] = [
         module="pks_search",
         execution="server-side",
         timeout=15,
+        fonte="memoria",
+        assinatura=("results", ("name", "entity_type", "properties", "relations")),
         parameters={
             "query": ToolParameter(
                 type="string",

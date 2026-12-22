@@ -10,6 +10,10 @@ Aqui os dois modos de falha são separados e cada um é verificado com o seu
 remédio, sem rede: um provider falso conta as chamadas e diz o que devolveu.
 """
 
+import asyncio
+from datetime import date
+import json
+
 import pytest
 
 from core.router.intent_router import (
@@ -93,6 +97,172 @@ def build_router(responses: list[FakeResponse]) -> tuple[IntentRouter, FakeProvi
     provider = FakeProvider(responses)
     router = IntentRouter(llm_router=FakeLLMRouter(provider), tool_registry=FakeRegistry())
     return router, provider
+
+
+_PROMPT_DO_ROTULO = "## Rótulo de recuperação de contexto"
+_DISCO = "quantos GB livres tem no meu disco?"
+
+
+class RotuloOuRota(FakeProvider):
+    """A chamada do rótulo (prompt do índice) recebe ``rotulo``; a da rota, a fila.
+
+    ``demora_s`` segura a resposta do rótulo, como um provedor lento.
+    """
+
+    def __init__(self, rota: list[FakeResponse], rotulo: str | Exception, demora_s: float = 0) -> None:
+        super().__init__(rota)
+        self._rotulo = rotulo
+        self._demora_s = demora_s
+
+    async def complete(self, **kwargs):
+        if not kwargs["messages"][0].content.startswith(_PROMPT_DO_ROTULO):
+            return await super().complete(**kwargs)
+        self.calls.append(kwargs)
+        if self._demora_s:
+            await asyncio.sleep(self._demora_s)
+        if isinstance(self._rotulo, Exception):
+            raise self._rotulo
+        return FakeResponse(self._rotulo)
+
+
+def build_sombra(
+    rota: list[FakeResponse], rotulo: str | Exception, demora_s: float = 0,
+) -> tuple[IntentRouter, RotuloOuRota]:
+    provider = RotuloOuRota(rota, rotulo, demora_s)
+    return IntentRouter(llm_router=FakeLLMRouter(provider), tool_registry=FakeRegistry()), provider
+
+
+def _separa(provider: FakeProvider) -> tuple[list[dict], list[dict]]:
+    rotulo = [c for c in provider.calls if c["messages"][0].content.startswith(_PROMPT_DO_ROTULO)]
+    return [c for c in provider.calls if c not in rotulo], rotulo
+
+
+_DIA = date(2026, 12, 4)
+
+
+@pytest.mark.asyncio
+async def test_classify_nunca_chama_o_rotulo_nem_carrega_um():
+    """O turno espera só a rota: o rótulo do modelo não passa pelo ``classify``, e a decisão
+    da rota não tem campo de rótulo por onde um atalho decidiria a busca."""
+    router, provider = build_sombra([FakeResponse(_GOOD_JSON)], "{}", demora_s=60)
+    hist = [{"role": "user", "content": "Te mandei três fotos."}, {"role": "assistant", "content": "Recebi."}]
+    decision = await asyncio.wait_for(router.classify(_DISCO, conversation_history=hist), timeout=5)
+    assert "indice" not in type(decision).model_fields
+    rota, chamada_do_rotulo = _separa(provider)
+    assert len(rota) == 1 and chamada_do_rotulo == []
+
+
+@pytest.mark.asyncio
+async def test_rotulo_em_chamada_separada_ve_o_que_a_rota_viu():
+    rotulo = json.dumps({"indice": {
+        "nivel": "N2", "passado": "atual", "consulta": "Tabela das fotos neste chat", "fontes": ["arquivos"],
+    }})
+    router, provider = build_sombra([FakeResponse(_GOOD_JSON)], rotulo)
+    hist = [{"role": "user", "content": "Te mandei três fotos."}, {"role": "assistant", "content": "Recebi."}]
+    await router.classify(_DISCO, conversation_history=hist)
+    pedido = await router.rotular_indice(_DISCO, hist, _DIA, prazo_s=5)
+
+    assert (pedido.rotulo.passado, pedido.falha) == ("atual", None)
+    assert pedido.bruto == rotulo and pedido.ms >= 0
+    rota, chamada_do_rotulo = _separa(provider)
+    assert len(rota) == 1 and len(chamada_do_rotulo) == 1
+    # O rótulo vê o mesmo histórico e o mesmo pedido, sem o catálogo de tools.
+    sistema = chamada_do_rotulo[0]["messages"][0].content
+    assert "run_command" not in sistema and "Data local de referência: 2026-12-04" in sistema
+    assert [m.content for m in chamada_do_rotulo[0]["messages"][1:]] == [m.content for m in rota[0]["messages"][1:]]
+    # Formato imposto pela API no rótulo; a rota segue com o json_object de sempre.
+    assert chamada_do_rotulo[0]["response_format"]["type"] == "json_schema"
+    assert rota[0]["response_format"] == {"type": "json_object"}
+
+
+def test_schema_do_rotulo_tem_os_valores_do_tipo():
+    from typing import get_args
+
+    from core.router.intent_router import _schema_do_rotulo
+    from shared.types import RotuloIndice
+
+    indice = _schema_do_rotulo()["json_schema"]["schema"]["properties"]["indice"]
+    assert set(indice["required"]) == set(RotuloIndice.model_fields) - {"partes", "assuntos_preferencias"}
+    ativo = _schema_do_rotulo(por_partes=True)["json_schema"]["schema"]["properties"]["indice"]
+    assert set(ativo["required"]) == set(RotuloIndice.model_fields) - {"assuntos_preferencias"}
+    assert set(ativo["properties"]["partes"]["items"]["required"]) == {"consulta", "termos_exatos"}
+    props = indice["properties"]
+    for nome in ("nivel", "passado", "recorte"):
+        assert props[nome]["enum"] == list(get_args(RotuloIndice.model_fields[nome].annotation))
+    assert props["fontes"]["items"]["enum"] == ["conversas", "arquivos", "PKS"]
+    com_preferencias = _schema_do_rotulo(
+        assuntos_preferencias=("Criar um commit", "Revisar o código"),
+    )["json_schema"]["schema"]["properties"]["indice"]
+    assert "assuntos_preferencias" in com_preferencias["required"]
+    assert com_preferencias["properties"]["assuntos_preferencias"]["items"]["enum"] == [
+        "Criar um commit", "Revisar o código",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rotulo, falha", [
+    ('{"indice": {"nivel": "não existe", "passado": "atual"}}', "invalido"),
+    ("não é json", "invalido"),
+    ("", "vazio"),
+    (RuntimeError("provedor caiu"), "RuntimeError"),
+])
+async def test_rotulo_invalido_ou_com_falha_fica_vazio_e_diz_por_que(rotulo, falha):
+    router, _ = build_sombra([], rotulo)
+    pedido = await router.rotular_indice(_DISCO, None, _DIA, prazo_s=5)
+    assert (pedido.rotulo, pedido.falha) == (None, falha)
+
+
+@pytest.mark.asyncio
+async def test_rotulo_com_provedor_travado_para_no_prazo():
+    router, provider = build_sombra([], '{"nivel": "N1", "passado": "atual", "fontes": ["conversas"]}', demora_s=60)
+    pedido = await asyncio.wait_for(router.rotular_indice(_DISCO, None, _DIA, prazo_s=0.05), timeout=5)
+    assert (pedido.rotulo, pedido.bruto, pedido.falha) == (None, "", "prazo")
+    assert pedido.ms < 5000 and len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_rotulo_cancelado_nao_vira_falha():
+    """Desligar o índice cancela a tarefa da sombra; o cancelamento tem de passar."""
+    router, _ = build_sombra([], "{}", demora_s=60)
+    tarefa = asyncio.create_task(router.rotular_indice(_DISCO, None, _DIA, prazo_s=30))
+    await asyncio.sleep(0.01)
+    tarefa.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tarefa
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rotulo", [
+    '{"indice": {"nivel": "N1", "passado": "atual", "fontes": ["conversas"]}}',
+    '{"nivel": "N1", "passado": "atual", "fontes": ["conversas"]}',
+])
+async def test_rotulo_aceita_o_objeto_indice_ou_os_campos_soltos(rotulo):
+    router, _ = build_sombra([], rotulo)
+    pedido = await router.rotular_indice(_DISCO, None, _DIA, prazo_s=5)
+    assert (pedido.rotulo.passado, pedido.falha) == ("atual", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pedido", [
+    # P16 da régua das 43: atalho de dispositivos conhecidos.
+    "quantos dispositivos antigos tinham cadastrados?",
+    # Pergunta referencial e diretiva de memória, tiradas do corpus real.
+    "qual era o assunto e o remetente desse email?",
+    "salva ai no pks",
+])
+async def test_pedido_que_cai_em_atalho_e_rotulado_pelo_modelo(pedido):
+    """O atalho decide quem responde, não se o pedido precisa do passado.
+
+    A regra antiga de contexto (`referencia_ao_passado`) dava "nenhuma" a 110 de 120 pedidos
+    reais que caíram em atalho, e o modelo pediu busca em 72 deles."""
+    rotulo = json.dumps({"indice": {"nivel": "N1", "passado": "outra", "fontes": ["conversas"]}})
+    router, provider = build_sombra([], rotulo)
+    decision = await router.classify(pedido)
+    assert provider.calls == [] and decision.classifier_payload is None  # decidiu por atalho
+    rotulado = await router.rotular_indice(pedido, None, _DIA, prazo_s=5)
+    assert (rotulado.rotulo.passado, rotulado.falha) == ("outra", None)
+    _, chamada_do_rotulo = _separa(provider)
+    assert len(chamada_do_rotulo) == 1
 
 
 @pytest.mark.asyncio
@@ -298,7 +468,7 @@ async def test_destinatario_inventado_nao_dispara_whatsapp():
     ('manda uma mensagem whatsapp para 97817997611221@lid, manda um "oi"', "97817997611221@lid"),
     ("pede uma pizza no Domino's", "Domino's"),
     ("procura o João na lista do WhatsApp e manda um oi", "João"),
-    ("manda whatsapp pro 5511988217222: oi tudo bem?", "5511988217222"),
+    ("manda whatsapp pro 5511990000001: oi tudo bem?", "5511990000001"),
     ("avisa o porteiro que vou dormir", "porteiro"),
 ])
 async def test_envio_legitimo_continua_passando(msg, recipient):

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
 import Screen from './ui/Screen';
 import Icon from './ui/Icon';
 import { currentUserId } from './lib/auth';
@@ -34,8 +35,14 @@ interface Task {
   action_json: Record<string, any>;
   condition_json: Record<string, any>;
   only_if_changed: boolean;
+  /** A escolha (o que esta tela edita). */
+  memory: boolean;
+  /** A que vale: "só se mudar" liga sozinha; aviso fixo e "uma vez" desligam. */
+  memory_effective: boolean;
+  memory_reason: string;
+  /** A conversa da tarefa (nasce no 1º disparo). */
+  session_id: string | null;
   notify_policy: string;
-  session_mode: string;
   misfire_policy: string;
   next_run_at: string | null;
   next_run_local: string | null;
@@ -55,10 +62,22 @@ interface Fire {
   resultado: string;
   texto_entregue: string | null;
   motivo: string | null;
+  run_seq: number | null;
+  /** Por que a execução ficou calada ("estado igual ao anterior", …). */
+  calado: string | null;
+  /** O turno não mandou o [[STATE]]: ficou o estado anterior. */
+  sem_estado: boolean;
   criado_em: string | null;
   terminou_em: string | null;
   entregue: boolean;
   duracao_s: number | null;
+}
+
+interface Memoria {
+  ligada: boolean;
+  motivo: string;
+  estado: string;
+  estado_em: string | null;
 }
 
 interface ToolDef {
@@ -76,6 +95,19 @@ const STATUS_COLOR: Record<string, string> = {
   running: 'var(--neo-violet-light)',
   queued: 'var(--neo-text-muted)',
 };
+
+const PRE: CSSProperties = {
+  margin: '6px 0 0', padding: '10px 12px', borderRadius: 8,
+  background: 'rgba(20,20,31,0.8)', border: '1px solid var(--neo-hairline)',
+  whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--neo-text-dim)',
+  fontSize: 12.5, maxHeight: 220, overflow: 'auto',
+};
+
+interface Preview {
+  schedule_kind?: string;
+  descricao: string;
+  proximos: string[];
+}
 
 const ACTION_LABEL: Record<ActionKind, string> = {
   prompt: 'Prompt (turno do Neo)',
@@ -118,7 +150,7 @@ interface FormState {
   job_kind: string;
   job_spec: string;
   notify_policy: string;
-  session_mode: string;
+  memory: boolean;
   misfire_policy: string;
   only_if_changed: boolean;
   cond_tipo: string;
@@ -141,7 +173,7 @@ const EMPTY_FORM: FormState = {
   job_kind: 'research',
   job_spec: '{"topic": ""}',
   notify_policy: 'chat',
-  session_mode: 'nova',
+  memory: false,
   misfire_policy: 'skip',
   only_if_changed: false,
   cond_tipo: '',
@@ -170,7 +202,7 @@ function formFromTask(task: Task): FormState {
     job_kind: acao.kind ?? 'research',
     job_spec: JSON.stringify(acao.spec ?? {}, null, 2),
     notify_policy: task.notify_policy,
-    session_mode: task.session_mode,
+    memory: task.memory,
     misfire_policy: task.misfire_policy,
     only_if_changed: task.only_if_changed,
     cond_tipo: cond.tipo ?? '',
@@ -209,7 +241,7 @@ function payloadFromForm(form: FormState): Record<string, unknown> {
     action_kind: form.action_kind,
     action_json: acao,
     notify_policy: form.notify_policy,
-    session_mode: form.session_mode,
+    memory: form.memory,
     misfire_policy: form.misfire_policy,
     only_if_changed: form.only_if_changed,
     condition_json: condicao,
@@ -240,10 +272,11 @@ const AgendaPanel = () => {
   const [aviso, setAviso] = useState<string | null>(null);
   const [pausadoGlobal, setPausadoGlobal] = useState(false);
   const [form, setForm] = useState<FormState | null>(null);
-  const [preview, setPreview] = useState<{ descricao: string; proximos: string[] } | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [previewErro, setPreviewErro] = useState<string | null>(null);
   const [ferramentas, setFerramentas] = useState<ToolDef[]>([]);
   const [historico, setHistorico] = useState<Record<string, Fire[]>>({});
+  const [memorias, setMemorias] = useState<Record<string, Memoria>>({});
   const [aberta, setAberta] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
@@ -275,7 +308,7 @@ const AgendaPanel = () => {
     const quando = form?.quando?.trim();
     if (!quando) { setPreview(null); setPreviewErro(null); return; }
     const timer = window.setTimeout(() => {
-      api<{ descricao: string; proximos: string[] }>(`${API}/preview?quando=${encodeURIComponent(quando)}`)
+      api<Preview>(`${API}/preview?quando=${encodeURIComponent(quando)}`)
         .then((d) => { setPreview(d); setPreviewErro(null); })
         .catch((e: Error) => { setPreview(null); setPreviewErro(e.message); });
     }, 400);
@@ -341,8 +374,10 @@ const AgendaPanel = () => {
     if (aberta === id && !forcar) { setAberta(null); return; }
     setAberta(id);
     try {
-      const data = await api<{ disparos: Fire[] }>(`${API}/tarefas/${id}/disparos`);
+      const data = await api<{ disparos: Fire[]; memoria?: Memoria }>(`${API}/tarefas/${id}/disparos`);
       setHistorico((prev) => ({ ...prev, [id]: data.disparos ?? [] }));
+      const memoria = data.memoria;
+      if (memoria) setMemorias((prev) => ({ ...prev, [id]: memoria }));
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e));
     }
@@ -445,6 +480,11 @@ const AgendaPanel = () => {
                     <> · último: <span style={{ color: STATUS_COLOR[task.last_status] ?? 'var(--neo-text)' }}>{task.last_status}</span></>
                   )}
                   {task.only_if_changed && <> · <span className="neo-meta-faint">só se mudar</span></>}
+                  {task.action_kind === 'prompt' && (
+                    <> · <span className="neo-meta-faint" title={task.memory_reason}>
+                      {task.memory_effective ? 'memória ligada' : 'sem memória'}
+                    </span></>
+                  )}
                 </div>
                 {task.paused_reason && (
                   <div className="neo-warn is-amber" style={{ marginTop: 10 }}>
@@ -464,28 +504,43 @@ const AgendaPanel = () => {
                 <button className="neo-btn-ghost" onClick={() => void abrirHistorico(task.id)}>
                   {aberta === task.id ? 'Fechar' : 'Histórico'}
                 </button>
+                {task.session_id && (
+                  <Link className="neo-btn-ghost" to={`/chat?session=${task.session_id}`}
+                        title="A conversa desta tarefa: cada execução fica gravada lá">
+                    Abrir conversa
+                  </Link>
+                )}
                 <button className="neo-btn-danger" onClick={() => void apagar(task)}>Apagar</button>
               </div>
             </div>
 
             {aberta === task.id && (
               <div style={{ marginTop: 18, borderTop: '1px solid var(--neo-hairline)', paddingTop: 14 }}>
+                {memorias[task.id]?.ligada && (
+                  <div style={{ marginBottom: 16, fontSize: 13 }}>
+                    <div className="neo-meta" style={{ marginTop: 0 }}>
+                      memória ligada ({memorias[task.id].motivo})
+                      {' · '}
+                      {memorias[task.id].estado_em
+                        ? <>estado salvo em {new Date(memorias[task.id].estado_em + 'Z').toLocaleString('pt-BR')}</>
+                        : 'nenhum estado salvo ainda'}
+                    </div>
+                    {memorias[task.id].estado && <pre style={PRE}>{memorias[task.id].estado}</pre>}
+                  </div>
+                )}
                 {!(historico[task.id]?.length) && <p className="neo-muted">Nenhum disparo ainda.</p>}
                 {(historico[task.id] ?? []).map((f) => (
                   <div key={f.job_id} style={{ marginBottom: 12, fontSize: 13 }}>
                     <div className="neo-meta" style={{ marginTop: 0 }}>
+                      {f.run_seq !== null && <>#{f.run_seq} · </>}
                       <span style={{ color: STATUS_COLOR[f.status] ?? 'var(--neo-text)' }}>{f.status}</span>
                       {' · '}{f.criado_em ? new Date(f.criado_em + 'Z').toLocaleString('pt-BR') : '—'}
                       {f.duracao_s !== null && <> · {f.duracao_s}s</>}
-                      {' · '}{f.entregue ? 'entregue' : 'não entregue'}
+                      {' · '}{f.calado ? <>calado: {f.calado}</> : f.entregue ? 'entregue' : 'não entregue'}
+                      {f.sem_estado && <> · <span className="neo-meta-faint" title="O turno não mandou o [[STATE]]: ficou o estado anterior">sem estado novo</span></>}
                       {f.motivo && f.motivo !== 'agenda' && <> · <span className="neo-meta-faint">{f.motivo}</span></>}
                     </div>
-                    <pre style={{
-                      margin: '6px 0 0', padding: '10px 12px', borderRadius: 8,
-                      background: 'rgba(20,20,31,0.8)', border: '1px solid var(--neo-hairline)',
-                      whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--neo-text-dim)',
-                      fontSize: 12.5, maxHeight: 220, overflow: 'auto',
-                    }}>
+                    <pre style={PRE}>
                       {f.texto_entregue || f.resultado || '(sem saída)'}
                     </pre>
                   </div>
@@ -504,7 +559,7 @@ const AgendaPanel = () => {
 interface FormCardProps {
   form: FormState;
   setForm: (f: FormState) => void;
-  preview: { descricao: string; proximos: string[] } | null;
+  preview: Preview | null;
   previewErro: string | null;
   ferramentas: ToolDef[];
   salvando: boolean;
@@ -518,6 +573,8 @@ const FormCard = ({ form, setForm, preview, previewErro, ferramentas, salvando, 
     () => ferramentas.find((t) => t.name === form.tool),
     [ferramentas, form.tool],
   );
+  // Mesma regra do core (`effective_memory`): tarefa de uma vez só não tem execução anterior.
+  const umaVez = preview?.schedule_kind === 'once';
 
   return (
     <div className="neo-card" style={{ marginBottom: 24 }}>
@@ -596,13 +653,21 @@ const FormCard = ({ form, setForm, preview, previewErro, ferramentas, salvando, 
             <textarea className="neo-input" rows={4} value={form.texto}
                       placeholder="Resume o que ficou pendente ontem e o que tenho hoje."
                       onChange={(e) => set({ texto: e.target.value })} />
-            <label className="neo-field-label" style={{ marginTop: 12 }}>Conversa</label>
-            <select className="neo-select" value={form.session_mode}
-                    onChange={(e) => set({ session_mode: e.target.value })}>
-              <option value="nova">nova a cada disparo (padrão)</option>
-              <option value="propria">própria da tarefa (compara com o resultado anterior)</option>
-              <option value="ativa">a conversa ativa (cuidado: mistura com o seu papo)</option>
-            </select>
+            <label className="neo-toggle-row" style={{ marginTop: 12 }}>
+              <input type="checkbox"
+                     checked={form.memory || (form.only_if_changed && !umaVez)}
+                     disabled={form.only_if_changed || umaVez}
+                     onChange={(e) => set({ memory: e.target.checked })} />
+              <span className="neo-toggle-label">
+                Lembrar das execuções anteriores para comparar
+                {form.only_if_changed && !umaVez && ' (ligada porque é "só se mudar")'}
+                {umaVez && ' (não vale: roda uma vez só)'}
+              </span>
+            </label>
+            <p className="neo-desc" style={{ marginTop: 6 }}>
+              Com memória, cada execução recebe o estado que a anterior deixou e os últimos
+              resultados, guardados pelo Neo. Não peça no texto para anotar no caderno.
+            </p>
           </>
         )}
 

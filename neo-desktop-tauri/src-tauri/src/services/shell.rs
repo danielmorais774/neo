@@ -128,6 +128,10 @@ pub fn kill_tree(pid: u32) {
 ///
 /// Só cai para o próximo candidato quando o shell em si não existe (`NotFound`); erro
 /// do comando executado é resultado legítimo e volta no `Output`, não vira retry.
+///
+/// Não passa pela política: comando vindo do Neo roda por `run_limited`, depois da
+/// aprovação registrada em `command_policy`. Não há comando Tauri que chame shell.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run(command: &str) -> Result<Output, String> {
     run_with(command, None, DEFAULT_TIMEOUT)
 }
@@ -514,8 +518,8 @@ fn wait_bounded(mut child: Child, command: &str, cwd: Option<&Path>, limits: Lim
     Ran::Done(Output { status, stdout, stderr })
 }
 
-/// Separa `Output` em `(success, stdout_ou_stderr, erro)` — a forma que os dois
-/// chamadores usam para montar ToolResult/CommandResult.
+/// Separa `Output` em `(success, stdout_ou_stderr, erro)` — a forma que o executor
+/// pós-aprovação usa para montar o ToolResult.
 ///
 /// Na falha o erro leva os DOIS fluxos e o código de saída. Antes só o stderr
 /// voltava e o código sumia: um `grep` sem resultado (exit 1, nada no stderr) chegava

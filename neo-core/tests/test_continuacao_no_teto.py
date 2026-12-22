@@ -142,8 +142,11 @@ async def test_teto_com_arquivo_entregue_mantem_o_aviso_antigo():
 
 
 @pytest.mark.asyncio
-async def test_parada_por_repeticao_nao_marca_teto():
+async def test_parada_por_repeticao_nao_marca_teto(monkeypatch):
     """Repetição é o modelo travado: continuar repetiria a trava."""
+    from tests.test_cognitive_fim_das_rodadas import _sem_troca_de_fonte
+
+    _sem_troca_de_fonte(monkeypatch)
     fim: dict = {}
     provider = _Provider([
         _Resp(tool_calls=[_chamada("1")]),

@@ -13,9 +13,9 @@ Aqui a senha deixa de passar pelo modelo:
   confirmar). Quem gera é o código, uma por site por tarefa, e ela vai para o
   cofre ANTES de ir para a página — conta cuja senha se perdeu é pior que conta
   não criada;
-* conta GUARDADA: ``«cofre:rótulo»``. O segredo só sai para o domínio da
-  credencial (mesma regra do ``core/credentials/browser.py``), e só para campo
-  de senha;
+* conta GUARDADA: ``«cofre:rótulo»``. No campo de senha sai o segredo; no campo
+  de usuário sai o usuário. Os dois só para o domínio da credencial
+  (``core/credentials/domain.py``);
 * senha escrita à mão num campo de senha é recusada, e caixa de e-mail pública
   também, quando o cofre tem o e-mail do Neo para oferecer no lugar.
 """
@@ -28,6 +28,10 @@ import secrets
 import string
 from datetime import datetime
 from typing import Any
+
+from core.credentials.domain import host_casa as host_do_dominio
+from core.credentials.domain import host_limpo as dominio_limpo
+from core.credentials.login import TIPOS_DE_LOGIN, e_documento, mesmo_login, usuario_de
 
 logger = logging.getLogger(__name__)
 
@@ -89,21 +93,6 @@ def gerar_senha(tamanho: int = _TAMANHO_DA_SENHA) -> str:
             return senha
 
 
-def dominio_limpo(dominio: str) -> str:
-    """'https://*.mes.com.br/x' → 'mes.com.br'."""
-    valor = (dominio or "").strip().lower()
-    valor = re.sub(r"^[a-z*]+://", "", valor)
-    valor = valor.split("/")[0].split(":")[0]
-    return valor.lstrip("*.").strip()
-
-
-def host_do_dominio(host: str, dominio: str) -> bool:
-    """O host da aba é o domínio da credencial (ou um subdomínio dele)?"""
-    alvo = dominio_limpo(dominio)
-    host = (host or "").strip().lower().split(":")[0]
-    return bool(alvo) and bool(host) and (host == alvo or host.endswith("." + alvo))
-
-
 def caixa_publica(valor: str) -> str:
     """O domínio da caixa pública no valor, ou ``""``."""
     for achado in _EMAIL.finditer(valor or ""):
@@ -139,6 +128,8 @@ class Cofre:
         #: Frases para o fim da tarefa: o que foi para o cofre.
         self.relato: list[str] = []
         self._logins: dict[str, list[Any]] = {}
+        #: Usuários guardados que esta tarefa digitou (a conferência não os mostra).
+        self._usuarios: list[str] = []
         self._emails: list[str] | None = None
 
     @property
@@ -170,7 +161,7 @@ class Cofre:
             achados: list[Any] = []
             try:
                 for info in await self._store.list():
-                    if info.kind not in ("password", "basic"):
+                    if info.kind not in TIPOS_DE_LOGIN:
                         continue
                     if host_do_dominio(host, str((info.fields or {}).get("domain") or "")):
                         achados.append(info)
@@ -275,8 +266,8 @@ class Cofre:
             for r in self.relato
         ]
 
-    async def senha_guardada(self, rotulo: str, host: str) -> str:
-        """O segredo de ``«cofre:rótulo»``, só para o domínio da credencial."""
+    async def _login_para(self, rotulo: str, host: str) -> tuple[Any, str]:
+        """``(info, segredo)`` de ``«cofre:rótulo»``, só para o domínio da credencial."""
         if self._store is None:
             raise RuntimeError("o cofre está desligado neste Neo (NEO_CRED_KEY)")
         try:
@@ -289,10 +280,10 @@ class Cofre:
                 "pergunte ao Daniel"
             )
         info, segredo = achado
-        if info.kind not in ("password", "basic"):
+        if info.kind not in TIPOS_DE_LOGIN:
             raise RuntimeError(f"«cofre:{rotulo}» não é um login de site (é {info.kind})")
         dominio = str((info.fields or {}).get("domain") or "")
-        if not dominio:
+        if not dominio_limpo(dominio):
             raise RuntimeError(
                 f"«cofre:{rotulo}» não tem domínio de uso — sem ele a senha valeria em "
                 "qualquer página. O Daniel precisa preencher o domínio no neo-panel"
@@ -308,31 +299,71 @@ class Cofre:
             await self._store.touch(info.id)
         except Exception:  # noqa: BLE001
             pass
-        return segredo
+        return info, segredo
 
-    async def bloco_do_prompt(self, host: str) -> str:
-        """O que o agente precisa saber numa página que pede senha (sem segredo)."""
-        linhas = ["COFRE (esta página tem campo de senha — senha você NUNCA escreve):"]
-        emails = await self.emails_do_neo()
-        if emails:
-            linhas.append(
-                f"- conta NOVA: e-mail = {emails[0]} (o do Neo, liberado pelo Daniel para "
-                "cadastros); senha = `«senha:nova»` no campo de senha E no de confirmar — "
-                "eu gero uma forte, digito e guardo no cofre"
+    async def senha_guardada(self, rotulo: str, host: str) -> str:
+        """O segredo de ``«cofre:rótulo»``, só para o domínio da credencial."""
+        return (await self._login_para(rotulo, host))[1]
+
+    async def usuario_guardado(self, rotulo: str, host: str) -> str:
+        """O usuário de ``«cofre:rótulo»`` (campo de login), só no site dela."""
+        usuario = usuario_de((await self._login_para(rotulo, host))[0])
+        if not usuario or usuario.startswith("("):
+            raise RuntimeError(
+                f"«cofre:{rotulo}» não tem usuário guardado — pergunte ao Daniel qual é o login"
             )
-        else:
-            linhas.append(
-                "- conta NOVA: senha = `«senha:nova»` no campo de senha E no de confirmar — "
-                "eu gero, digito e guardo no cofre. E-mail: o que a tarefa ou o Daniel deu"
-            )
+        self._usuarios.append(usuario)
+        return usuario
+
+    async def e_usuario_do_site(self, host: str, valor: str) -> bool:
+        """O valor escrito é o usuário de um login guardado para ESTE site?"""
+        for info in await self.logins_do_site(host):
+            usuario = usuario_de(info)
+            if mesmo_login(valor, usuario):
+                self._usuarios.append(usuario)
+                return True
+        return False
+
+    def usuario_usado(self, valor: str) -> bool:
+        return any(mesmo_login(valor, u) for u in self._usuarios)
+
+    def documentos_usados(self) -> list[str]:
+        """Usuários-documento já digitados: o que a leitura da página não mostra ao modelo."""
+        return list(dict.fromkeys(u for u in self._usuarios if e_documento(u)))
+
+    async def bloco_do_prompt(self, host: str, *, so_login: bool = False) -> str:
+        """O que o agente precisa saber numa página que pede login (sem segredo).
+
+        ``so_login``: a página pede o usuário mas ainda não a senha (login em dois
+        passos) — aí só os logins deste site interessam, e sem nenhum não há bloco.
+        """
         logins = await self.logins_do_site(host)
-        if logins:
-            linhas.append(f"- logins guardados para {host} (para ENTRAR, a senha é o marcador):")
-            for info in logins[:4]:
-                usuario = str((info.fields or {}).get("username") or "").strip()
+        if so_login and not logins:
+            return ""
+        linhas = ["COFRE (esta página pede login — senha você NUNCA escreve):"]
+        if not so_login:
+            emails = await self.emails_do_neo()
+            if emails:
                 linhas.append(
-                    f"  · `«cofre:{info.label}»`" + (f" — usuário {usuario}" if usuario else "")
+                    f"- conta NOVA: e-mail = {emails[0]} (o do Neo, liberado pelo Daniel para "
+                    "cadastros); senha = `«senha:nova»` no campo de senha E no de confirmar — "
+                    "eu gero uma forte, digito e guardo no cofre"
                 )
+            else:
+                linhas.append(
+                    "- conta NOVA: senha = `«senha:nova»` no campo de senha E no de confirmar — "
+                    "eu gero, digito e guardo no cofre. E-mail: o que a tarefa ou o Daniel deu"
+                )
+        if logins:
+            linhas.append(
+                f"- logins guardados para {host}. Para ENTRAR, escreva o MESMO marcador no campo "
+                "de usuário (ou CPF, ou e-mail) e no de senha: eu digito o usuário num e a "
+                "senha no outro. Isso já está autorizado para este site:"
+            )
+            for info in logins[:4]:
+                usuario = usuario_de(info)
+                mostra = f" — usuário {usuario}" if usuario and not e_documento(usuario) else ""
+                linhas.append(f"  · `«cofre:{info.label}»`{mostra}")
         else:
             linhas.append(f"- nenhum login guardado para {host}")
         return "\n".join(linhas)

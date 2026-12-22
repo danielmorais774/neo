@@ -98,13 +98,13 @@ export function storeColumnOpen(column: ChatColumn, open: boolean): void {
   write(COLUMN_KEYS[column], open ? 'open' : 'closed');
 }
 
-// Tamanhos arrastáveis do chat largo (ResizeHandle.tsx): largura de cada coluna e
-// altura da seção "Agentes e canais". Sem valor salvo (ou depois do duplo clique
+// Tamanhos arrastáveis do chat e da Oficina (ResizeHandle.tsx). Sem valor salvo (ou depois do duplo clique
 // na barra) vale o padrão da largura da janela.
 const PANE_SIZE_KEYS = {
   left: 'neo.chat.columnLeftWidth',
   right: 'neo.chat.columnRightWidth',
   sessionPanel: 'neo.chat.sessionPanelHeight',
+  crewRoomPanel: 'neo.crew.roomPanelWidth',
 } as const;
 
 export type ChatPane = keyof typeof PANE_SIZE_KEYS;
@@ -120,10 +120,10 @@ export function storePaneSize(pane: ChatPane, px: number | null): void {
 }
 
 // Filtro da coluna "Segundo plano" (JobsColumn.tsx).
-export type JobsColumnFilter = 'open' | 'session' | 'all';
+export type JobsColumnFilter = 'open' | 'session' | 'scheduled' | 'all';
 
 const JOBS_FILTER_KEY = 'neo.chat.jobsFilter';
-const JOBS_FILTERS: JobsColumnFilter[] = ['open', 'session', 'all'];
+const JOBS_FILTERS: JobsColumnFilter[] = ['open', 'session', 'scheduled', 'all'];
 
 export function readJobsColumnFilter(): JobsColumnFilter {
   const stored = read(JOBS_FILTER_KEY);

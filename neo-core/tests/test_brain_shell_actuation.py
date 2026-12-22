@@ -279,7 +279,7 @@ def test_carries_json_distingue_classificacao_de_prosa():
     assert IntentRouter._carries_json('Segue: {"intent": "CLIENT_TOOL"} pronto') is True
     # O caso real da sessão 69feab87: o classificador respondeu ao usuário.
     assert IntentRouter._carries_json(
-        "Aqui estão os arquivos encontrados em `/Users/daniel/.ssh`:\n\n"
+        "Aqui estão os arquivos encontrados em `/Users/usuario/.ssh`:\n\n"
         "id_ed25519\nid_ed25519.pub\n\n**Resumo:** 19 arquivos no total"
     ) is False
     assert IntentRouter._carries_json("") is False
@@ -310,7 +310,7 @@ async def test_run_command_sem_comando_nunca_e_despachado():
     )
     out = await _collect(svc._handle_client_tool(
         sid, "quais chaves de ssh eu tenho?", decision, trace=None, slog=None,
-        user_id=None, metadata={"os_platform": "macos", "home_dir": "/Users/daniel"},
+        user_id=None, metadata={"os_platform": "macos", "home_dir": "/Users/usuario"},
     ))
     assert not any(r.tool_request for r in out), "nada pode ir pro desktop sem comando"
     assert not any(r.command_request for r in out)

@@ -1,0 +1,22 @@
+{
+  "incident": "2905041a-a923-4cda-9a63-59e360576864",
+  "countries": ["Japão", "Brasil", "Suécia", "Canadá", "África do Sul"],
+  "edition_entries": [
+    ["urawa", "Japão"],
+    ["botafogo", "Brasil"],
+    ["flamengo", "Brasil"],
+    ["fluminense", "Brasil"],
+    ["palmeiras", "Brasil"],
+    ["sundowns", "África do Sul"],
+    ["chelsea", "Inglaterra"]
+  ],
+  "expected_selection": ["urawa", "botafogo", "flamengo", "fluminense", "palmeiras", "sundowns"],
+  "expected_empty_countries": ["Suécia", "Canadá"],
+  "approved": ["urawa", "fluminense", "sundowns"],
+  "thumbnail_responses": {
+    "urawa": {"http": 200, "thumbnail": null},
+    "fluminense": {"http": 200, "thumbnail": true},
+    "sundowns": {"http": 200, "thumbnail": null}
+  },
+  "observed": {"total_seconds": 233.6, "approved_turn_seconds": 137.9, "tool_calls": 46, "recalls": 16, "web_searches": 20}
+}

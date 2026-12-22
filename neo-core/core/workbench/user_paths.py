@@ -2,15 +2,15 @@
 
 O sandbox (`/workspace`) é um container Linux na VPS. O disco do usuário é outra
 máquina, sem filesystem compartilhado. Um comando de sandbox que cita
-`/Users/daniel/Desktop/...` não "às vezes funciona": ele falha SEMPRE, e falha
+`/Users/usuario/Desktop/...` não "às vezes funciona": ele falha SEMPRE, e falha
 tarde — depois de virar job, entrar na fila e queimar um ciclo do dispatcher.
 
 Sessão d9f9417b (2026-09-20): o trilho SERVER_TOOL respondeu "cria a pasta, voce
 vai ter que baixar os pdfs na internet" abrindo três `sandbox_task`::
 
-    mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais
+    mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais
       → mkdir: cannot create directory '/Users': Permission denied   (×2)
-    ls -la /Users/daniel/Desktop/teste-de-analise/relatorios-anuais/
+    ls -la /Users/usuario/Desktop/teste-de-analise/relatorios-anuais/
       → No such file or directory
 
 Nenhum dos três apareceu no log da sessão — só no banco. Do lado do usuário, o

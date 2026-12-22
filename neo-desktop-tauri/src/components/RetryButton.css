@@ -1,0 +1,43 @@
+/* "Tentar de novo" (RetryButton.tsx). Tokens de styles/themes.css. */
+
+.retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.retry-warn {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border: 1px solid var(--surface-border, var(--border-color));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.retry-btn:hover:not(:disabled) {
+  background: var(--control-bg-hover);
+}
+
+.retry-btn.on {
+  border-color: var(--accent-border-strong);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.retry-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

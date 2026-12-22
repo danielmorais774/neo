@@ -1,0 +1,18 @@
+[package]
+name = "crew-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-client-protocol = "=5.9.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+libc = "0.2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "sync", "rt", "time"] }
+toml = "0.8"
+uuid = { version = "1.11", features = ["serde", "v4"] }

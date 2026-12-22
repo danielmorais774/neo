@@ -150,7 +150,7 @@ async def test_plan_step_requiring_approval_goes_out_as_command_request():
 # ── Placeholder de passo dependente nunca chega no shell (sessão f80b3a90) ──
 #
 # "verifica se arquivo foi atualizado mesmo" (2026-09-18). O plano tinha 2 passos:
-#   1. `ls -la /Users/daniel/Documents/analises`   → a pasta não existe, FALHOU
+#   1. `ls -la /Users/usuario/Documents/analises`   → a pasta não existe, FALHOU
 #   2. `ls -l {previous_output}` (depends_on_previous)
 # O ramo de FALHA chama `advance_and_refine` com `raw_output="ERRO: …"`; ele voltou
 # sem `refined_step` e o passo 2 saiu **com o template literal**. O usuário viu
@@ -189,7 +189,7 @@ def test_chaves_legitimas_de_shell_nao_sao_placeholder():
     assert not barra("echo {1..5}")                        # expansão de faixa
     assert not barra("awk '{print $1}' /tmp/a")            # bloco do awk
     assert not barra("jq '{name}' /tmp/a.json")            # objeto do jq
-    assert not barra("ls -la /Users/daniel/Desktop")
+    assert not barra("ls -la /Users/usuario/Desktop")
 
 
 class _PlannerComPlano:
@@ -234,7 +234,7 @@ class _SessionsFake:
 def _svc_apos_falha(refined=None) -> tuple[AIService, ExecutionPlan]:
     p1 = PlanStep(
         index=0, description="listar a pasta", tool_name="run_command",
-        tool_arguments={"command": "ls -la /Users/daniel/Documents/analises"},
+        tool_arguments={"command": "ls -la /Users/usuario/Documents/analises"},
     )
     p2 = PlanStep(
         index=1, description="ver a data de modificação", tool_name="run_command",
@@ -262,10 +262,10 @@ async def _falha_o_passo_1(svc) -> list:
         r async for r in svc.process_tool_result(
             session_id=uuid4(), tool_name="run_command", tool_call_id="t1",
             success=False, result=None,
-            error="ls: /Users/daniel/Documents/analises: No such file or directory",
+            error="ls: /Users/usuario/Documents/analises: No such file or directory",
             user_message="verifica se arquivo foi atualizado mesmo",
-            command="ls -la /Users/daniel/Documents/analises",
-            tool_arguments={"command": "ls -la /Users/daniel/Documents/analises"},
+            command="ls -la /Users/usuario/Documents/analises",
+            tool_arguments={"command": "ls -la /Users/usuario/Documents/analises"},
             _has_plan=True,
         )
     ]
@@ -294,7 +294,7 @@ async def test_passo_dependente_refinado_de_verdade_continua_despachando():
     refinamento devolve um comando real, o plano segue como sempre seguiu."""
     svc, plan = _svc_apos_falha(refined={
         "tool_name": "run_command",
-        "tool_arguments": {"command": "ls -l /Users/daniel/Desktop/teste-de-analise"},
+        "tool_arguments": {"command": "ls -l /Users/usuario/Desktop/teste-de-analise"},
     })
 
     responses = await _falha_o_passo_1(svc)

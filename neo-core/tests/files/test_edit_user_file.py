@@ -33,11 +33,11 @@ from modules.desktop.tools import DESKTOP_TOOLS
 from shared import IntentType, RoutingDecision
 
 HOME_MD = {
-    "home_dir": "/Users/daniel",
-    "desktop_dir": "/Users/daniel/Desktop",
-    "downloads_dir": "/Users/daniel/Downloads",
+    "home_dir": "/Users/usuario",
+    "desktop_dir": "/Users/usuario/Desktop",
+    "downloads_dir": "/Users/usuario/Downloads",
 }
-ARQUIVO = "/Users/daniel/Desktop/plano-de-acao/analise-perfil.md"
+ARQUIVO = "/Users/usuario/Desktop/plano-de-acao/analise-perfil.md"
 
 
 # ── destination: pasta ou caminho completo ─────────────────────────────────
@@ -46,7 +46,7 @@ ARQUIVO = "/Users/daniel/Desktop/plano-de-acao/analise-perfil.md"
 def test_destination_com_o_caminho_do_arquivo_vira_pasta_mais_nome() -> None:
     """O exato da sessão: create_dir_all no arquivo → os error 17."""
     assert _split_file_destination(ARQUIVO, "analise-perfil.md") == (
-        "/Users/daniel/Desktop/plano-de-acao",
+        "/Users/usuario/Desktop/plano-de-acao",
         "analise-perfil.md",
     )
 
@@ -57,7 +57,7 @@ def test_destination_com_outro_nome_mesma_extensao_renomeia() -> None:
 
 @pytest.mark.parametrize(
     "dest",
-    ["desktop", "downloads", "", "~/Projetos/site.com", "/Users/daniel/Desktop/plano/"],
+    ["desktop", "downloads", "", "~/Projetos/site.com", "/Users/usuario/Desktop/plano/"],
 )
 def test_pasta_continua_pasta(dest) -> None:
     """Atalho, barra final, ou ponto no nome da PASTA não viram arquivo."""
@@ -70,12 +70,12 @@ def test_arquivo_direto_na_home_usa_o_atalho() -> None:
 
 
 def test_caminho_final_da_entrega_resolve_atalho() -> None:
-    assert _delivery_target_path("desktop", "x.md", HOME_MD) == "/Users/daniel/Desktop/x.md"
+    assert _delivery_target_path("desktop", "x.md", HOME_MD) == "/Users/usuario/Desktop/x.md"
     assert _delivery_target_path("/tmp/a", "x.md", HOME_MD) == "/tmp/a/x.md"
 
 
 def test_norm_user_path_expande_home_e_ignora_caixa() -> None:
-    assert _norm_user_path("~/Desktop//Plano/", HOME_MD) == "/users/daniel/desktop/plano"
+    assert _norm_user_path("~/Desktop//Plano/", HOME_MD) == "/users/usuario/desktop/plano"
     assert _norm_user_path(ARQUIVO.upper(), HOME_MD) == _norm_user_path(ARQUIVO, HOME_MD)
 
 
@@ -297,7 +297,7 @@ async def test_save_generated_file_do_cerebro_separa_destination() -> None:
         "file_id": "f1", "file_name": "analise-perfil.md",
         "destination": ARQUIVO, "overwrite": True,
     }))
-    assert args["destination"] == "/Users/daniel/Desktop/plano-de-acao"
+    assert args["destination"] == "/Users/usuario/Desktop/plano-de-acao"
     assert args["file_name"] == "analise-perfil.md"
     assert args["overwrite"] is False  # nunca viu a versão que está lá
 
@@ -313,7 +313,7 @@ async def test_conflito_pelo_classificador_cita_write_file_e_libera_o_reenvio() 
     sid = uuid4()
     notas: list[str] = []
 
-    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace):
+    async def _reenter(session_id, *, user_message, pend, extra_note, slog, trace, steps=None):
         notas.append(extra_note)
         return
         yield  # pragma: no cover

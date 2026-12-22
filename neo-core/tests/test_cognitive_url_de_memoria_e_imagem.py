@@ -223,7 +223,7 @@ def test_nome_repetido_nao_adivinha():
 
 def test_o_que_nao_foi_publicado_ou_nao_e_sandbox_fica_igual():
     texto = (
-        "[[IMAGE:/workspace/outro.png]]\n[[IMAGE:/Users/daniel/Desktop/foto.jpg]]\n"
+        "[[IMAGE:/workspace/outro.png]]\n[[IMAGE:/Users/usuario/Desktop/foto.jpg]]\n"
         "[[IMAGE:https://flagcdn.com/w320/br.png]]\n[[IMAGE:file:abc]]"
     )
     assert _imagens_do_sandbox_para_catalogo(texto, _PUBLICADO) == (texto, [])

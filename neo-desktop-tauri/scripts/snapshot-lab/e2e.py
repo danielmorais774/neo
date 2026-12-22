@@ -2,7 +2,7 @@ import asyncio, json, os, re, sys, subprocess, tempfile, time, shutil, urllib.re
 import websockets
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-RS = '/Users/daniel/Documents/projects/neo/neo-desktop-tauri/src-tauri/src/services/browser_local.rs'
+RS = '/Users/usuario/Documents/projects/neo/neo-desktop-tauri/src-tauri/src/services/browser_local.rs'
 s = open(RS).read()
 HELPERS = re.search(r'const JS_HELPERS: &str = r#"(.*?)"#;', s, re.S).group(1)
 

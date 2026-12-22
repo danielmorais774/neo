@@ -45,6 +45,7 @@ class _FakeLLM:
 
 def _snapshot(**over):
     base = {
+        "evidence_version": 2,
         "url": "https://exemplo.com/",
         "title": "Exemplo",
         "ready": "complete",

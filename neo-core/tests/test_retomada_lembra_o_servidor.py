@@ -45,11 +45,11 @@ from tests.test_cognitive_url_de_memoria_e_imagem import _svc as _svc_loop
 _ZION = {
     "ok": True,
     "zion": {"domains": [
-        {"slug": "neo", "repos": [{"path": "/Users/daniel/Documents/projects/neo"}]},
-        {"slug": "zion", "repos": [{"path": "/Users/daniel/Documents/projects/zion-memory-mcp"}]},
+        {"slug": "neo", "repos": [{"path": "/Users/usuario/Documents/projects/neo"}]},
+        {"slug": "zion", "repos": [{"path": "/Users/usuario/Documents/projects/zion-memory-mcp"}]},
     ]},
 }
-_CONFERE = 'for d in /Users/daniel/Documents/projects/neo; do [ -d "$d" ] && echo "EXISTE: $d"; done'
+_CONFERE = 'for d in /Users/usuario/Documents/projects/neo; do [ -d "$d" ] && echo "EXISTE: $d"; done'
 
 
 def _tr(result=None, error=None) -> ToolResult:
@@ -60,7 +60,7 @@ def _passo_zion(**kw):
     return _server_step("zion_overview", kw, _tr(_ZION))
 
 
-def _passo_mac(command=_CONFERE, output="EXISTE: /Users/daniel/Documents/projects/neo"):
+def _passo_mac(command=_CONFERE, output="EXISTE: /Users/usuario/Documents/projects/neo"):
     return {"tool": "run_command", "command": command, "ok": True, "output": output}
 
 
@@ -84,7 +84,7 @@ def test_passo_do_servidor_guarda_a_chamada_e_a_resposta():
     assert passo["kind"] == "servidor" and passo["tool"] == "zion_overview"
     assert passo["command"] == 'zion_overview {"domain": "neo"}'
     assert passo["ok"] is True
-    assert "/Users/daniel/Documents/projects/neo" in passo["output"]
+    assert "/Users/usuario/Documents/projects/neo" in passo["output"]
 
     falhou = _server_step("zion_search", {"query": "x"}, _tr(error="a memória do Zion não respondeu"))
     assert falhou["ok"] is False and "não respondeu" in falhou["error"] and falhou["output"] == ""
@@ -102,7 +102,7 @@ def test_transcript_mostra_o_que_o_servidor_ja_leu_antes_da_maquina():
     nota = _render_actuation_steps([_passo_zion(), _passo_mac()])
     assert "## O que você JÁ LEU neste turno (tools do servidor)" in nota
     assert "`zion_overview {}`" in nota
-    assert "/Users/daniel/Documents/projects/zion-memory-mcp" in nota
+    assert "/Users/usuario/Documents/projects/zion-memory-mcp" in nota
     # a seção da máquina continua lá, numerada como antes (sem contar o servidor)
     assert "### Passo 1:" in nota and "### Passo 2:" not in nota
     assert nota.index("JÁ LEU") < nota.index("JÁ FEZ")
@@ -148,10 +148,10 @@ def test_teto_de_idas_ao_mac_nao_conta_o_servidor():
 
 
 def test_guardas_de_repeticao_ignoram_o_servidor_e_numeram_so_a_maquina():
-    lista = _server_step("neo_list_files", {"path": "/Users/daniel/a"}, _tr("x"))
-    passos = [lista, _passo_mac("ls -la /Users/daniel/a", "arquivos")]
+    lista = _server_step("neo_list_files", {"path": "/Users/usuario/a"}, _tr("x"))
+    passos = [lista, _passo_mac("ls -la /Users/usuario/a", "arquivos")]
     # o passo da máquina é o 1 do transcript, não o 2
-    assert _near_repeated_actuation(passos, "ls -la /Users/daniel/a/") == [1]
+    assert _near_repeated_actuation(passos, "ls -la /Users/usuario/a/") == [1]
     assert not _repeated_actuation([lista], lista["command"])
 
 
@@ -208,10 +208,10 @@ async def test_a_retomada_recebe_o_servidor_e_o_mac_em_ordem():
     assert [p.get("kind") for p in pend["steps"]] == ["servidor"]
 
     await _collect(svc._resume_after_command(
-        sid, success=True, result="EXISTE: /Users/daniel/Documents/projects/neo", error=None,
+        sid, success=True, result="EXISTE: /Users/usuario/Documents/projects/neo", error=None,
         user_message="Quais projetos você conhece no Zion?", pend=pend, slog=None, trace=None,
     ))
     passos = vistos[0]["steps"]
     assert [p.get("kind") == "servidor" for p in passos] == [True, False]
     nota = _render_actuation_steps(passos)
-    assert "zion-memory-mcp" in nota and "EXISTE: /Users/daniel/Documents/projects/neo" in nota
+    assert "zion-memory-mcp" in nota and "EXISTE: /Users/usuario/Documents/projects/neo" in nota

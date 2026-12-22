@@ -1,23 +1,31 @@
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
+import RichMarkdown from './RichMarkdown';
 import 'highlight.js/styles/github-dark.css';
 import { memo, useCallback, useMemo, useState } from 'react';
-import type { Message, PlanStep } from '../types';
+import type { GeneratedFile, Message, PlanStep } from '../types';
 import PlanTracker from './PlanTracker';
+import NoticiasPlayerCard from './NoticiasPlayerCard';
+import { noticiasAudio } from '../lib/noticiasAudio';
 import InlineImages from './InlineImages';
 import LocalFiles from './LocalFiles';
-import CodeBlock, { CopyButton } from './CodeBlock';
+import { CopyButton } from './CodeBlock';
 import { extractInlineImages } from '../lib/inlineImages';
 import { extractLocalFiles } from '../lib/localFiles';
 import FileChangeCard from './FileChangeCard';
 import ClaudeNoBalao from './ClaudeNoBalao';
+import ThoughtLine from './ThoughtLine';
+import { BackstagePanel, ResultCard } from './DeliveryParts';
+import { displayOf } from '../lib/trail';
 import './MessageBubble.css';
+import RetryButton from './RetryButton';
+import { ColumnIcon } from './ColumnIcon';
+import NeoMark from './NeoMark';
 
 interface MessageBubbleProps {
   message: Message;
   onPermissionResponse: (messageId: string, requestId: string, approved: boolean) => void;
   onMissionResponse?: (missionId: string, approved: boolean, editedText?: string) => void;
+  /** Presente só na resposta que falhou e pode ser repetida. */
+  onRetry?: () => void;
 }
 
 function humanFileSize(bytes: number): string {
@@ -26,7 +34,7 @@ function humanFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function MessageBubble({ message, onPermissionResponse, onMissionResponse }: MessageBubbleProps) {
+function MessageBubble({ message, onPermissionResponse, onMissionResponse, onRetry }: MessageBubbleProps) {
   const [responding, setResponding] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -35,13 +43,26 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
   // vira imagem de verdade abaixo dele (bytes lidos do disco pelo Rust, nunca
   // pelo prompt — ver lib/inlineImages.ts). Como o marcador fica salvo no
   // conteúdo da mensagem, reabrir uma sessão antiga redesenha as imagens.
-  // `[[FILE:…]]` é o arquivo que já está no disco dele (cartão com "Mostrar no
-  // Finder", ver lib/localFiles.ts) — sai do texto do mesmo jeito.
+  // Arquivos locais citados na resposta aparecem com "Mostrar no Finder".
+  // Marcadores `[[FILE:…]]` explícitos saem do texto, assim como os de imagem.
+  //
+  // Relatórios de pesquisa são o corpo da mensagem. As outras entregas
+  // usam a conclusão e o cartão de resultado, com bastidores no ⓘ.
+  const delivery = message.delivery;
+  const researchReport = delivery?.backstage?.job?.kind === 'research' ? delivery.report?.trim() : undefined;
+  // Pergunta de job que espera o dono: o ícone é desenhado aqui, não embutido
+  // como emoji no texto (o core manda só `display.role`, ver lib/trail.ts).
+  const isQuestion = displayOf(message)?.role === 'question';
   const { displayText, inlineImages, localFiles } = useMemo(() => {
     const imgs = extractInlineImages(message.content || '');
-    const locais = extractLocalFiles(imgs.text);
+    const facts = delivery?.facts ?? [];
+    const sections = researchReport ? [...facts, researchReport] : [delivery?.conclusion, ...facts];
+    const base = delivery
+      ? extractInlineImages(sections.filter(Boolean).join('\n\n')).text
+      : imgs.text;
+    const locais = extractLocalFiles(base, message.role === 'assistant');
     return { displayText: locais.text, inlineImages: imgs.images, localFiles: locais.files };
-  }, [message.content]);
+  }, [message.content, message.role, delivery, researchReport]);
 
   // Lido no clique (o comando pode chegar depois, junto do evento de permissão).
   const getCommandText = useCallback(() => message.command?.cmd ?? '', [message.command?.cmd]);
@@ -62,9 +83,33 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
 
   const renderFiles = () => {
     if (!message.files || message.files.length === 0) return null;
+    // O áudio do resumo de notícias já foi para o player do notch: ganha o
+    // cartão próprio (download discreto no canto) em vez do botão genérico.
+    const noticias = message.files.flatMap((f) => {
+      const info = noticiasAudio(f.name);
+      return info ? [{ file: f, info }] : [];
+    });
+    const outros = message.files.filter((f) => !noticiasAudio(f.name));
+    return (
+      <>
+        {noticias.map(({ file, info }) => (
+          <NoticiasPlayerCard
+            key={file.id}
+            file={file}
+            info={info}
+            baixando={downloadingId === file.id}
+            onBaixar={() => handleDownload(file.id, file.name)}
+          />
+        ))}
+        {outros.length > 0 && renderDownloads(outros)}
+      </>
+    );
+  };
+
+  const renderDownloads = (files: GeneratedFile[]) => {
     return (
       <div className="message-file-list">
-        {message.files.map((f) => (
+        {files.map((f) => (
           <button
             key={f.id}
             type="button"
@@ -129,15 +174,23 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
     }
   };
 
+  // Andamento de um job (a resposta que abriu a tarefa, um aviso do meio) cuja
+  // entrega ainda não chegou: linha de pensamento, não balão. Quando a entrega
+  // chega, lib/trail.ts a tira da lista e ela vai para o ⓘ da entrega.
+  if (displayOf(message)?.role === 'progress') {
+    return <ThoughtLine message={message} />;
+  }
+
   // Renderizar mensagem de pensamento (mais sutil)
   if (message.messageType === 'thinking' && message.thinking) {
+    const argus = message.thinking.engine === 'argus';
     return (
-      <div className="thinking-indicator">
+      <div className={`thinking-indicator${argus ? ' thinking-argus' : ''}`} role={argus ? 'status' : undefined}>
         <div className="thinking-spinner">
-          <div className="spinner"></div>
+          {argus ? <ColumnIcon name="search" /> : <div className="spinner" />}
         </div>
         <div className="thinking-text-inline">
-          <span className="thinking-label">{getThinkingLabel(message.thinking.type)}</span>
+          <span className="thinking-label">{argus ? 'Argus' : getThinkingLabel(message.thinking.type)}</span>
           {message.thinking.content && (
             <span className="thinking-detail">— {message.thinking.content}</span>
           )}
@@ -314,6 +367,9 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
   }
 
   const renderDetails = () => {
+    if (delivery || message.trail?.length) {
+      return <BackstagePanel delivery={delivery} trail={message.trail} details={message.details} />;
+    }
     const detailEntries = [
       ...(message.details ? Object.entries(message.details) : []),
       ...(message.command ? Object.entries({ command: message.command }) : [])
@@ -335,31 +391,35 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
     );
   };
 
-  const hasDetails = Boolean(message.details || message.command);
+  const hasDetails = Boolean(message.details || message.command || delivery || message.trail?.length);
 
   // Renderizar mensagem normal (texto, comando, resultado, erro)
   return (
-    <div className={`message ${message.role}`}>
-      <div className="message-avatar">
-        {message.role === 'user' ? (
-          <span className="avatar-letter">U</span>
-        ) : message.messageType === 'error' ? '❌' : (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="11" width="18" height="10" rx="2" />
-            <circle cx="9" cy="16" r="1" fill="currentColor" />
-            <circle cx="15" cy="16" r="1" fill="currentColor" />
-            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-          </svg>
-        )}
-      </div>
+    <div className={`message ${message.role}${delivery ? ' message-delivery' : ''}`}>
+      {message.role === 'user' ? (
+        <div className="message-avatar"><span className="avatar-letter">U</span></div>
+      ) : message.messageType === 'error' ? (
+        <div className="message-avatar">❌</div>
+      ) : (
+        <NeoMark className="message-neo-mark" size={32} />
+      )}
       <div className="message-body">
         <div className="message-content">
           <div className="message-actions-top">
+            {isQuestion ? (
+              <span className="message-question-icon" title="Aguardando sua resposta" role="img" aria-label="Pergunta do Neo">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M9.6 9a2.5 2.5 0 1 1 4.2 1.8c-.9.8-1.8 1.2-1.8 2.7" />
+                  <path d="M12 17h.01" />
+                </svg>
+              </span>
+            ) : null}
             {hasDetails && (
               <button
                 className="message-details-button"
                 onClick={() => setDetailsOpen(open => !open)}
-                title="Ver detalhes da mensagem"
+                title={delivery || message.trail?.length ? 'Bastidores: como cheguei aqui' : 'Ver detalhes da mensagem'}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="10" />
@@ -369,34 +429,13 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
               </button>
             )}
           </div>
-          <div 
-            className={`message-text ${message.messageType === 'error' ? 'error-text' : ''}`}
+          <div
+            className={`message-text${message.messageType === 'error' ? ' error-text' : ''}${researchReport ? ' message-text--research' : ''}`}
           >
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
-              components={{
-                table: ({ children }) => (
-                  <div className="table-scroll-wrapper">
-                    <table>{children}</table>
-                  </div>
-                ),
-                // Todo bloco ``` do chat ganha botão de copiar (ver CodeBlock).
-                pre: ({ children, className }) => (
-                  <CodeBlock className={className}>{children}</CodeBlock>
-                ),
-                // `![](https://…)` no markdown NÃO vira imagem. Quem desenha
-                // imagem aqui é o marcador [[IMAGE:…]], que o Rust baixa e
-                // entrega como data URL (fetch_remote_image_bytes) — o webview
-                // nunca fala com terceiro. A CSP já recusa (`img-src 'self'
-                // data:`); isto evita o ícone de imagem quebrada e deixa a
-                // razão escrita: uma resposta pode conter texto de uma página
-                // hostil, e buscar a URL dela vazaria dado no query string.
-                img: ({ alt }) => (alt ? <em>[imagem: {alt}]</em> : null),
-              }}
-            >
+            <RichMarkdown research={Boolean(researchReport)}>
               {displayText}
-            </ReactMarkdown>
+            </RichMarkdown>
+            {delivery && !researchReport && <ResultCard delivery={delivery} />}
           </div>
 
           <InlineImages images={inlineImages} />
@@ -476,6 +515,7 @@ function MessageBubble({ message, onPermissionResponse, onMissionResponse }: Mes
           )}
         </div>
         {detailsOpen && renderDetails()}
+        {onRetry ? <RetryButton onRetry={onRetry} /> : null}
         <div className="message-time">
           {message.timestamp.toLocaleTimeString('pt-BR', { 
             hour: '2-digit', 

@@ -134,3 +134,29 @@ def is_recall_continuation(text: str) -> bool:
     """True quando o usuário rejeita a resposta anterior e quer outra busca."""
     normalized = normalize_for_match(text)
     return any(p.search(normalized) for p in _RECALL_CONTINUATION_PATTERNS)
+
+
+# Depois de a busca parar no teto de páginas do turno, a resposta oferece seguir.
+# O "pode continuar" que vem logo depois só tem esse sentido. Quem limita é o
+# chamador: isto só é consultado no turno seguinte ao teto (cursor marcado
+# `parou_no_teto`). Aqui fica a outra metade: mensagem curta, sem negação.
+# Falha fai_20261205_jzy6: sem isto, "pode continuar" virou uma busca nova, que
+# achou a própria pergunta do turno 1 em vez da página seguinte.
+_PEDIDO_PARA_SEGUIR = re.compile(
+    r"\b(sim|pode|continu\w*|segu\w*|prossegu\w*|manda|quero|bora|mais|proxim\w*|outras?)\b"
+)
+_NEGACAO_DE_SEGUIR = re.compile(
+    r"\b(nao|pare|parar|chega|esquece|basta)\b|\bpara\s+(ai|por\s+ai|com\s+isso)\b|\bdeixa\s+(pra|para)\s+la\b"
+)
+
+
+def is_pedido_para_seguir(text: str) -> bool:
+    """True para "pode continuar", "sim", "mostra mais": seguir a busca que parou."""
+    from shared.ajustes import ajustes
+
+    normalized = normalize_for_match(text)
+    if not normalized or len(normalized.split()) > ajustes().indice.recall_seguir_max_palavras:
+        return False
+    if _NEGACAO_DE_SEGUIR.search(normalized):
+        return False
+    return bool(_PEDIDO_PARA_SEGUIR.search(normalized))

@@ -204,6 +204,7 @@ impl NotificationRouter {
         }
 
         let mut child = match Command::new(&host_path)
+            .env("NEO_BRAND_ICON", crate::native_host_brand_icon())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

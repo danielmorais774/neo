@@ -35,7 +35,7 @@ from .finance import (
 )
 from .credential import Credential
 from .gateway import ServiceConnection, ServiceRequestLog
-from .stored_file import StoredFile
+from .stored_file import CompositionCache, CompositionVersionMeta, ImageComposition, StoredFile
 from .birra_act import BirraAct
 from .working_note import WorkingNote
 from .dataset import DatasetAudit, DatasetDefinition, SkillInstall
@@ -80,6 +80,9 @@ __all__ = [
     "ServiceConnection",
     "ServiceRequestLog",
     "StoredFile",
+    "ImageComposition",
+    "CompositionCache",
+    "CompositionVersionMeta",
     "BirraAct",
     "WorkingNote",
     "DatasetDefinition",

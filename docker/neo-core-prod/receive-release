@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH=/usr/local/bin:/usr/bin:/bin
+umask 077
+cd -- "$(dirname -- "$(realpath -- "$0")")"
+
+if [[ ! ${SSH_ORIGINAL_COMMAND:-} =~ ^deploy\ ([a-f0-9]{40})\ (sha256:[a-f0-9]{64})$ ]]; then
+  echo "Comando de deploy inválido." >&2
+  exit 2
+fi
+revision="${BASH_REMATCH[1]}"
+image_id="${BASH_REMATCH[2]}"
+image="neo-core-production:$revision"
+
+exec 9>deploy.lock
+flock -x 9
+
+# A primeira troca tem uma janela própria e prepara o alvo de rollback.
+read -r previous_revision previous_image <current-release
+[[ "$previous_revision" =~ ^[a-f0-9]{40}$ ]]
+[[ "$previous_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+[[ "$(docker inspect neo-core --format '{{.Image}}')" == "$previous_image" ]]
+
+gzip -dc | docker load
+[[ "$(docker image inspect "$image" --format '{{.Id}}')" == "$image_id" ]]
+[[ "$(docker image inspect "$image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$revision" ]]
+if [[ "$previous_image" == "$image_id" ]]; then
+  exit 0
+fi
+
+run_compose() {
+  local sha=$1 img=$2
+  shift 2
+  NEO_PROD_REVISION="$sha" NEO_PROD_IMAGE="$img" docker compose "$@"
+}
+
+run_compose "$revision" "$image_id" run --rm -T --no-deps neo-core python -c '
+import os
+from pathlib import Path
+from shared.ajustes import caminho, ler
+ler(caminho(), Path(os.environ["NEO_AJUSTES_OVERLAY"]))
+' </dev/null
+run_compose "$revision" "$image_id" run --rm -T --no-deps neo-core alembic upgrade head </dev/null
+if ! run_compose "$revision" "$image_id" up -d --no-deps --wait --wait-timeout 120 neo-core; then
+  echo "Falha na verificação de saúde. Voltando para a imagem anterior." >&2
+  run_compose "$previous_revision" "$previous_image" up -d --no-deps --wait --wait-timeout 120 neo-core
+  exit 1
+fi
+
+printf '%s %s\n' "$previous_revision" "$previous_image" >previous-release.tmp
+mv -f previous-release.tmp previous-release
+printf '%s %s\n' "$revision" "$image_id" >current-release.tmp
+mv -f current-release.tmp current-release

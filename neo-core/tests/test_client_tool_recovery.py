@@ -22,7 +22,7 @@ from core.planning.plan_manager import PlanManager
 from modules.desktop.ai_service import AIService, _quote_known_paths
 from shared.config import get_settings
 
-_PASTA = "/Users/daniel/Downloads/Conversa do WhatsApp com Dell Support - WA"
+_PASTA = "/Users/usuario/Downloads/Conversa do WhatsApp com Dell Support - WA"
 
 
 def _svc() -> AIService:

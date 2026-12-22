@@ -49,6 +49,8 @@ class Regras:
     grande_mb: int
     grande_horas: float
     anexos_horas: float
+    #: Saídas grandes guardadas pelo ``neo_bash`` (``/workspace/.outputs``). 0 = desligada.
+    outputs_horas: float = 24.0
 
 
 @dataclass
@@ -69,7 +71,7 @@ def regras_do_ajuste() -> Regras | None:
     cfg = ajustes().faxina
     if not cfg.ligada:
         return None
-    return Regras(cfg.grande_mb, cfg.grande_horas, cfg.anexos_horas)
+    return Regras(cfg.grande_mb, cfg.grande_horas, cfg.anexos_horas, cfg.outputs_horas)
 
 
 def comando(regras: Regras, raiz: str = RAIZ) -> str:
@@ -90,6 +92,13 @@ def comando(regras: Regras, raiz: str = RAIZ) -> str:
             f"if [ -d {anexos} ]; then find {anexos} -xdev -type f -mmin +{anexos_min} "
             f"-printf 'anexo\\t%s\\t%p\\n' -delete; fi"
         )
+    if regras.outputs_horas > 0:
+        saidas = shlex.quote(f"{raiz}/.outputs")
+        saidas_min = max(1, int(regras.outputs_horas * 60))
+        partes.append(
+            f"if [ -d {saidas} ]; then find {saidas} -xdev -type f -mmin +{saidas_min} "
+            f"-printf 'saida\\t%s\\t%p\\n' -delete; fi"
+        )
     partes += [
         f"find {r} -xdev -mindepth 1 -type d -empty -not -path {jobs} -not -path {anexos} "
         f"-mmin +{grande_min} -printf 'pasta\\t0\\t%p\\n' -delete",
@@ -103,7 +112,7 @@ def ler_saida(stdout: str) -> list[tuple[str, int, str]]:
     apagados: list[tuple[str, int, str]] = []
     for linha in (stdout or "").splitlines():
         partes = linha.split("\t", 2)
-        if len(partes) != 3 or partes[0] not in ("grande", "anexo", "pasta"):
+        if len(partes) != 3 or partes[0] not in ("grande", "anexo", "pasta", "saida"):
             continue
         try:
             tamanho = int(partes[1])

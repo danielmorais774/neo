@@ -126,7 +126,7 @@ pub fn list_inputs() -> Vec<AudioInputDevice> {
 fn preference_path() -> std::path::PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("neo-desktop")
+        .join(crate::profile::STORAGE_DIR)
         .join("audio-input.json")
 }
 

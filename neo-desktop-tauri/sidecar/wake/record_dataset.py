@@ -2,10 +2,9 @@
 """
 record_dataset -- gravador guiado do dataset do wake word, clipe a clipe.
 
-POR QUE ESTE SCRIPT (e nao a tela do painel): ele grava pelo MESMO caminho de
-audio do detector -- `sounddevice` @16k int16 mono, PCM cru. O gravador do painel
-usa MediaRecorder, que codifica em opus (perda) antes de virar WAV; treinar em
-audio "amassado" e detectar em PCM cru cria um domain gap (bench bom, uso ruim).
+O gravador nativo usa o mesmo caminho de audio do detector: `sounddevice`
+@16k int16 mono. Use --from-manifest para comparar com a captura PCM do painel
+nas mesmas frases e no mesmo microfone.
 
 Cada clipe sai num arquivo proprio, com rotulo (frase, distancia, jeito) em
 `metadata.jsonl` -- entao o treino sabe exatamente o que e cada amostra e da p/
@@ -28,6 +27,7 @@ import sys
 import time
 import uuid
 import wave
+from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
@@ -179,17 +179,21 @@ def record_clip(device=None):
     return a[s:e]
 
 
+def write_wav(path, a):
+    pcm = np.clip(a * 32767, -32768, 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+
+
 def save(a, kind, text, dist, style):
     d = os.path.join(OUT, "positive" if kind == "pos" else "negative")
     os.makedirs(d, exist_ok=True)
     name = f"{kind}_{uuid.uuid4().hex[:12]}.wav"
     path = os.path.join(d, name)
-    pcm = np.clip(a * 32767, -32768, 32767).astype(np.int16)
-    with wave.open(path, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SR)
-        w.writeframes(pcm.tobytes())
+    write_wav(path, a)
     meta = {
         "file": os.path.relpath(path, OUT), "kind": kind, "text": text,
         "distance": dist, "style": style, "seconds": round(len(a) / SR, 2),
@@ -236,17 +240,63 @@ def run(items, kind, device):
     return done
 
 
+def repeat_manifest(source, output, device):
+    original = json.loads(source.read_text(encoding="utf-8"))
+    samples = original["samples"]
+    session = f"axios-native-{uuid.uuid4().hex[:8]}"
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / session
+    target.mkdir()
+    manifest = {**original, "session": session, "replay_of": original["session"], "samples": []}
+    input_name = sd.query_devices(device if device is not None else sd.default.device[0])["name"]
+    for index, sample in enumerate(samples, 1):
+        print(f"\n[{index}/{len(samples)}] {sample['text']}")
+        print(f"    {DIST.get(sample['distance'], sample['distance'])} | {sample['style']}")
+        while True:
+            action = input("    ENTER p/ gravar (s=pular, q=sair): ").strip().lower()
+            if action == "q":
+                print(f"Sessão salva em {target}")
+                return
+            if action == "s":
+                break
+            audio = record_clip(device)
+            if audio is None or len(audio) < int(0.3 * SR):
+                print("    Áudio insuficiente, repita a frase.")
+                continue
+            if input("    ENTER p/ guardar (r=regravar): ").strip().lower() == "r":
+                continue
+            filename = f"{session}-{index:02d}.wav"
+            write_wav(target / filename, audio)
+            manifest["samples"].append({
+                **{key: sample[key] for key in ("text", "category", "distance", "style")},
+                "file": filename, "input": input_name, "duration_ms": round(len(audio) * 1000 / SR),
+                "rms": round(rms(audio), 5),
+            })
+            draft = target / f"{session}.tmp"
+            draft.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            draft.replace(target / f"{session}.json")
+            break
+    print(f"Sessão salva em {target}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--kind", choices=["pos", "neg", "all"], default="all")
     ap.add_argument("--extra", type=int, default=0,
                     help="repete o roteiro N vezes a mais (mais sessoes = mais variedade)")
     ap.add_argument("--device", default=os.environ.get("NEO_WAKE_INPUT_DEVICE") or None)
+    ap.add_argument("--from-manifest", type=Path, help="regrava o roteiro de um manifesto do Neo Panel")
+    ap.add_argument("--output", type=Path, help="pasta de WAVs e manifesto da sessão nativa")
     args = ap.parse_args()
 
     dev = args.device
     if dev is not None and str(dev).isdigit():
         dev = int(dev)
+    if args.from_manifest:
+        if not args.output:
+            ap.error("informe --output ao regravar um manifesto do painel")
+        repeat_manifest(args.from_manifest, args.output, dev)
+        return
     print("== Gravador do dataset do wake word (PCM cru, igual ao detector) ==")
     try:
         info = sd.query_devices(dev if dev is not None else sd.default.device[0])

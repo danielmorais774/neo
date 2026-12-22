@@ -1,0 +1,41 @@
+{
+  "caminho": "inline",
+  "pedido": "P1",
+  "rodada": 3,
+  "sessao": "b9e6997f-50d8-4123-a129-eb7a204d0ad2",
+  "conta": "teste",
+  "inicio": "2026-12-01T01:56:37.482951+00:00",
+  "duracao_s": 5.7,
+  "resposta": "Kafka leva vantagem quando você precisa de **alto volume de eventos, retenção e reprocessamento**.\n\n- **Retém mensagens** por tempo ou tamanho, mesmo depois de consumidas. Um consumidor novo — ou que ficou fora do ar — pode reler o histórico.\n- **Processa fluxos em escala**: partições permitem distribuir leitura e escrita entre vários servidores e consumidores.\n- **Desacopla produtores e consumidores**: vários sistemas podem consumir o mesmo evento em ritmos diferentes.\n- **Facilita replay e auditoria**: eventos ficam registrados, em vez de sumirem após a entrega.\n\nRabbitMQ costuma ser melhor para **filas de tarefas**, roteamento flexível, confirmação individual e baixa latência em cargas menores. Kafka não é “RabbitMQ mais rápido”; é outra ferramenta, feita para log distribuído e streaming.",
+  "erro": null,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": true,
+    "P1.c3": true,
+    "P1.c4": false,
+    "P1.c5": false
+  },
+  "palavras": 119
+}

@@ -31,7 +31,7 @@ def test_skill_docx_carrega_e_o_pedido_do_turno_1_aciona_ela():
 def test_formulario_do_google_nao_aciona_a_docx():
     """Sessão d9fae447: "Preenche esse formulário no meu navegador local" ganhou o
     aviso "⚠️ Esta mensagem casa com `docx` (casou: formulario)", que manda ler a
-    skill e executá-la antes de responder. O pedido do MAPA (20cb02b6) nunca disse
+    skill e executá-la antes de responder. O pedido do trabalho (20cb02b6) nunca disse
     "formulário"; quem diz é o Google Forms."""
     from types import SimpleNamespace
 

@@ -22,7 +22,7 @@ credenciar". Esse auth **não existe**:
 
 - `neo-desktop-tauri/src-tauri/src/lib.rs:129` — o `user_id` vem de
   `std::env::var("NEO_USER_ID")` com **fallback hardcoded**
-  (`5a998544-c3f3-423f-bebb-1cc42fca6063`). Não há login, token nem sessão.
+  (`00000000-0000-4000-8000-000000000001`). Não há login, token nem sessão.
 - `api/security.py` — o `require_panel_jwt` valida um JWT **estático e
   compartilhado**, com `sub == "neo-panel"`. Autentica *o painel*, não um
   usuário. O segredo está default no `shared/config.py:642` ("Panel auth

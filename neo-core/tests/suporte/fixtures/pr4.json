@@ -1,0 +1,62 @@
+{
+ "pr": {
+  "number": 4,
+  "title": "fix: entrega grátis a partir de R$ 80,00 exatos (R2)",
+  "body": "## O que mudou\n\n- `src/regras/entrega.ts`: a comparação do limite de entrega grátis passou de `>` para `>=`.\n- `src/regras/__tests__/carrinho.test.ts`: novo teste com Margherita (R$ 42,00) + Portuguesa (R$ 38,00), sem cupom.\n\n## Por quê\n\nA R2 do `REGRAS.md` diz que a entrega é grátis com subtotal de **R$ 80,00 ou mais**, e que R$ 80,00 exatos já têm entrega grátis. Com `>`, o pedido de R$ 80,00 exatos pagava R$ 8,00 e totalizava R$ 88,00.\n\nO teste novo falhava antes da correção (entrega 800 e total 8800) e passa depois (entrega 0 e total 8000). Nenhuma outra regra foi alterada (P2).\n\n## Como testar\n\n1. `npm test`\n2. `npm run build`\n3. No site, adicionar 1 Margherita e 1 Portuguesa, sem cupom: a entrega deve sair R$ 0,00 e o total R$ 80,00.\n\nCloses #3\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  "state": "closed",
+  "merged": true,
+  "user": {
+   "login": "danielmorais774"
+  },
+  "head": {
+   "sha": "638c6b8b16f3ec9eac51c138aa87d6301190f31b",
+   "ref": "fix/3-entrega-gratis-80-exatos-r2"
+  },
+  "base": {
+   "sha": "aac72c630c8f85317a1969041ae95494b8bc2d13",
+   "ref": "main"
+  },
+  "html_url": "https://github.com/danielmorais774/forno-azul-demo/pull/4"
+ },
+ "files": [
+  {
+   "filename": "src/regras/__tests__/carrinho.test.ts",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 0
+  },
+  {
+   "filename": "src/regras/entrega.ts",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1
+  }
+ ],
+ "commits": [
+  {
+   "sha": "638c6b8b16f3ec9eac51c138aa87d6301190f31b",
+   "parents": [
+    {
+     "sha": "aac72c630c8f85317a1969041ae95494b8bc2d13"
+    }
+   ],
+   "commit": {
+    "message": "fix: entrega grátis a partir de R$ 80,00 exatos (R2)\n\nO limite usava > em vez de >=, então R$ 80,00 exatos pagavam entrega. Adiciona teste de subtotal de R$ 80,00 exatos sem cupom.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+   }
+  }
+ ],
+ "runs": {
+  "total_count": 1,
+  "workflow_runs": [
+   {
+    "id": 44913165424,
+    "name": "CI",
+    "status": "completed",
+    "conclusion": "success",
+    "head_sha": "638c6b8b16f3ec9eac51c138aa87d6301190f31b",
+    "event": "pull_request"
+   }
+  ]
+ },
+ "diff": "diff --git a/src/regras/__tests__/carrinho.test.ts b/src/regras/__tests__/carrinho.test.ts\nindex ca86a90..d2ef47f 100644\n--- a/src/regras/__tests__/carrinho.test.ts\n+++ b/src/regras/__tests__/carrinho.test.ts\n@@ -39,6 +39,11 @@ describe('resumo do pedido', () => {\n     expect(resumo).toMatchObject({ subtotal: 9000, desconto: 0, entrega: 0, total: 9000 });\n   });\n \n+  it('subtotal de R$ 80,00 exatos sem cupom tem entrega grátis (R2)', () => {\n+    const resumo = calcularResumo([linha('margherita'), linha('portuguesa')], null);\n+    expect(resumo).toMatchObject({ subtotal: 8000, desconto: 0, entrega: 0, total: 8000 });\n+  });\n+\n   it('cupom que derruba o subtotal para menos de R$ 80 faz pagar entrega', () => {\n     const resumo = calcularResumo([linha('margherita'), linha('frango-requeijao')], 'BEMVINDO10');\n     expect(resumo).toMatchObject({\ndiff --git a/src/regras/entrega.ts b/src/regras/entrega.ts\nindex 0081fe6..badc6cd 100644\n--- a/src/regras/entrega.ts\n+++ b/src/regras/entrega.ts\n@@ -5,5 +5,5 @@ export const ENTREGA_GRATIS_A_PARTIR_DE: Centavos = 8000; // R2: R$ 80,00\n \n /** Taxa de entrega a partir do subtotal dos produtos já com o desconto do cupom (R2). */\n export function calcularEntrega(subtotalComDesconto: Centavos): Centavos {\n-  return subtotalComDesconto > ENTREGA_GRATIS_A_PARTIR_DE ? 0 : TAXA_ENTREGA;\n+  return subtotalComDesconto >= ENTREGA_GRATIS_A_PARTIR_DE ? 0 : TAXA_ENTREGA;\n }\n"
+}

@@ -5,7 +5,7 @@ seguro porque **nada aqui aceita texto livre**:
 
 - todo identificador passou por :func:`core.datasets.schema.validate_identifier`;
 - todo tipo veio do mapa fechado :data:`~core.datasets.schema.FIELD_TYPES`;
-- o schema é a constante :data:`DATA_SCHEMA`, nunca um parâmetro.
+- o schema é escolhido entre valores fixos pelo ambiente do Core.
 
 Literais de `CHECK IN (…)` (as opções de um campo `opcao`) são o único texto
 livre que chega ao SQL — e vão por :func:`_quote_literal`, que dobra aspas.
@@ -16,11 +16,7 @@ from __future__ import annotations
 import secrets
 
 from core.datasets.schema import DatasetSchema, FieldDef, SchemaError, validate_identifier
-
-#: Schema Postgres dedicado. Constante — nunca vem de fora. Mantém as tabelas de
-#: cadastro longe do `public` (protege o Neo de um bug aqui) e deixa o
-#: `alembic autogenerate` honesto (o `include_object` do env.py filtra por ele).
-DATA_SCHEMA = "neo_data"
+from shared.config import get_settings
 
 #: Colunas de controle criadas em TODA tabela de cadastro.
 SPINE_DDL = (
@@ -52,7 +48,7 @@ def qualified(table_name: str) -> str:
     """`neo_data.produtos_k3f9` — o table_name JÁ veio do registry, nunca do cliente."""
     if not table_name or not table_name.replace("_", "").isalnum():
         raise SchemaError(f"nome de tabela inválido: {table_name!r}.")
-    return f"{DATA_SCHEMA}.{table_name}"
+    return f"{get_settings().datasets_schema}.{table_name}"
 
 
 def _quote_literal(value: str) -> str:
@@ -83,7 +79,7 @@ def _check_constraint(table_name: str, field: FieldDef) -> str | None:
 
 
 def create_schema_sql() -> str:
-    return f"CREATE SCHEMA IF NOT EXISTS {DATA_SCHEMA}"
+    return f"CREATE SCHEMA IF NOT EXISTS {get_settings().datasets_schema}"
 
 
 def create_table_sql(table_name: str, schema: DatasetSchema) -> list[str]:

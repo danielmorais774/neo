@@ -27,6 +27,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.credentials.domain import host_limpo, padrao_do_navegador
+from core.credentials.resolver import achar
+
 logger = logging.getLogger(__name__)
 
 _SLUG = re.compile(r"[^a-z0-9]+")
@@ -42,6 +45,8 @@ class BrowserCredentials:
     notes: list[str] = field(default_factory=list)
     #: O que não pôde ser usado, em português, para voltar ao usuário.
     problems: list[str] = field(default_factory=list)
+    #: Os hosts dos logins resolvidos (o endereço da tarefa, quando ela não tem).
+    sites: list[str] = field(default_factory=list)
 
     @property
     def used(self) -> bool:
@@ -50,20 +55,6 @@ class BrowserCredentials:
 
 def _slug(label: str) -> str:
     return _SLUG.sub("_", (label or "").lower()).strip("_")[:40] or "cred"
-
-
-def normalize_domain(raw: str) -> str:
-    """'github.com' → '*.github.com' (casa o apex E os subdomínios, só https).
-
-    Padrão com esquema ou glob explícito passa intacto: quem escreveu
-    'http*://interno.local' sabe o que quer.
-    """
-    value = (raw or "").strip().lower()
-    value = re.sub(r"^[a-z*]+://", lambda m: m.group(0), value)  # preserva esquema
-    if "://" in value or "*" in value:
-        return value
-    value = value.split("/")[0].strip()
-    return f"*.{value}" if value else value
 
 
 async def build_browser_credentials(store: Any, labels: list[str]) -> BrowserCredentials:
@@ -84,13 +75,22 @@ async def build_browser_credentials(store: Any, labels: list[str]) -> BrowserCre
         label = str(label or "").strip()
         if not label:
             continue
+        candidatos: list[str] = []
         try:
             resolved = await store.resolve(label)
+            if resolved is None:
+                # O cérebro escreve o rótulo do jeito dele ("campus-aurora").
+                achada, candidatos = achar(label, await store.list())
+                if achada is not None:
+                    resolved = await store.resolve(achada.label)
         except Exception as exc:  # noqa: BLE001 — chave trocada, etc.
             out.problems.append(f"não consegui abrir a credencial '{label}': {exc}")
             continue
         if resolved is None:
-            out.problems.append(f"não existe credencial '{label}' no cofre.")
+            out.problems.append(
+                f"não existe credencial '{label}' no cofre"
+                + (f" (parecidas: {', '.join(candidatos)})." if candidatos else ".")
+            )
             continue
         info, secret = resolved
         fields = info.fields or {}
@@ -110,10 +110,10 @@ async def build_browser_credentials(store: Any, labels: list[str]) -> BrowserCre
 
         if info.kind in ("password", "basic"):
             username = str(fields.get("username") or "").strip()
-            domain = normalize_domain(str(fields.get("domain") or ""))
+            domain = padrao_do_navegador(str(fields.get("domain") or ""))
             if not domain:
                 out.problems.append(
-                    f"a credencial '{label}' não tem 'Domínio de uso' preenchido — sem isso a "
+                    f"a credencial '{label}' não tem um 'Domínio de uso' válido — sem isso a "
                     "senha ficaria disponível em qualquer página, e eu não faço isso. "
                     "Preencha o domínio no neo-panel (Serviços → Cofre)."
                 )
@@ -124,8 +124,11 @@ async def build_browser_credentials(store: Any, labels: list[str]) -> BrowserCre
                 entry[user_key] = username
             entry[pass_key] = secret
             campos = f"<secret>{user_key}</secret> e " if username else ""
+            site = host_limpo(str(fields.get("domain") or ""))
+            out.sites.append(site)
             out.notes.append(
-                f"Login de {domain} ({info.description or info.label}): use {campos}"
+                f"Login de {domain} ({info.description or info.label}): o site é "
+                f"https://{site}/ — vá direto para ele, sem buscar o endereço. Use {campos}"
                 f"<secret>{pass_key}</secret> nos campos do formulário — os valores reais "
                 "são injetados pelo sistema; NUNCA tente adivinhar ou reescrever."
             )

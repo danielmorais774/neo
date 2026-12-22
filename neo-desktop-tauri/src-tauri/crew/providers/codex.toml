@@ -1,0 +1,17 @@
+provider = "codex"
+driver = "acp"
+command = ["codex-acp"]
+package = "@agentclientprotocol/codex-acp@2.14.1"
+profile_env = "CODEX_HOME"
+auth = "chatgpt"
+capabilities_measured = "F0"
+version_check = ["codex", "--version"]
+login_check = ["codex", "login", "status"]
+runtime_binary = "Neo/crew/runtimes/oficina-f0/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+
+[review]
+agent = "codex"
+binary_env = "CODEX_PATH"
+mode = "permission-profile:oficina-review"
+permission = "oficina-review"
+extends = ":read-only"

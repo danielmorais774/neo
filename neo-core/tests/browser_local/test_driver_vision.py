@@ -104,7 +104,7 @@ def _driver(steps, *, snapshots=None, vision_model=None, acted=None, **kwargs):
         if action == "browser.downloads":
             return {
                 "ok": True,
-                "dir": "/Users/daniel/Downloads",
+                "dir": "/Users/usuario/Downloads",
                 "count": 1,
                 "files": [
                     {"name": "Print-20260829.zip", "bytes": 4096, "seconds_ago": 3,

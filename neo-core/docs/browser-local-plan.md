@@ -2526,7 +2526,7 @@ disparos, todos recomeços errados (6 no `7b73f755`, que reiniciava o quiz já n
 e o do `f9370b43`), nenhum alarme falso. `cargo test browser_local --include-ignored` 17/17,
 neo-core 3799 testes. **Não exercitado: a etapa extra num job real.**
 
-### 2026-11-05 (3) — O aviso de finalizar que nunca chegou (sessão `cb41834a`, Portal)
+### 2026-11-05 (3) — O aviso de finalizar que nunca chegou (sessão `cb41834a`, Sistema)
 
 Questionário de 10 questões, site lento. O job `21c563c1` respondeu as dez. Depois do
 Responder da 10ª o site voltou para a questão 1, habilitou o Finalizar e mostrou por cima da
@@ -2576,7 +2576,7 @@ novos de Chromium real (processo morto com `kill -9`, conexão caída com o proc
 neo-core 3813. **Não exercitado: o questionário num job real; o código velho do headless não
 rodou contra os testes novos.**
 
-### 2026-11-05 (4) — A nota menor que o item (job `d73fa72a`, Portal)
+### 2026-11-05 (4) — A nota menor que o item (job `d73fa72a`, Sistema)
 
 "Extrair as questões e alternativas para o .txt". Com a leitura e o navegador já consertados
 (o aviso apareceu como `>>> AVISO NA TELA`, o job foi para o navegador dele), o agente
@@ -2674,9 +2674,9 @@ Testes: o quiz de 20 perguntas sem anotar vai ao `done`; marcar de novo a mesma 
 clicar em links com telas novas param como antes; desligar a regra derruba só o teste dela.
 neo-core 3834. **Não exercitado: o quiz num job real.**
 
-### 2026-11-08 — O caderno que não mostrava o progresso (sessão `dade900f`, Portal)
+### 2026-11-08 — O caderno que não mostrava o progresso (sessão `dade900f`, Sistema)
 
-O Daniel abriu o caderno durante e depois de três jobs do Portal e não achou o que procurava:
+O Daniel abriu o caderno durante e depois de três jobs do sistema e não achou o que procurava:
 em que questão a tarefa estava, que alternativa ficou marcada, quantas faltavam. E a entrada do
 job de extração (`f7794968`) parava na Q5, em "Fonte: PE", com `[…resumo do job truncado]`,
 embora o arquivo na Área de Trabalho tivesse as 10 questões.
@@ -2698,7 +2698,7 @@ embora o arquivo na Área de Trabalho tivesse as 10 questões.
   **Marcada ≠ respondida**: respondida = clique de envio depois de marcar (Responder,
   Confirmar, Próxima…), ou a página trocar de item logo depois da marcação (o 12axes avança
   sozinho), ou, para quem só confere, a alternativa marcada com o botão de envio desabilitado
-  (é como o Portal mostra resposta salva). Sem contador, não há bloco: número inventado é pior
+  (é como o sistema mostra resposta salva). Sem contador, não há bloco: número inventado é pior
   do que nenhum.
 - O placar vai para o prompt ("SEU PROGRESSO … NÃO anote isto"), para a faixa do chat
   (`progress_note`) e para o caderno AO VIVO: uma entrada "Em andamento", reescrita a cada
@@ -2715,12 +2715,12 @@ embora o arquivo na Área de Trabalho tivesse as 10 questões.
   estava.
 
 **Medido.** Filtro de narração nas 268 notas dos 20 diários: recusa 8, as 8 são intenção.
-Replay do progresso nos 13 questionários (`trace.md` → `Progresso`): Portal `9c9b5bae` 10/10
+Replay do progresso nos 13 questionários (`trace.md` → `Progresso`): Sistema `9c9b5bae` 10/10
 com as alternativas confirmadas; `d6effd71`, `f7794968`, `d73fa72a` e `52694b6e` 10/10 "já
 estava marcada"; 12axes `f43e2f02` (zero notas) 36/36 + arquétipo 7/7; `379df104` 14 + a 15ª
 marcada (é onde ele parou). O replay pegou um erro meu: no `9c9b5bae` o modelo voltou à Q1 e
 clicou de novo na alternativa já salva, e a v1 tratava isso como "desfez o envio". Testes:
-`tests/browser_local/test_progresso_da_tarefa.py` (16, inclusive um Portal de mentira dirigido
+`tests/browser_local/test_progresso_da_tarefa.py` (16, inclusive um sistema de mentira dirigido
 pelo driver inteiro), store, dispatcher e manager. neo-core 4007. **Não exercitado: um job real
 com o caderno aberto ao vivo.** Risco conhecido: a entrada ao vivo e o backstop do turno
 escrevem na mesma nota sem trava. Escrita simultânea perde uma das duas, como já podia
@@ -2743,7 +2743,7 @@ exercitado em site real.** neo-core 4014.
 ### 2026-11-16 — Uma tarefa só, e arquivo do disco dele (sessão be8d195e)
 
 **O caso.** Pedido colado (1732 caracteres): atualizar o perfil do GeekHunter pelo currículo
-anexado e trocar a foto por `/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png`.
+anexado e trocar a foto por `/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png`.
 O cérebro rodou `ls` da foto (aprovação → turno estacionado → retomada), leu o PDF e abriu o job
 `de35c22b` com a tarefa "NÃO altere nada ainda: apenas mapeie e reporte", sem `then`, prometendo
 "te aviso com a lista do que pretendo mudar e você aprova". O job mapeou bem em 26 s. Ninguém
@@ -2805,7 +2805,7 @@ Primeiro E2E real do `upload` (job 3443e6d1, GeekHunter): o arquivo entrou no
 campo pelo desktop em 389 ms, sem janela do sistema, e o site salvou a foto.
 O defeito foi de **fonte**: o Neo tinha recortado o retrato no sandbox
 (catálogo `245d3f7d…`), e esse arquivo não existe no disco dele. O cérebro
-inventou `/Users/daniel/Downloads/retrato_quadrado.png`, o driver recusou (não
+inventou `/Users/usuario/Downloads/retrato_quadrado.png`, o driver recusou (não
 era caminho citado por ele), o agente perguntou e subiu o **original vertical**.
 
 Conserto:
@@ -2918,9 +2918,9 @@ textarea preenchido por JS e 0 achados na busca; o novo lê e acha.
 
 Pedido: baixar um vídeo do YouTube. O yt-dlp do sandbox tomou bot-check (IP de
 datacenter), e o cérebro mandou um job headless usar o SaveFrom. O link do
-googlevideo saiu preso ao IP do SaveFrom (`ip=76.36.255.163`, itag 398 = AV1
+googlevideo saiu preso ao IP do SaveFrom (`ip=192.0.2.10`, itag 398 = AV1
 sem áudio) e abriu como player preto, sem download. No passo 8 o modelo anotou
-"baixado via SaveFrom… destino /Users/daniel/Downloads/…mp4" antes de existir
+"baixado via SaveFrom… destino /Users/usuario/Downloads/…mp4" antes de existir
 arquivo. Daí em diante leu o próprio caderno como prova ("o caderno já diz que
 baixei") e conferiu a pasta vazia 12 vezes até a trava de improdutividade.
 

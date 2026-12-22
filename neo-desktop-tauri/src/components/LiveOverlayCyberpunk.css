@@ -149,37 +149,21 @@
 /* falando */
 .cyber-s-ring { inset: 8px; border: 1px solid rgba(255, 45, 61, 0.3); }
 
-/* núcleo em losango (ouvindo / falando) */
-.cyber-diamond {
-  width: 70px;
-  height: 70px;
-  transform: rotate(45deg);
-  background: linear-gradient(135deg, #ff5a4a 0%, var(--gd-red) 55%, #6b0d14 100%);
-  box-shadow:
-    0 0 50px rgba(255, 20, 40, 0.6),
-    0 0 100px rgba(255, 20, 40, 0.3),
-    inset 0 0 24px rgba(0, 0, 0, 0.35);
+.cyber-neo-mark {
+  position: relative;
+  filter: drop-shadow(0 0 22px rgba(255, 20, 40, 0.5));
   animation: cyberCorePulse 2.2s ease-in-out infinite;
 }
-.cyber-diamond-sm {
-  width: 52px;
-  height: 52px;
-  box-shadow: 0 0 40px rgba(255, 20, 40, 0.55);
+.cyber-neo-mark-speaking {
   animation-duration: 1.4s;
 }
 
 @keyframes cyberCorePulse {
-  0%, 100% { transform: rotate(45deg) scale(1); opacity: 1; }
-  50% { transform: rotate(45deg) scale(1.12); opacity: 0.75; }
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.12); opacity: 0.75; }
 }
 
-/* núcleo redondo (pensando) */
-.cyber-orb {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ff5a4a 0%, var(--gd-red) 55%, #6b0d14 100%);
-  box-shadow: 0 0 40px rgba(255, 20, 40, 0.5);
+.cyber-neo-mark-thinking {
   animation: cyberThinkPulse 1.4s ease-in-out infinite;
 }
 
@@ -348,9 +332,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cyber-live,
   .cyber-scan,
-  .cyber-diamond,
-  .cyber-diamond-sm,
-  .cyber-orb,
+  .cyber-neo-mark,
   .cyber-ring,
   .cyber-eq span,
   .cyber-state-line.flicker,

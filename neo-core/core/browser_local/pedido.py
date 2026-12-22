@@ -164,7 +164,7 @@ def cortar_falas(falas: list[str], maximo: int) -> str:
 # Sessão d7ad32a0: o Neo recortou o retrato no sandbox (catálogo
 # 245d3f7d…) e ele pediu "pega essa imagem e coloca no meu GeekHunter". O
 # recorte não existe no disco dele; o cérebro inventou
-# `/Users/daniel/Downloads/retrato_quadrado.png`, o `upload` recusou (não era
+# `/Users/usuario/Downloads/retrato_quadrado.png`, o `upload` recusou (não era
 # caminho que ele citou) e a foto que subiu foi a original, vertical. Os
 # arquivos DESTA conversa no catálogo (o Neo gerou, ou ele anexou) passam a
 # poder ir para o site: o core manda o conteúdo e o desktop o põe no campo.

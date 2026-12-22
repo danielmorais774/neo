@@ -160,8 +160,11 @@ async def _notify_unsolicited(jid: str, text: str, message_id: str) -> None:
             payload=payload,
         )
         if _skill_executor and _skill_executor.broker:
+            from core.notifications.delivery import deliver
+
             try:
-                await _skill_executor.broker.publish(
+                await deliver(
+                    _db,
                     user_id,
                     {
                         "id": str(notif.id),
@@ -173,6 +176,10 @@ async def _notify_unsolicited(jid: str, text: str, message_id: str) -> None:
                         "payload": payload,
                         "created_at_unix": int(notif.created_at.timestamp()) if notif.created_at else 0,
                     },
+                    # Só o broker, como sempre foi; passa pelo portão de atenção.
+                    notification_class="message",
+                    broker=_skill_executor.broker,
+                    devices=False,
                 )
             except Exception as e:
                 logger.warning("Broker publish failed (unsolicited): err=%s", e)

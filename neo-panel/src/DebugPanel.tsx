@@ -1,7 +1,8 @@
+import { CORE_BASE } from './lib/auth';
 import { useEffect, useState, useCallback } from 'react'
 import './debug.css'
 
-const API = 'http://127.0.0.1:8000/api/v1/debug'
+const API = `${CORE_BASE}/api/v1/debug`
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -711,7 +712,7 @@ export default function DebugPanel() {
   const [search, setSearch] = useState('')
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [notifStatus, setNotifStatus] = useState<'idle' | 'sending' | 'ok' | 'err'>('idle')
-  const [targetDeviceId, setTargetDeviceId] = useState('5a998544-c3f3-423f-bebb-1cc42fca6063')
+  const [targetDeviceId, setTargetDeviceId] = useState('')
 
   const sendTestNotification = useCallback(async () => {
     setNotifStatus('sending')
@@ -741,7 +742,7 @@ export default function DebugPanel() {
         },
         device_id: targetDeviceId,
       }
-      const res = await fetch('http://127.0.0.1:8000/api/v1/debug/test-notification', {
+      const res = await fetch(`${CORE_BASE}/api/v1/debug/test-notification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

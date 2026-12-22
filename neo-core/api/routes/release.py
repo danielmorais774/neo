@@ -101,7 +101,9 @@ async def decidir(
     """
     service = _require_service()
     device = await _device_do_token(token)
-    aprovar = bool(payload.get("aprovar"))
+    aprovar = payload.get("aprovar", False)
+    if not isinstance(aprovar, bool):
+        raise HTTPException(status_code=422, detail="O campo 'aprovar' deve ser booleano.")
     try:
         vista = await service.decide(
             release_id,

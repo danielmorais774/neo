@@ -5,14 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "argus:bundle": "uv run --no-project --isolated --python 3.13.13 python -I scripts/bundle-argus.py",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "start": "npm run build && npx tauri dev",
+    "app:dev": "NEO_DESKTOP_DEV=1 VITE_NEO_DESKTOP_DEV=1 tauri dev --config src-tauri/tauri.dev.conf.json",
+    "app:stable": "bash scripts/build-stable-macos",
     "start:clean": "cd src-tauri && cargo clean && cd .. && npm run start"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mermaid": "^13.0.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-markdown": "^10.1.0",

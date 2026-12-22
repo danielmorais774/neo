@@ -99,9 +99,10 @@ DESKTOP_TOOLS: list[ToolSchema] = [
                 type="string",
                 description=(
                     "Onde salvar. Atalhos conhecidos: 'desktop' (área de trabalho — padrão "
-                    "quando o usuário não especifica), 'downloads', 'documents', 'home'. Ou um "
-                    "caminho literal da máquina do usuário (ex: '~/Projetos/financas' ou "
-                    "'/Users/daniel/Desktop/relatorios') se ele citar uma pasta específica."
+                    "quando o usuário não especifica), 'downloads', 'documents', 'home'. Pasta "
+                    "DENTRO de um deles: 'atalho/subpasta' (\"pasta relatorios da área de "
+                    "trabalho\" → 'desktop/relatorios'). Caminho literal (ex: '~/Projetos/financas') "
+                    "só quando ele citar o caminho."
                 ),
                 required=False,
             ),
@@ -200,9 +201,11 @@ DESKTOP_TOOLS: list[ToolSchema] = [
             "path": ToolParameter(
                 type="string",
                 description=(
-                    "Caminho ABSOLUTO ou começando com '~/' (ex: '~/Desktop/notas.md'). "
-                    "Caminho relativo é recusado — o diretório de trabalho do app não é o "
-                    "do usuário. Só escreva onde o usuário pediu; não invente pasta."
+                    "Caminho ABSOLUTO, começando com '~/' (ex: '~/Projetos/notas.md') ou com "
+                    "um atalho de pasta: 'desktop/', 'downloads/', 'documents/' (\"notas.md na "
+                    "pasta X da área de trabalho\" → 'desktop/X/notas.md'). Outro caminho "
+                    "relativo é recusado — o diretório de trabalho do app não é o do usuário. "
+                    "Só escreva onde o usuário pediu; não invente pasta."
                 ),
                 required=True,
             ),
@@ -254,6 +257,109 @@ DESKTOP_TOOLS: list[ToolSchema] = [
                 ),
                 required=False,
             ),
+        },
+    ),
+    ToolSchema(
+        name="buscar_arquivos",
+        description=(
+            "Procura arquivos, pastas ou apps no computador DO USUÁRIO, por nome, tipo "
+            "ou texto de documentos. Use para localizar um caminho antes de ler ou editar "
+            "e para responder a pedidos de busca no Mac. Use significado quando a pessoa "
+            "descrever o assunto e valor quando houver uma quantia. "
+            "Para imagens por assunto, informe tipo imagem e preserve o assunto em significado. "
+            "A pasta vai em pasta. O Neo consulta o Argus antes da análise visual, "
+            "salvo quando a pessoa pede para examinar as imagens. "
+            "Uma listagem só por tipo não comprova o assunto de uma imagem. "
+            "Informe ao menos nome, conteúdo, significado, valor ou tipo. "
+            "Uma busca parcial pode ter outros resultados."
+        ),
+        module="desktop",
+        execution="client-side",
+        parameters={
+            "fontes": ToolParameter(
+                type="array",
+                items={"type": "string"},
+                description=(
+                    "Use somente seletores que a pessoa indicou no pedido atual: local, "
+                    "drive-local:ID ou drive-hospedado:ID. Os seletores hospedados aparecem em Integrações no Neo Panel."
+                ),
+            ),
+            "nome": ToolParameter(
+                type="string",
+                description="Palavras do nome do arquivo quando conhecidas. Pistas sobre o assunto vão em significado.",
+            ),
+            "conteudo": ToolParameter(type="string", description="Texto para encontrar no documento ou código."),
+            "conteudo_exato": ToolParameter(
+                type="boolean",
+                description=(
+                    "Use true somente quando a pessoa pedir comparação literal, com a mesma caixa e acentos. "
+                    "Com tipo pdf ou documento, busca texto extraível e retorna a posição no arquivo."
+                ),
+            ),
+            "valor": ToolParameter(
+                type="string",
+                description=(
+                    "Quantia monetária. Use dígitos sem separador de milhar e vírgula para centavos, "
+                    "por exemplo '3250,40'. Se o pedido só deu '3250 e pouco', envie '3250' "
+                    "sem inventar centavos. Combine com significado para preservar nome de empresa, "
+                    "pessoa e tipo documental. Use conteudo para códigos e outros textos literais."
+                ),
+            ),
+            "sem_indice": ToolParameter(
+                type="boolean",
+                description=(
+                    "O Desktop com Argus pesquisa direto no disco. Campo de compatibilidade com clientes "
+                    "anteriores. Deixe ausente em pedidos comuns."
+                ),
+            ),
+            "significado": ToolParameter(
+                type="string",
+                description=(
+                    "Assunto do arquivo, sem incluir pasta, tipo ou instruções de busca. "
+                    "Para encontrar uma imagem de gato na Mesa, use significado gato. "
+                    "Pode acompanhar valor ou conteúdo literal."
+                ),
+            ),
+            "rotulos_visuais": ToolParameter(
+                type="array",
+                items={"type": "string"},
+                description=(
+                    "Com tipo imagem e significado, até três nomes em inglês no singular "
+                    "do que precisa aparecer na imagem, como cat. Para buscar texto escrito "
+                    "na imagem, use conteudo."
+                ),
+            ),
+            "variantes": ToolParameter(
+                type="array",
+                items={"type": "string"},
+                description=(
+                    "Com imagem e um assunto de uma palavra, deixe ausente para consultar o nome diretamente. "
+                    "Com significado, proponha uma expressão em português com 2 a 4 palavras "
+                    "distintivas que costumam aparecer juntas no documento. Faça a segunda "
+                    "menos restritiva ou use um sinônimo. Exemplo: 'dinheiro que gastei quando "
+                    "trabalhei em outra cidade' → ['reembolso de despesas', 'ressarcimento de viagem']. "
+                    "Preserve entidades específicas em cada expressão. Se houver tipo documental, "
+                    "inclua sua grafia ou sigla mais distintiva na primeira variante "
+                    "(por exemplo, 'Empresa Exemplo NFS-e' para nota fiscal de serviço). "
+                    "Quando usar valor, deixe a quantia fora das variantes e de conteudo. "
+                    "Mantenha extensão, pasta e data nos próprios filtros."
+                ),
+            ),
+            "tipo": ToolParameter(
+                type="string",
+                description=(
+                    "Use tipo quando o pedido identificar o tipo de item. Markdown e texto comum "
+                    "são documentos. Use pdf para buscar só PDFs."
+                ),
+                enum=["pdf", "planilha", "documento", "imagem", "video", "audio", "app", "pasta", "codigo"],
+            ),
+            "pasta": ToolParameter(type="string", description="Restringe a busca a uma pasta absoluta ou ~/pasta."),
+            "recursivo": ToolParameter(
+                type="boolean",
+                description="false = só os arquivos diretamente na pasta. Omitido = inclui as subpastas.",
+            ),
+            "modificado_desde": ToolParameter(type="string", description="Data ISO YYYY-MM-DD ou instante RFC 3339."),
+            "limite": ToolParameter(type="integer", description="Máximo de resultados exibidos (padrão 20, teto 100)."),
         },
     ),
     # ── Texto do disco do usuário lido/alterado direto pelo desktop ──
@@ -372,6 +478,149 @@ DESKTOP_TOOLS: list[ToolSchema] = [
             ),
         },
     ),
+    # Player de notícias no notch do Mac (docs/noticias-plan.md §15.7–15.8). O
+    # desktop baixa as faixas que o SERVIDOR escolhe (GET /api/v1/noticias/faixas)
+    # e devolve o estado do player — o modelo nunca vê URL nem file_id, só escolhe
+    # a ação e o número da faixa (que ele tira da lista que o estado devolve).
+    # Só vai à mesa se o desktop anunciar em `client_tools` (_gate_local_file_tools).
+    ToolSchema(
+        name="player_noticias",
+        description=(
+            "Controla o player do resumo de notícias no notch do Mac do usuário (uma faixa "
+            "por notícia). `tocar` carrega o resumo guardado mais novo (com `categorias`, só "
+            "as dessas categorias); `categoria` troca a lista para as categorias pedidas. Nos "
+            "dois, o player PULA o que ele já ouviu e, se a faixa atual for das categorias "
+            "pedidas, CONTINUA nela; só com `incluir_ouvidas=true` (ele pediu 'do começo', "
+            "'repete tudo') a lista volta inteira. O player é uma FILA: `faixa` toca a faixa N "
+            "AGORA (mesmo já ouvida) e, quando ela termina, a fila continua de onde parou — a "
+            "interrompida volta para a frente da fila. `proxima` dispensa a atual; `anterior` "
+            "volta; `enfileirar` põe as `faixas` dadas como próximas (`onde=\"proxima\"`) ou no "
+            "fim (`onde=\"fim\"`); `tirar` tira `faixas` da fila; `pausar`, `continuar`, `parar` "
+            "fazem o óbvio; `estado` só diz o que está tocando. Toda chamada devolve o estado: "
+            "catálogo numerado de títulos + o que vem a seguir. Para escolher uma faixa pelo "
+            "assunto, use os números do catálogo (chame `estado` se ainda não o tem). Nunca "
+            "diga que pausou/pulou sem chamar esta tool."
+        ),
+        module="desktop",
+        execution="client-side",
+        parameters={
+            "acao": ToolParameter(
+                type="string",
+                description="O que fazer no player.",
+                enum=["tocar", "pausar", "continuar", "proxima", "anterior", "faixa",
+                      "categoria", "estado", "parar", "enfileirar", "tirar"],
+                required=True,
+            ),
+            "faixa": ToolParameter(
+                type="integer",
+                description="Com acao=faixa: o número da faixa na lista do estado (1 = a primeira).",
+                required=False,
+            ),
+            "faixas": ToolParameter(
+                type="array",
+                description="Com acao=enfileirar ou tirar: números do catálogo, na ordem desejada.",
+                items={"type": "integer"},
+                required=False,
+            ),
+            "onde": ToolParameter(
+                type="string",
+                description="Com acao=enfileirar: 'proxima' (padrão) ou 'fim' da fila.",
+                enum=["proxima", "fim"],
+                required=False,
+            ),
+            "incluir_ouvidas": ToolParameter(
+                type="boolean",
+                description=(
+                    "Com acao=tocar ou categoria: true SÓ quando ele pedir para ouvir de novo o "
+                    "que já tocou ('do começo', 'repete tudo'). Padrão: pula as já ouvidas."
+                ),
+                required=False,
+            ),
+            "categorias": ToolParameter(
+                type="array",
+                description="Com acao=tocar ou categoria: só estas categorias.",
+                items={"type": "string", "enum": ["tecnologia", "ia", "politica"]},
+                required=False,
+            ),
+        },
+    ),
+    # Playlist que a EXTENSÃO do navegador toca sozinha (docs/musica-playlist-ext-plan.md).
+    # O modelo escolhe a ação e o NOME da playlist; a lista de vídeos sai do cadastro
+    # por código (core/skills/music/playlist_ext.py) e a extensão emenda as faixas sem
+    # passar pelo servidor. Só vai à mesa se o desktop anunciar em `client_tools`
+    # (ele só anuncia com a extensão conectada).
+    ToolSchema(
+        name="playlist_youtube",
+        description=(
+            "Toca e controla a playlist do usuário no YouTube, numa guia do navegador que a "
+            "extensão do Neo dirige sozinha: terminou a faixa, ela toca a próxima, sem você. "
+            "`tocar` com `playlist` (o nome salvo) monta a lista inteira a partir do cadastro "
+            "— não liste músicas, não monte fila, não use event_subscribe; com `musicas` "
+            "(links ou 'artista - título') toca só essas. `adicionar` põe `musicas` no fim ou "
+            "como `onde='proxima'` (ou acrescenta outra `playlist` inteira). `proxima`, "
+            "`anterior`, `pausar`, `continuar` fazem o óbvio; `faixa` toca a `posicao` N; "
+            "`tirar` remove a `posicao` N; `mover` leva `posicao` para `para`; `repetir` com "
+            "`modo` nao/tudo/uma; `limpar` esvazia; `estado` diz o que toca e a lista "
+            "numerada. Posições começam em 1 e são as da lista que o estado devolve. Toda "
+            "chamada devolve o estado real da playlist. Nunca diga que tocou/pulou/pausou "
+            "sem chamar esta tool."
+        ),
+        module="desktop",
+        execution="client-side",
+        parameters={
+            "acao": ToolParameter(
+                type="string",
+                description="O que fazer na playlist.",
+                enum=["tocar", "adicionar", "proxima", "anterior", "pausar", "continuar",
+                      "faixa", "tirar", "mover", "repetir", "limpar", "estado"],
+                required=True,
+            ),
+            "playlist": ToolParameter(
+                type="string",
+                description="Com acao=tocar (ou adicionar): o nome da playlist salva, como ele disse.",
+                required=False,
+            ),
+            "musicas": ToolParameter(
+                type="array",
+                description=(
+                    "Com acao=tocar ou adicionar: músicas avulsas — link do YouTube ou "
+                    "'artista - título' (o sistema busca o vídeo)."
+                ),
+                items={"type": "string"},
+                required=False,
+            ),
+            "posicao": ToolParameter(
+                type="integer",
+                description=(
+                    "Com faixa/tirar/mover: a posição na lista do estado (1 = a primeira). "
+                    "Com tocar: começar desta posição."
+                ),
+                required=False,
+            ),
+            "para": ToolParameter(
+                type="integer",
+                description="Com acao=mover: a posição nova.",
+                required=False,
+            ),
+            "onde": ToolParameter(
+                type="string",
+                description="Com acao=adicionar: 'proxima' (logo depois da atual) ou 'fim' (padrão).",
+                enum=["proxima", "fim"],
+                required=False,
+            ),
+            "modo": ToolParameter(
+                type="string",
+                description="Com acao=repetir (ou tocar): 'nao', 'tudo' ou 'uma' (repete a atual).",
+                enum=["nao", "tudo", "uma"],
+                required=False,
+            ),
+            "parar": ToolParameter(
+                type="boolean",
+                description="Com acao=limpar: true para parar a música atual na hora (padrão: ela termina).",
+                required=False,
+            ),
+        },
+    ),
 ]
 
 # Tools "client-actuating" que o núcleo cognitivo aciona no meio do turno: elas
@@ -381,7 +630,7 @@ DESKTOP_TOOLS: list[ToolSchema] = [
 FILE_ACTUATION_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "request_user_file", "save_generated_file", "write_file",
-        "read_user_file", "edit_user_file", "delegate_file_edit",
+        "read_user_file", "edit_user_file", "delegate_file_edit", "buscar_arquivos",
     }
 )
 
@@ -391,6 +640,20 @@ FILE_ACTUATION_TOOL_NAMES: frozenset[str] = frozenset(
 # CLIENT_TOOL do classificador). O resultado volta como `execute_command` e o turno
 # cognitivo é retomado com a saída real em mãos.
 SHELL_ACTUATION_TOOL_NAMES: frozenset[str] = frozenset({"run_command"})
+
+# Player de notícias no notch (docs/noticias-plan.md §15.8): mesmo trilho
+# client-actuating; o resultado (estado do player) volta ao turno cognitivo.
+PLAYER_ACTUATION_TOOL_NAMES: frozenset[str] = frozenset({"player_noticias"})
+
+# Playlist da extensão do navegador (docs/musica-playlist-ext-plan.md): mesmo trilho;
+# o estado da playlist volta ao turno cognitivo.
+PLAYLIST_ACTUATION_TOOL_NAMES: frozenset[str] = frozenset({"playlist_youtube"})
+
+#: Ações que o desktop executa (services/noticias_player.rs).
+PLAYER_ACOES: frozenset[str] = frozenset(
+    {"tocar", "pausar", "continuar", "proxima", "anterior", "faixa", "categoria", "estado", "parar",
+     "enfileirar", "tirar"}
+)
 
 # Media actuation tools (open_url / launch_uri / media_command) are intentionally
 # NOT in DESKTOP_TOOLS: they must never be agent-selectable, or the LLM picks

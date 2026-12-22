@@ -19,7 +19,7 @@ from db.models.mission import Mission
 from db.models.whatsapp_contact import WhatsAppContact
 from db.models.user_notification import UserNotification
 from db.models.connected_device import ConnectedDevice
-from db.models.agent_job import REATTACHABLE_JOB_KINDS, AgentJob
+from db.models.agent_job import AgentJob, job_reatavel
 from db.models.auth_refresh_token import AuthRefreshToken
 from shared.config import get_settings
 
@@ -127,7 +127,12 @@ class AsyncPostgresClient:
     def __init__(self, dsn: str | None = None) -> None:
         settings = get_settings()
         self.dsn = dsn or settings.database_url
-        self.engine = create_async_engine(self.dsn, echo=False, pool_size=10, max_overflow=20)
+        self.engine = create_async_engine(
+            self.dsn,
+            echo=False,
+            pool_size=settings.database_pool_size,
+            max_overflow=settings.database_max_overflow,
+        )
         self.session_factory = async_sessionmaker(self.engine, class_=AsyncSession, expire_on_commit=False)
         self._topic_embedding_column_type: str | None = None
 
@@ -308,8 +313,9 @@ class AsyncPostgresClient:
             )
 
     async def merge_session_metadata(
-        self, session_id: UUID, patch: dict[str, Any]
-    ) -> None:
+        self, session_id: UUID, patch: dict[str, Any], *,
+        user_id: UUID | None = None, expected: dict[str, Any] | None = None,
+    ) -> bool:
         """Funde chaves em ``session_metadata`` sem tocar no resto da linha.
 
         ``update_session`` reescreve a linha inteira (status, tópico, embedding):
@@ -322,11 +328,13 @@ class AsyncPostgresClient:
         no Postgres não dá objeto — dá ``[null, {...}]``, um ARRAY. Uma linha
         assim quebra TODO turno da sessão daí em diante (`'list' object has no
         attribute 'get'`), e foi exatamente o que aconteceu em 2026-09-08.
+        ``user_id`` e ``expected`` são guardas opcionais de dono e conteúdo.
+        Retorna se a atualização encontrou a sessão nas condições pedidas.
         """
         if not patch:
-            return
+            return False
         async with self.get_session() as db:
-            await db.execute(
+            result = await db.execute(
                 text(
                     """
                     UPDATE conversation_session
@@ -337,11 +345,15 @@ class AsyncPostgresClient:
                             ELSE '{}'::jsonb
                         END || CAST(:patch AS jsonb)
                     WHERE id = :session_id
+                      AND (CAST(:user_id AS uuid) IS NULL OR user_id = CAST(:user_id AS uuid))
+                      AND (CAST(:expected AS jsonb) IS NULL OR session_metadata @> CAST(:expected AS jsonb))
                     """
                 ),
-                {"patch": json.dumps(patch), "session_id": session_id},
+                {"patch": json.dumps(patch), "session_id": session_id, "user_id": user_id,
+                 "expected": json.dumps(expected) if expected is not None else None},
             )
             await db.commit()
+            return result.rowcount == 1
 
     async def update_session(self, session: ConversationSession) -> None:
         """Update a session (topic, status, etc.)."""
@@ -952,7 +964,7 @@ class AsyncPostgresClient:
         )
         return [
             {
-                "role": m.role, "content": m.content, "token_count": m.token_count or 0,
+                "role": m.role, "content": m.content, "token_count": m.token_count or 0, "_message_id": str(m.id),
                 "extra_metadata": m.extra_metadata,
             }
             for m in messages
@@ -988,7 +1000,7 @@ class AsyncPostgresClient:
                 })
                 rows = result.fetchall()
                 return [
-                    {"role": r[1], "content": r[2], "token_count": r[3] or 0}
+                    {"role": r[1], "content": r[2], "token_count": r[3] or 0, "_message_id": str(r[0])}
                     for r in rows
                 ]
             except Exception as e:
@@ -1716,6 +1728,9 @@ class AsyncPostgresClient:
                 select(UserNotification)
                 .where(UserNotification.user_id == user_id)
                 .where(UserNotification.delivered_at.is_(None))
+                # Segurada pelo portão de atenção sai no contato da volta, não
+                # aqui (presence-attention F2): reabrir o app não solta tudo.
+                .where(UserNotification.held_by.is_(None))
                 .order_by(UserNotification.created_at.asc())
             )
             result = await db.execute(stmt)
@@ -1776,16 +1791,16 @@ class AsyncPostgresClient:
         user_id: UUID,
         device_id: str,
         device_type: str,
-        model: str,
+        model: str | None,
         hardware_id: str,
         os_platform: str,
         os_version: str,
-        client_version: str = "",
+        client_version: str | None = None,
         ip_address: str = "",
         last_heartbeat_unix: int = 0,
         is_online: bool = True,
     ) -> None:
-        """Insert or update a connected device record."""
+        """Insert or update a device, keeping its model and client version when omitted."""
         import time as _time
         async with self.get_session() as db:
             stmt = select(ConnectedDevice).where(ConnectedDevice.device_id == device_id)
@@ -1797,11 +1812,13 @@ class AsyncPostgresClient:
             if existing:
                 existing.user_id = user_id
                 existing.device_type = device_type
-                existing.model = model
+                if model is not None:
+                    existing.model = model
                 existing.hardware_id = hardware_id
                 existing.os_platform = os_platform
                 existing.os_version = os_version
-                existing.client_version = client_version
+                if client_version is not None:
+                    existing.client_version = client_version
                 existing.ip_address = ip_address
                 existing.last_heartbeat_unix = last_heartbeat_unix or now_unix
                 existing.is_online = is_online
@@ -1811,11 +1828,11 @@ class AsyncPostgresClient:
                     user_id=user_id,
                     device_id=device_id,
                     device_type=device_type,
-                    model=model,
+                    model=model or "unknown",
                     hardware_id=hardware_id,
                     os_platform=os_platform,
                     os_version=os_version,
-                    client_version=client_version,
+                    client_version=client_version or "",
                     ip_address=ip_address,
                     last_heartbeat_unix=last_heartbeat_unix or now_unix,
                     is_online=is_online,
@@ -1890,13 +1907,14 @@ class AsyncPostgresClient:
 
     async def mark_device_online(self, device_id: str) -> None:
         """Mark a device as online (used by WS registry)."""
+        import time as _time
         async with self.get_session() as db:
             stmt = select(ConnectedDevice).where(ConnectedDevice.device_id == device_id)
             result = await db.execute(stmt)
             device = result.scalars().first()
             if device:
                 device.is_online = True
-                device.last_heartbeat_unix = int(time.time())
+                device.last_heartbeat_unix = int(_time.time())
                 db.add(device)
                 await db.commit()
 
@@ -2086,12 +2104,38 @@ class AsyncPostgresClient:
     # ---------------------------------------------------------------
 
     async def create_agent_job(self, job: "AgentJob") -> "AgentJob":
-        """Persist a new AgentJob (status defaults to 'queued')."""
+        """Persist once per operation, including races between workers.
+
+        Conflict returns the original job, even if it is terminal. Never update
+        its instructions/status or clear notified_at to execute/deliver it twice.
+        """
+        if job.operation_id is not None:
+            from sqlalchemy.dialects.postgresql import insert
+
+            async with self.get_session() as db:
+                values = {c.name: getattr(job, c.key) for c in AgentJob.__table__.columns}
+                await db.execute(
+                    insert(AgentJob).values(**values)
+                    .on_conflict_do_nothing(index_elements=[AgentJob.operation_id])
+                )
+                stored = (await db.execute(select(AgentJob).where(
+                    AgentJob.operation_id == job.operation_id
+                ))).scalar_one()
+                if stored.user_id != job.user_id or stored.session_id != job.session_id:
+                    raise ValueError("operation owner mismatch")
+                await db.commit()
+                return stored
         async with self.get_session() as db:
             db.add(job)
             await db.commit()
             await db.refresh(job)
         return job
+
+    async def get_agent_job_by_operation(self, operation_id: UUID) -> "AgentJob | None":
+        async with self.get_session() as db:
+            return (await db.execute(select(AgentJob).where(
+                AgentJob.operation_id == operation_id
+            ))).scalar_one_or_none()
 
     async def get_agent_job(self, job_id: UUID) -> "AgentJob | None":
         async with self.get_session() as db:
@@ -2172,7 +2216,7 @@ class AsyncPostgresClient:
             # (docs/claude-code-delegation-plan.md §6).
             orphans = []
             for job in running:
-                if job.kind in REATTACHABLE_JOB_KINDS:
+                if job_reatavel(job):
                     job.status = "queued"
                     db.add(job)
                 else:
@@ -2212,6 +2256,7 @@ class AsyncPostgresClient:
         *,
         statuses: list[str] | None = None,
         limit: int = 20,
+        kind: str | None = None,
     ) -> list["AgentJob"]:
         async with self.get_session() as db:
             stmt = select(AgentJob)
@@ -2219,6 +2264,8 @@ class AsyncPostgresClient:
                 stmt = stmt.where(AgentJob.user_id == user_id)
             if statuses:
                 stmt = stmt.where(AgentJob.status.in_(statuses))
+            if kind:
+                stmt = stmt.where(AgentJob.kind == kind)
             stmt = stmt.order_by(AgentJob.created_at.desc()).limit(limit)
             return list((await db.execute(stmt)).scalars().all())
 
@@ -2259,10 +2306,10 @@ class AsyncPostgresClient:
         enabled_only: bool = False,
         limit: int = 200,
     ) -> list["ScheduledTask"]:
-        from db.models.scheduled_task import ScheduledTask
+        from db.models.scheduled_task import CREW_ROUTINE_ACTION, ScheduledTask
 
         async with self.get_session() as db:
-            stmt = select(ScheduledTask)
+            stmt = select(ScheduledTask).where(ScheduledTask.action_kind != CREW_ROUTINE_ACTION)
             if user_id is not None:
                 stmt = stmt.where(ScheduledTask.user_id == user_id)
             if enabled_only:
@@ -2311,7 +2358,7 @@ class AsyncPostgresClient:
         """
         from datetime import datetime, timedelta
 
-        from db.models.scheduled_task import ScheduledTask
+        from db.models.scheduled_task import CREW_ROUTINE_ACTION, ScheduledTask
 
         if limit <= 0:
             return []
@@ -2322,7 +2369,7 @@ class AsyncPostgresClient:
 
         async with self.get_session() as db:
             stmt = (
-                select(ScheduledTask.id, ScheduledTask.next_run_at)
+                select(ScheduledTask.id, ScheduledTask.next_run_at, ScheduledTask.action_kind)
                 .where(ScheduledTask.enabled.is_(True))
                 .where(ScheduledTask.next_run_at.is_not(None))
                 .where(ScheduledTask.next_run_at <= now)
@@ -2332,8 +2379,14 @@ class AsyncPostgresClient:
             candidates = list((await db.execute(stmt)).all())
 
         claimed: list["ScheduledTask"] = []
-        for task_id, due_at in candidates:
+        for task_id, due_at, action_kind in candidates:
             async with self.get_session() as db:
+                # A rotina avança o relógio na mesma transação que insere seu job.
+                if action_kind == CREW_ROUTINE_ACTION:
+                    task = await db.get(ScheduledTask, task_id)
+                    if task is not None and task.next_run_at == due_at and task.enabled:
+                        claimed.append(task)
+                    continue
                 upd = (
                     update(ScheduledTask)
                     .where(ScheduledTask.id == task_id)
@@ -2372,7 +2425,7 @@ class AsyncPostgresClient:
         return [j for j in rows if str((j.extra_metadata or {}).get("scheduled_task_id")) == alvo][:limit]
 
     # ---------------------------------------------------------------
-    # ResearchTask CRUD (deep_research — docs/web-search-deep-research-plan.md)
+    # ResearchTask CRUD (web_pesquisa — docs/pesquisa-web-implementacao-plan.md)
     # ---------------------------------------------------------------
 
     async def create_research_task(self, task: "ResearchTask") -> "ResearchTask":

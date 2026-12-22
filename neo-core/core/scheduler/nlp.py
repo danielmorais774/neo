@@ -87,6 +87,33 @@ def _hora(texto: str) -> tuple[int, int] | None:
     return None
 
 
+#: Pedido com hora FUTURA, numa frase inteira (não só no campo "quando"). Usado para
+#: barrar o "Agendado!" sem `schedule_create` (sessão edde6ca3, 25/11: "Hoje às 23h liga o
+#: ar" → o cérebro respondeu "Agendado" e mandou o HANDOFF que ligou o ar na hora).
+_HORA_FUTURA_RE = re.compile(
+    r"\b(?:as|ate)\s+\d{1,2}\s*(?:h\b|hs\b|:\d{2}\b|horas?\b)"
+    r"|\bamanha\b|\bdaqui (?:a|uns?|umas?)\b|\bmais tarde\b|\bhoje a noite\b"
+    r"|\ba cada\b|\bde \d+ em \d+\b"
+    r"|\b(?:todo|toda|todos|todas) (?:dia|manha|noite|tarde|semana|mes|segunda|terca|quarta"
+    r"|quinta|sexta|sabado|domingo)s?\b"
+)
+_PASSADO_RE = re.compile(r"\b(?:ontem|anteontem|semana passada|mes passado)\b")
+
+
+def pede_hora_futura(frase: str) -> str | None:
+    """O trecho da frase que marca hora futura ("as 23h", "amanha", "a cada"), ou ``None``.
+
+    Menção ao passado ("ontem às 23h desligou, liga ele") não conta.
+    """
+    texto = _norm(frase)
+    achado = _HORA_FUTURA_RE.search(texto)
+    if achado is None:
+        return None
+    if _PASSADO_RE.search(texto) and not re.search(r"\bamanha\b|\bdaqui\b", texto):
+        return None
+    return achado.group(0)
+
+
 def _quantidade(texto: str) -> tuple[int, str] | None:
     """"a cada 15 minutos" / "de 2 em 2 horas" / "a cada meia hora"."""
     match = re.search(

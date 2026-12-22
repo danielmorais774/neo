@@ -10,6 +10,18 @@
 # Padrões, faixas válidas e validação: neo-core/shared/ajustes.py.
 
 
+[visao_de_arquivos]
+# Número de imagens processadas por chamada de file_olhar.
+imagens_por_chamada = 4
+# Protege o core de arquivos e imagens grandes demais para decodificar.
+origem_max_bytes = 26214400
+origem_max_pixels = 25000000
+# Imagens acima deste tamanho são reduzidas antes do envio ao modelo de visão.
+envio_max_bytes = 4194304
+jpeg_lado_max = 2000
+jpeg_qualidade = 88
+
+
 [teto_adaptativo]
 # Como o teto de saída aprende quanto cada modelo raciocina antes de responder.
 # É o cálculo do timeout do TCP: teto = média + desvios × desvio + reserva.
@@ -152,6 +164,40 @@ largura_max_px = 1280
 # Teto do raciocínio do modelo de visão em cada conferência (tokens).
 teto_raciocinio = 200
 
+[navegador.servidor]
+# O agente do navegador do SERVIDOR (container neo-browser-agent).
+
+# Teto de cada chamada ao modelo, em tokens: raciocínio + a ação em JSON. Com o
+# padrão antigo (4096) o GLM 5.3 gastava tudo pensando e a ação saía cortada.
+saida_max_tokens = 8192
+# Teto só do raciocínio, dentro do total. 0 = sem teto.
+raciocinio_max_tokens = 2000
+# O diário ao vivo (painel de tarefas): de quanto em quanto tempo busca os
+# passos novos, em segundos, e quantos diários ficam no disco.
+diario_intervalo_s = 4.0
+diarios_mantidos = 20
+# Quando o agente para sem concluir, quanto do que ele já tinha gravado vai
+# para o resumo da tarefa (caracteres).
+coletado_max_chars = 3000
+# Quantas tarefas de navegador recentes contam para saber se o nome de sessão
+# que o cérebro escreveu já existe ou é o id de uma tarefa. Nome que não é
+# nenhum dos dois roda na sessão persistente (sessão 5f497ad4).
+sessoes_lidas = 100
+# Plano A: off conserva o fluxo; medir espera e registra; ligado também recusa
+# encerramento sobre página que mudou. Ativar medir após contrato no container.
+espera_modo = "ligado"
+assentar_max_s = 8.0
+assentar_estavel_s = 1.5
+done_idade_min_s = 12.0
+done_recusas_max = 2
+reserva_final_s = 30.0
+# Seleção do padrão depois do A/B de rota (sem troca de modelo automática).
+exigir_saida_estruturada = false
+# Recuperação do fechamento reprovado, só em consultas explicitamente somente
+# leitura. Mantém perfil, histórico, prazo e teto de passos originais.
+conclusao_modo = "ligado"
+conclusao_recusas_max = 2
+
 [trabalho]
 # O Neo nas sessões do Claude Code que você usa no Mac (VSCode ou terminal):
 # ele lista, escolhe a do assunto e entrega o pedido. Ver
@@ -180,6 +226,9 @@ retorno_timeout_min = 30
 retorno_resposta_max = 6000
 # Mac fora do ar enquanto acompanha: desiste depois destes minutos.
 fora_do_ar_min = 10
+# agente_resposta: até quantos caracteres da última resposta final de uma conversa
+# do Claude Code ou do Codex vão ao cérebro (p99 medido: 6,5 mil; máximo: 21 mil).
+resposta_final_max = 12000
 
 
 [cerebro]
@@ -191,12 +240,66 @@ temperatura = 0.9
 # escreve código, comando e argumento de tool, e variação é erro. A resposta
 # final de um turno que usou tool também sai com esta.
 temperatura_com_ferramentas = 0.3
+# Quantas vezes um turno olha uma tarefa que ainda está rodando (status ou
+# diário) antes de ser mandado encerrar. O resultado chega sozinho no chat.
+leituras_de_tarefa_viva = 2
 # Rodadas SEGUIDAS só com chamada repetida (mesma tool, mesmos argumentos) antes
-# de a próxima rodada ir sem tools, pedindo a resposta com o que já tem.
+# de a próxima rodada ir sem tools, pedindo a resposta com o que já tem. Vale
+# também para o agente do SERVER_TOOL e das skills ([agente]).
 repeticoes_seguidas_max = 3
+# Quando a busca se esgota (as rodadas acima), quantas vezes por turno o Neo
+# tenta outra fonte da mesma família ainda não consultada (ex.: histórico de
+# conversas → Zion → PKS) antes de encerrar. 0 = encerra como antes.
+trocas_de_fonte_max = 2
 # Quanto do resultado anterior volta no aviso de chamada repetida, em
 # caracteres (a chamada repetida leva a metade disto).
 repeticao_trecho_max = 800
+# Leituras do MESMO lote de chamadas que rodam juntas (busca rápida, F2): três
+# web_fetch mandados juntos levam o tempo do mais lento, não a soma. 1 = em fila.
+# web_search também respeita [pesquisa] buscas_em_paralelo. Tool com classe de
+# atuação (core/authority/risk.py) fica em fila mesmo listada.
+paralelo_max = 4
+# As 4 últimas vieram do corpus de 30 dias (leituras puras que mais aparecem em
+# lote com outras chamadas).
+paralelo_tools = [
+    "web_search", "web_fetch", "get_weather", "search_pks", "conversation_recall",
+    "get_user_location", "neo_dado_oficial", "wm_read", "output_query", "zion_search",
+]
+# Busca sem fonte nova (busca rápida, F5): conta como rodada sem ganho a busca em
+# que pelo menos esta fração dos SITES já apareceu no turno e que traz menos de
+# repeticao_novos_min sites novos. O resultado ainda chega ao modelo, com um aviso.
+repeticao_sobreposicao = 0.6
+repeticao_novos_min = 2
+# Teto de rodadas com leitura da web (busca ou página) quando o pedido é uma
+# pergunta: depois dele a próxima rodada vai sem tools, pedindo a resposta com o
+# que foi lido e o que faltou. Conta rodada, não chamada. 0 = sem teto.
+# Régua de 10/12 (gpt-6-luna, 2 voltas): sem o teto, P7 e P11 voltaram a 12–18
+# rodadas e 50–67 s; com 4, ficaram em 4–6 rodadas. Os controles C3 e C4 (que o
+# classificador também marca como pergunta) não acharam a resposta com nem sem teto.
+pergunta_rodadas_web_max = 4
+# Parada por suficiência (busca rápida F4): depois da rodada que trouxe leitura nova
+# num pedido que é pergunta, um juiz pequeno diz se as fontes lidas já respondem e
+# cita o trecho; o código confere o trecho, letra por letra, na fonte citada.
+# "desligado" | "sombra" (só anota no diário onde pararia; o juiz roda junto da
+# rodada seguinte, sem atrasar o turno) | "ligado" (a rodada seguinte vai sem tools).
+suficiencia = "sombra"
+# Provedor e modelo do juiz. Vazios = os do classificador de intenção.
+suficiencia_provedor = ""
+suficiencia_modelo = ""
+# Prazo do juiz, em ms. Estourou = o turno segue como se ele não existisse.
+suficiencia_prazo_ms = 2500
+# Texto das fontes que vai ao juiz (a rodada mais recente tem a vez) e o corte por
+# fonte (o começo e os parágrafos com os termos da pergunta), em caracteres.
+suficiencia_evidencia_chars = 8000
+suficiencia_fonte_chars = 2500
+# Trecho citado mais curto do que isto não confere nada.
+suficiencia_trecho_min_chars = 6
+# Conferência das datas, em dias: o juiz diz o tempo da parte da pergunta que cada
+# evidência responde e a data dela; o código recusa a do "último" mais velha que isto
+# e a do "próximo" que já passou. Na régua de 10/12 o juiz aceitou um top 10 de julho
+# para "o último fim de semana" e uma reunião de 9/12 como "a próxima" no dia 10.
+suficiencia_recente_dias = 14
+suficiencia_saida_tokens = 800
 # Imagem do sandbox que a resposta mostra ([[IMAGE:/workspace/…]]) sem ter sido
 # publicada com file_save: quantas o servidor publica sozinho por resposta, para
 # o chat conseguir desenhar (o Mac não enxerga o /workspace). 0 = desligado.
@@ -205,6 +308,15 @@ imagens_publicadas_max = 6
 # sozinho num passo de continuação (uma vez por pedido), em vez de acabar
 # oferecendo o trabalho ("me dá um 'vai' e eu gero").
 continuar_no_teto = true
+# Comando recusado no card: por quantos turnos do usuário a continuação automática
+# (bloco continuar, teto, verificador de promessa, then de job) fica travada, a contar
+# da recusa. Aprovar um comando depois dela solta a trava; o comando que ele mesmo
+# pedir passa pelo card, como sempre. 0 = sem trava (progresso-na-retomada, F2).
+recusa_trava_turnos = 1
+# Depois de um comando recusado no card, por quantos turnos do usuário o atalho do
+# classificador não despacha run_command: o turno vai ao cérebro, que vê a recusa e
+# só devolve o card se ele pediu. Aprovar um comando solta. 0 = desligado (F2).
+recusa_atalho_turnos = 3
 # Planilha publicada com file_save passa pela conferência de contas: tabela de
 # itens (quantidade × unitário = total) e o TOTAL contra o valor pago. Se não
 # fecha, o aviso volta colado ao resultado do file_save.
@@ -215,6 +327,70 @@ conferir_planilhas = true
 # tinha lido e chamava de novo. 0 passos = desligado.
 retomada_servidor_passos = 8
 retomada_servidor_chars = 4000
+# Registro do turno anterior que o próximo turno recebe: todos os passos, inclusive
+# as idas ao Mac (busca, comando, arquivo) e o que o servidor leu antes delas.
+# Passos: os N mais recentes (os anteriores viram uma contagem). Chars: teto da
+# nota inteira. Passo do Mac: quanto da saída de cada um.
+nota_turno_passos = 8
+nota_turno_chars = 1600
+nota_passo_mac_chars = 500
+# Seguimento da rota de comando do classificador: caracteres da saída de cada
+# passo anterior que vão ao verificador do próximo passo e à resposta final.
+seguimento_passo_chars = 4000
+# Leituras de estado vivo: a chamada idêntica de antes de uma ida ao Mac roda de novo
+# na volta. As outras leituras do pedido valem na retomada até um wm_write da mesma
+# nota ou um arquivo que chegou do Mac invalidá-las (progresso-na-retomada, F1).
+retomada_releitura_livre = [
+  "job_status", "job_list", "job_logs", "claude_sessoes", "chamado_listar",
+  "agente_sessoes", "agente_resposta", "browser_screenshot", "list_connected_devices", "get_user_location", "get_weather",
+]
+# O resultado da gravação no Mac (saved, conflict) entra no transcript do turno. Sem
+# isso a retomada não sabia que o arquivo já tinha sido entregue e o modelo buscava ou
+# regravava (sessão 6d398b86: 8 gravações do mesmo arquivo). false = como antes.
+passos_da_entrega = true
+# Antes de gravar no Mac, o servidor confere o que ESTE turno já gravou: mesmo conteúdo
+# (file_id ou sha256 do catálogo) no mesmo caminho = não despacha. Só vale dentro do turno.
+guarda_por_sha = true
+# Freio depois da entrega: tentativas de gravar no Mac SEM arquivo novo (repetida, já
+# entregue, em conflito) que o turno aceita depois da última entrega nova. Passou, o
+# código encerra. Arquivo de conteúdo diferente zera a conta. 0 = sem freio.
+rodadas_sem_entrega_nova = 2
+# Quando o freio encerra, uma última chamada do modelo, sem ferramentas e só com os
+# recibos, escreve a resposta; o texto fixo é a reserva. Só roda no freio.
+ultima_rodada_da_entrega = true
+ultima_rodada_prazo_s = 20
+ultima_rodada_tokens = 800
+# file_save de bytes idênticos a um arquivo da conversa (mesmo dono, nome e sha256)
+# devolve o file_id que já existia, em vez de criar outra "versão". false = como antes.
+file_save_reaproveita_igual = true
+# O pedido cita uma pasta pelo nome (área de trabalho, Downloads, pasta Documentos) e o
+# destino da gravação ficou fora dela: não grava; o cérebro recebe o fato e o destino
+# sugerido (desktop/<subpasta>). Se ele insistir no mesmo destino, grava.
+destino_na_pasta_citada = true
+# A resposta final de um turno com arquivos gravados no Mac cita cada um; o que faltar
+# o código acrescenta numa linha, com a pasta.
+resposta_cita_as_entregas = true
+# Tetos das idas à máquina do usuário num pedido: total, gravações e leituras.
+atuacao_max_idas = 16
+atuacao_max_gravacoes = 8
+atuacao_max_leituras = 12
+# Nota "O que você já fez neste turno" da auto-continuação: teto de cada valor
+# (comando, saída, caminho) e da nota inteira, em caracteres. Falha e arquivo
+# entregue ficam sempre; das ações que deram certo, saem as mais antigas. Na sessão
+# filha 1949fccc (28/11) a nota tinha 35 mil e foi repetida em 25 rodadas.
+nota_de_trabalho_valor_max = 200
+nota_de_trabalho_max = 6000
+
+
+[agente]
+# O laço de ferramentas do agente do SERVER_TOOL, das skills e dos pipelines
+# (WhatsApp, casa). A repetição usa os números do [cerebro]: chamada idêntica não
+# roda de novo, e N rodadas só repetindo fecham sem tools.
+# Laço acusado pelo detector: "continuar" põe o aviso na conversa do turno, com o
+# que já foi apurado, e a 2ª vez (ou o teto de chamadas) fecha numa rodada sem
+# tools. "recomecar" é o comportamento antigo (recomeça do zero), só para voltar
+# atrás (docs/alcance-e-memoria-do-agente-plan.md, C1).
+recuperacao_de_laco = "continuar"
 
 
 [roteador]
@@ -257,6 +433,296 @@ tabelas_max = 4000
 # (em português continua vindo site brasileiro). "pt-BR" restringia a páginas
 # em português e busca técnica em inglês voltava lixo ou nada.
 idioma_busca = "all"
+# Segundos que um backend de busca (SearXNG, ddgs) vai para o fim da fila
+# numa categoria depois de falhar nela. Ele continua sendo tentado por
+# último quando os outros falham. 0 = nunca reordena.
+busca_degradado_s = 300
+# Ordem dos backends nas buscas de notícia (as outras categorias seguem
+# WEB_SEARCH_BACKENDS do .env). "bing_noticias" é o RSS do Bing News: em
+# 01/12, da VPS, 6/6 consultas com 12 itens datados, contra 1/4 do SearXNG.
+ordem_noticias = ["bing_noticias", "searxng", "ddgs"]
+# Motores que o ddgs (fallback da busca) usa. Sem o Yahoo: do IP da VPS ele
+# devolve pornografia para "IPCA 2025 tabela oficial IBGE" (E2E 50a4ec3b, 01/12),
+# e o modo "auto" do ddgs caía nele quando a cota do Google CSE acabava.
+ddgs_motores = ["bing", "yandex", "duckduckgo", "brave", "google", "mojeek", "wikipedia"]
+ddgs_motores_noticias = ["bing", "duckduckgo"]
+# Resultado sem NENHUM termo da consulta sai da lista (busca geral e ciência;
+# notícia de "hoje" não repete as palavras da busca e fica de fora do filtro). Se
+# tudo sair, tenta o próximo backend. Medido em 944 buscas reais de 21 dias: só 2
+# consultas zerariam, as duas com lixo. false = como antes.
+filtro_pertinencia = true
+# Busca rápida F3: o web_search aceita até N variações de consulta numa chamada
+# (`consultas`), que rodam juntas e voltam numa lista só, fundida por URL.
+busca_consultas_max = 3
+# Páginas que o web_search já lê (as primeiras da lista) nas buscas geral e de
+# notícia; nas outras categorias o padrão é 0. 0 = não lê.
+busca_le_paginas = 2
+# Texto por página lida (caracteres). O resultado inteiro fica abaixo de
+# [tool_output] inline_max_chars, senão o Neo receberia só uma prévia.
+busca_leitura_chars = 2500
+# Prazo das leituras depois que a busca respondeu (s). A que não chegou volta
+# marcada e continua lendo: um web_fetch nela espera essa leitura. Medido em 10/12
+# (57 web_fetch): p50 1,3 s, p90 4,1 s.
+busca_leitura_prazo_s = 4
+# O Python do sandbox (requests, urllib, httpx) sai com o mesmo perfil de
+# User-Agent do web_fetch: identificado no Wikimedia, navegador no resto. O UA
+# padrão "python-requests/2.x" leva 403 do Wikimedia; no caso 89ff536d o Neo
+# desistiu da bandeira e desenhou um brasão inventado. false = UA da biblioteca.
+sandbox_ua = true
+# Palavras que pedem TEXTO de música: com category music/videos a busca vira
+# general (music devolvia só vídeo do YouTube para "letra de Always", caso 61fe8479).
+texto_musical = ["letra", "letras", "lyrics", "cifra", "cifras", "tablatura", "chords", "acordes"]
+# Pasta do sitecustomize.py dentro do sandbox (neo-core/skills montado em /skills).
+sandbox_pythonpath = "/skills/_sandbox"
+# Ordem nas categorias de mídia do web_search (F9). O ddgs não tem música.
+ordem_imagens = ["searxng", "ddgs"]
+ordem_videos = ["searxng", "ddgs"]
+ordem_musica = ["searxng"]
+# Resultados de mídia por busca com o formato conferido (Range de poucos bytes:
+# Content-Type e magic bytes). Link "mp3" que serve HTML é recusado; página
+# (YouTube, SoundCloud) e o que não deu para conferir saem "não conferido".
+# 0 = não confere nada.
+formato_confere_max = 6
+# Resultados de mídia pedidos ao motor antes de conferir e cortar no pedido: o
+# SearXNG põe o arquivo (Wikimedia Commons) atrás de YouTube e SoundCloud, e o
+# corte em 5 jogava fora justo o que dá para baixar.
+midia_coleta = 20
+# Conferências de formato por host em cada busca: rajada no upload.wikimedia.org
+# leva 429. O que passar do limite sai "não conferido (arquivo; ...)".
+formato_por_host = 2
+formato_prazo_s = 6.0
+formato_bytes = 512
+# Quando o extrator de texto acha pouco (página que monta o texto por
+# JavaScript) ou bem menos do que a própria página declara, ler o corpo da
+# matéria do JSON que vem na página (articleBody, __NEXT_DATA__). O JOTA dava 38
+# palavras e passou a dar 1.129. false = como era antes.
+extrator_estruturado = true
+# Corpo desse JSON com menos palavras que isto é só o lead: fica de fora.
+estruturado_min_palavras = 150
+
+[clima]
+# Previsão no get_weather (docs/busca-rapida-paralela-e-suficiencia-plan.md, F1).
+# Sem ela, "vai chover mais tarde?" ia para a web: 8 rodadas e 78 s na
+# session-b8a91f73. Vem na mesma requisição à Open-Meteo do tempo de agora.
+
+# Horas de previsão por hora a partir da hora atual. 0 = sem previsão por hora.
+previsao_horas = 24
+# Dias de previsão diária, contando hoje (7 cobre "e no sábado?"). 0 = sem.
+previsao_dias = 7
+# Horas de cada bloco da previsão por hora: o modelo não precisa da série inteira.
+bloco_horas = 3
+# Chance de chuva (%) a partir da qual a hora entra em resto_de_hoje.horas_com_chance_alta.
+chance_alta = 50
+
+[pesquisa]
+# Pesquisa na web com o GPT Researcher sobre a busca do Neo
+# (docs/pesquisa-web-implementacao-plan.md).
+
+# Liga as rotas internas /internal/pesquisa (retriever) e /internal/llm (proxy
+# de LLM) usadas pelo contêiner neo-research. Desligadas, respondem 404.
+internos = true
+# Fontes diferentes que o retriever entrega a uma pesquisa, somando todas as
+# subconsultas. Atingido o teto, devolve lista vazia.
+fontes_max = 8
+# Caracteres de cada fonte entregue ao GPT Researcher.
+leitura_max_chars = 12000
+# Fontes lidas por subconsulta quando o pedido não diz quantas.
+resultados_por_subconsulta = 3
+# Tokens (entrada + saída) que o proxy de LLM aceita por pesquisa. Passou,
+# responde 429 e a pesquisa para: é o teto de custo.
+tokens_max_por_pesquisa = 200000
+# Teto do max_tokens na retentativa de resposta vazia (DeepSeek que gasta o
+# orçamento raciocinando e volta sem conteúdo).
+retentativa_max_tokens = 8000
+# Piso do max_tokens dessa retentativa: dobrar um pedido curto (200 → 400)
+# não basta quando o raciocínio come o teto.
+retentativa_min_tokens = 4000
+
+# Itens que se ACHAM com web_search + web_fetch, não se pesquisam: tema da
+# web_pesquisa que COMEÇA por um destes é recusado na hora (caso 9dbdc459, a
+# "pesquisa da letra" que abriu um job de 88 s).
+item_pontual = ["letra", "cifra", "tablatura", "link", "url", "vídeo", "video", "mp3", "imagem", "foto", "ícone", "icone", "logo", "logotipo", "brasão", "brasao"]
+
+# ── F4: tool web_pesquisa e o job ──
+servico_url = "http://neo-research:8090"
+# Tamanho de cada profundidade, na régua de um agente de pesquisa de big tech:
+# curta = resposta de busca com fontes; completa = modo "pesquisa"; profunda =
+# relatório de Deep Research. Prazo contado de quando o serviço aceita; passou:
+# DELETE no serviço e desfecho timeout, sem entrega tardia.
+prazo_curta_s = 240
+prazo_completa_s = 900
+prazo_profunda_s = 2400
+# Teto de palavras do relatório.
+palavras_curta = 700
+palavras_completa = 1800
+palavras_profunda = 5000
+# Subconsultas que o GPT Researcher planeja.
+subconsultas_curta = 4
+subconsultas_completa = 7
+subconsultas_profunda = 12
+# Teto de fontes da pesquisa (fontes por subconsulta = teto ÷ subconsultas).
+fontes_curta = 15
+fontes_completa = 30
+fontes_profunda = 60
+# Caracteres de cada fonte entregues ao GPT Researcher, escolhidos pela
+# relevância à subconsulta (não o começo da página, que na documentação
+# oficial é o menu e a introdução).
+leitura_curta = 12000
+leitura_completa = 25000
+leitura_profunda = 40000
+# Página com menos palavras que isto em texto corrido é só navegação e não vira fonte.
+leitura_min_palavras = 120
+# Teto de tokens (entrada + saída) no proxy por profundidade.
+tokens_curta = 300000
+tokens_completa = 800000
+tokens_profunda = 2000000
+# fontes=oficiais: somado a cada nome do tema para descobrir o site oficial dele
+# ("kafka official documentation" → kafka.apache.org), uma vez por pesquisa.
+oficiais_consulta_extra = "official documentation"
+# Termo da busca site: quando a subconsulta não traz termo técnico.
+oficiais_termo_padrao = "features"
+# Nomes do tema cujo site oficial é procurado (até 3 consultas cada, 1 vez por pesquisa).
+oficiais_nomes_max = 4
+# Sites oficiais em que cada subconsulta busca (site:host, 1 busca cada).
+oficiais_sites_max = 3
+# Buscas ao mesmo tempo dentro de uma pesquisa (o SDK dispara as subconsultas
+# juntas; ~24 buscas em segundos derrubaram o ddgs no E2E a6fbe5df).
+buscas_em_paralelo = 3
+# Novas tentativas de uma busca em que nenhum backend respondeu, e a espera antes.
+buscas_retentativas = 1
+buscas_retentativa_s = 3.0
+# Sem exigência de fonte: preferir o site do assunto e as fontes de referência,
+# com 1 busca site: a mais por subconsulta quando o tema tem site oficial.
+preferencia_padrao = true
+preferencia_nomes_max = 3
+# Tema sem site oficial: busca na API da Wikipédia (artigo do tema e da subconsulta).
+referencia_busca_extra = true
+referencia_wiki = "pt"
+# Tempo de uma subconsulta (busca + leitura), abaixo dos 90 s do plugin do neo-research.
+subconsulta_prazo_s = 80.0
+# F6 — notícias: o código acha, data e filtra; o redator só escolhe e resume.
+noticias_itens_max = 5
+noticias_por_fonte = 6
+noticias_fontes_max = 40
+noticias_leituras_max = 12
+noticias_coleta_paralela = 6
+noticias_trecho_chars = 1500
+noticias_redacao_tokens = 1500
+noticias_redacao_prazo_s = 120.0
+# Espera máxima na fila do serviço (429 = outra pesquisa rodando).
+espera_vez_max_s = 600
+# Intervalo entre as consultas do runner ao estado da pesquisa.
+consulta_intervalo_s = 3.0
+# Serviço sem responder por mais que isto (contêiner caído) vira failed.
+servico_fora_max_s = 90
+# Relatório até este número de palavras visíveis (sem os endereços dos links)
+# vai inteiro no chat; acima, até o último parágrafo que cabe + aba Pesquisas.
+entrega_integral_max_palavras = 6000
+# Conferência na entrega: relatório com menos palavras de corpo (sem títulos,
+# links e lacunas) sai como "parcial".
+conferencia_corpo_min_palavras = 80
+# P2.c5: tema sem site oficial e com referência (Wikipédia etc.) entre os candidatos
+# da subconsulta: só se lê a referência e a página sobre o tema inteiro.
+referencia_estrita = true
+# Sites de lição pronta, slide de aluno e cursinho: o resultado de um destes hosts
+# não é lido, nem para completar a cota. Casa por sufixo.
+ruido_hosts = ["brainly.com.br", "brainly.com", "gauthmath.com", "pickscribe.com", "prezi.com", "slideshare.net", "pt.slideshare.net", "passeidireto.com", "studocu.com", "scribd.com", "coursehero.com", "chegg.com", "quizlet.com", "teachy.com.br", "escreva.ai", "blogdoenem.com.br", "blogdoead.com.br", "querobolsa.com.br", "bolsamais.com.br", "descomplica.com.br", "preparaenem.com", "vestibulandoweb.com.br", "educamaisbrasil.com.br", "toexceed.com.br"]
+# Se o tema ou o pedido cita um destes termos, o filtro de ruído não age.
+ruido_liberado_por = ["enem", "vestibular", "cursinho", "brainly", "prezi", "slideshare"]
+
+[pesquisa.conectores]
+# F10 — conectores especializados. Cada um só liga depois do aceite dele.
+# neo_imagem_licenciada: imagens com licença aberta, no Openverse, com licença,
+# autor e atribuição prontos e o arquivo conferido como imagem.
+openverse = true
+# neo_dado_oficial: IPCA, INPC, IGP-M, Selic e o câmbio PTAX (dólar, euro, libra, iene
+# e as outras moedas da PTAX) nas APIs do BCB (SGS) e do
+# IBGE (SIDRA), com período, valor, unidade e fonte; as duas fontes são comparadas.
+dados_oficiais = true
+# Prazo de cada chamada às APIs, em segundos.
+prazo_s = 15.0
+# Imagens devolvidas quando o pedido não diz quantas.
+openverse_itens = 5
+# Arquivos cujo começo é lido para provar que o link é imagem; o resto sai "não conferido".
+openverse_conferir_max = 8
+# Prazo de ler o começo de UM arquivo de imagem, em segundos.
+conferir_prazo_s = 6.0
+# Valores de uma série numa resposta (intervalo maior devolve os mais recentes).
+dados_pontos_max = 24
+# neo_codigo_trecho e neo_codigo_versoes: repositório oficial pelo pacote (PyPI/npm),
+# fork detectado pela API do GitHub, clone raso da versão pedida no sandbox, a
+# definição com permalink pelo SHA, e releases com estável e prévia separadas.
+codigo = true
+# Prazos, em segundos: git ls-remote (tags e branches) e o clone raso.
+codigo_refs_timeout_s = 30
+codigo_clone_timeout_s = 150
+# Repositório acima disto (tamanho do GitHub, com histórico, em MB) só é lido com
+# `caminho`: clone esparso daquela pasta (monorepo grande não desce inteiro).
+codigo_repo_grande_mb = 1500
+# Linhas de definição lidas do git grep antes de ordenar, e trechos devolvidos.
+codigo_achados_max = 400
+codigo_trechos_max = 3
+# Linhas de um trecho; bloco maior sai cortado, com o permalink para o resto.
+codigo_trecho_linhas_max = 80
+# Pasta do sandbox (relativa ao /workspace) onde ficam os clones.
+codigo_pasta = "codigo"
+# Versões listadas (releases do repositório e registro do pacote).
+codigo_versoes_max = 10
+
+[web.vias]
+# Como o Neo chega numa matéria quando o acesso direto vem cortado (paywall ou
+# página sem texto). Ele lembra, por site, a via que funcionou e tenta ela
+# primeiro da próxima vez (docs/noticias-plan.md §7).
+# Ordem das tentativas depois da via que ele lembra.
+ordem = ["direto", "jina", "wayback", "archive"]
+# Vias que ele nunca tenta sozinho. Medido da VPS em 21/11: o Wayback responde
+# 429 a toda chamada e o archive.ph não responde. Se a VPS mudar de IP, tire daqui.
+desligadas = ["wayback", "archive"]
+# Menos palavras que isto: a via falhou.
+min_palavras_falha = 80
+# Menos palavras que isto: é só o lead, não a matéria.
+min_palavras_artigo = 150
+# Extraiu menos que esta fração do tamanho que a própria página declara: cortada.
+razao_declarada = 0.8
+# Quantos caracteres do fim do texto olhar atrás de "torne-se assinante" e
+# parecidos. Só o fim: o menu de quase todo site tem "Assine".
+cauda_chars = 800
+# Falhas seguidas na via lembrada antes de ele testar todas de novo.
+reaprender_apos_falhas = 2
+# De quantos em quantos dias ele volta a tentar o acesso direto primeiro num
+# site que aprendeu outra via.
+retestar_direto_dias = 14
+# Prazo de uma leitura pelo leitor externo (r.jina.ai), em segundos.
+jina_timeout_s = 30.0
+
+[web.render]
+# Página que monta os dados por JavaScript (placar, ranking, painel): o web_fetch
+# lê de novo DEPOIS do JavaScript, pelo Chromium do neo-browser-agent, sem LLM
+# (docs/leitura-de-pagina-render-plan.md). No PortWatch (26/11) a leitura direta
+# trazia só títulos; renderizada, o líder e o ranking, em 3,5 s.
+ligado = true
+# Tempo virtual que o JavaScript tem para rodar (ms).
+espera_ms = 8000
+# Prazo do render inteiro (s).
+timeout_s = 30.0
+# Renders ao mesmo tempo (o Chromium é dividido com o browser-use).
+max_simultaneos = 2
+# Teto do DOM que volta do serviço (bytes).
+max_html_bytes = 3000000
+# Idioma que a página recebe, o mesmo do acesso direto.
+idioma = "pt-BR,pt,en"
+# Página direta sem texto nenhum: tenta o render antes de devolver o erro.
+sem_texto_sobe = true
+# Página direta com cara de casca (lugares vazios que o JS preenche): tenta o render.
+casca_sobe = true
+# Casca = a página inteira com no máximo tantos caracteres visíveis... Medido em 54
+# páginas que o Neo leu (26/11): notícias têm 5 a 18 mil; a casca do PortWatch, 2.200.
+# Só os vazios não servem (UOL tem 136, servida inteira).
+casca_max_texto = 3000
+# ... pelo menos tantos elementos com id e sem nada dentro (o PortWatch tinha 30)...
+casca_min_vazios = 12
+# ... numa página que carrega script próprio.
+casca_exige_script = true
 
 
 [faxina]
@@ -277,6 +743,9 @@ grande_horas = 24
 # arquivo ali tem original no catálogo (em 14/11, 19 de 31 não tinham: o do
 # catálogo já tinha expirado, ou nunca foi para lá). Ligar apaga a única cópia.
 anexos_horas = 0
+# Saídas grandes de comando guardadas em /workspace/.outputs saem depois deste
+# tempo (horas). 0 = desligado.
+outputs_horas = 24
 
 
 [comando_no_computador]
@@ -297,6 +766,36 @@ conferir_max_s = 30
 # Minutos que o computador pode ficar sem responder no meio da tarefa antes de
 # o Neo desistir de acompanhar.
 fora_do_ar_min = 10
+
+
+[busca_arquivos]
+# Resultados devolvidos ao cérebro quando a busca não pedir outra quantidade.
+limite_padrao = 20
+# Teto por busca. O desktop também aplica o seu teto de 100.
+limite_resultados = 100
+# Idade do último ciclo após a qual o Recoll precisa de complemento de busca.
+idade_indice_max_segundos = 1800
+
+
+[busca_visual]
+# Habilita a conferência local em clientes que anunciam o scanner.
+habilitada = true
+# Permite usar miniaturas para decidir imagens inconclusivas.
+modelo_habilitado = true
+# Prazo do Desktop e número de imagens conferidas por pedido.
+prazo_s = 15
+max_imagens = 300
+# O limiar zero deixa pontuações baixas ou ausentes para a conferência adicional.
+limiar_confirma = 0.6
+limiar_por_rotulo = { cat = 0.25, dog = 0.20, penguin = 0.60 }
+limiar_descarta = 0.0
+ocr_nivel = "rapido"
+# Teto por pedido para quantidade, dimensões e bytes já codificados.
+modelo_max_imagens = 6
+miniatura_lado_px = 512
+miniaturas_max_bytes = 600000
+modelo_paralelo = 3
+modelo_prazo_s = 20
 
 
 [grpc]
@@ -364,6 +863,94 @@ arquivo_max_mb = 25
 folga_s = 30
 
 
+[jobs]
+# Jobs em segundo plano (neo_bash_background, navegador, leitura…).
+# Job com "then" que FALHA também abre uma continuação: o Neo tenta outra rota
+# ou fecha dizendo o que faltou e faz o resto. Antes, a tarefa morria calada no
+# aviso de falha (E2E 57c8cd12, 01/12). false = só o aviso, como antes.
+continuacao_na_falha = true
+# Quantas continuações por falha por conversa nesta janela (segundos). Passada a
+# conta, a falha da rota nova fica só no aviso, sem encadear outra. Eram 1; em
+# 02/12 o Daniel passou para 2 (uma bobagem na 2ª tentativa encerrava a tarefa).
+continuacoes_falha_max = 2
+continuacao_falha_janela_s = 1800
+# Job cuja entrega JÁ fala no chat (navegador, Claude Code, lote) e tem "then": a
+# continuação só vira balão se fez trabalho, ou seja, gerou arquivo ou usou uma
+# tool fora da lista abaixo. Sem trabalho, ela só repetia a entrega com outras
+# palavras, às vezes contradizendo o desfecho conferido (9 de 9 desde 29/11,
+# fai_20261203_aj4n). A resposta fica gravada na conversa, marcada como calada.
+# false = toda continuação fala, como antes.
+# DESLIGADA em 03/12 pelo Daniel: a entrega nem sempre responde ao pedido (job
+# a91eb8a5, fai_20261203_svyk), e aí a continuação calada era a resposta boa.
+continuacao_calada_sem_trabalho = false
+# "Salva num .txt o que aparece na tela": o navegador não grava arquivo, então o código
+# grava o texto lido e entrega com o botão na mensagem do job (job 76e9ae23, 03/12).
+# false = como antes (o pedido vira download e falha, ou depende do "then").
+texto_em_arquivo = true
+# Tools que NÃO contam como trabalho: ler o que o job já trouxe e o caderno.
+continuacao_tools_sem_trabalho = [
+  "wm_read", "wm_write", "job_status", "job_list", "neo_list_files",
+  "neo_read_file", "file_list", "file_olhar", "skill_read",
+]
+
+[audio]
+# A tool neo_audio_obter: quando o Neo precisa de um áudio como ARQUIVO (mp3 de
+# um hino, uma trilha, um som), procura no Commons, no Internet Archive e no
+# SoundCloud, escolhe pela nota SEM perguntar, baixa no sandbox, converte com o
+# ffmpeg e confere a duração. Nasceu do E2E 57c8cd12 (01/12): o pedido do MP3 parou
+# numa pergunta "qual destes?" e no bloqueio do YouTube.
+
+# Fontes, na ordem. Todas respondem ao IP da VPS (medido em 01/12); o YouTube não.
+fontes = ["commons", "archive", "soundcloud"]
+# Resultados por fonte e por consulta, e consultas por pedido (a consulta + as alternativas).
+por_fonte = 6
+consultas_max = 3
+# Prazos, em segundos: cada fonte, a busca inteira e baixar + converter uma gravação.
+fonte_timeout_s = 15
+busca_timeout_s = 60
+baixar_timeout_s = 200
+# Gravações elegíveis tentadas até uma dar certo.
+tentativas = 3
+# Fração dos termos do pedido que precisa estar no título, autor ou álbum.
+cobertura_min = 0.6
+# Duração aceita quando a fonte informa, em segundos.
+duracao_min_s = 5
+duracao_max_s = 1800
+# Tamanho máximo do arquivo de origem, em MB.
+max_mb = 80
+# Pasta do /workspace onde o arquivo fica.
+pasta = "audio"
+# Pesos da nota: termos do pedido, popularidade dentro da fonte, e a fonte
+# (acervo com licença primeiro).
+peso_cobertura = 0.6
+peso_popularidade = 0.15
+peso_fonte = { commons = 0.25, archive = 0.2, soundcloud = 0.1 }
+# Fidelidade do título: fração das palavras do título que são a obra pedida ou
+# um descritor de gravação. "Tapones De Punta - Himno Nacional Argentino" (cover
+# de banda) ganhava do instrumental só pelos downloads (E2E 3f90129b).
+peso_fidelidade = 0.1
+descritores = [
+  "instrumental", "vocal", "version", "versao", "abreviado", "abridged", "short", "completo",
+  "complete", "full", "coral", "choir", "coro", "band", "banda", "orchestra", "orquesta",
+  "orquestra", "philharmonic", "filarmonica", "military", "militar", "navy", "army", "marine",
+  "official", "oficial", "audio", "recording", "gravacao", "grabacion", "anthem", "hino", "himno",
+  "hymne", "hymn", "national", "nacional", "nationale",
+]
+# Gravação histórica (ano antes de ano_historico no título, sem ano no pedido)
+# perde para a moderna: o cilindro de 1905 soa mal numa montagem.
+peso_historica = 0.1
+ano_historico = 1960
+# Todo arquivo sai com esta taxa e canais, para juntar dois deles sem misturar
+# 48 kHz com 44,1 kHz (no E2E 3f90129b o trecho do Brasil saiu fora do tom).
+taxa_hz = 44100
+canais = 2
+# Derivados: título com um destes (e o pedido sem) não concorre.
+penalidades = [
+  "remix", "cover", "karaoke", "karaokê", "slowed", "reverb", "sped up", "nightcore",
+  "8d", "funk", "paródia", "parodia", "mashup", "bass boosted", "instrumental cover",
+  "ringtone", "toque", "demo", "trap", "piano tutorial",
+]
+
 [video]
 # A tool neo_video_candidatos: antes de baixar um vídeo do YouTube pelo nome, o
 # Neo compara os resultados da busca pelos dados (título, canal, duração, views)
@@ -404,6 +991,118 @@ quadros_timeout_s = 60
 # Por quanto tempo o vídeo escolhido pode ser baixado sem comparar de novo.
 escolha_validade_s = 21600
 
+[crew]
+enabled = true
+# Em instalação com várias contas, use o login do dono do Zion.
+owner_username = ""
+worktree_root = "~/Neo/crew"
+room_skip_domains = ["global"]
+max_running_per_account = 1
+active_per_room = 2
+review_max_loops = 2
+request_timeout_min = 30
+quota_hold_pct = 85
+quota_sample_ttl_min = 15
+mac_offline_wait_h = 12
+poll_interval_s = 2.0
+event_text_max_chars = 2000
+panel_summary_timeout_s = 30
+panel_capabilities_timeout_s = 20 # prazo para o Mac conferir o perfil e anunciar skills
+bot_skill_limit = 8
+bot_skill_max_bytes = 65536
+bot_skill_catalog_page_size = 8
+bot_skill_timeout_s = 12
+bot_skill_home_queries = ["design", "documentation", "data analysis"]
+bot_skill_home_cache_s = 600
+panel_summary_max_tokens = 800
+chat_history_turns = 6
+chat_history_chars = 1200
+chat_quote_max_chars = 20000
+chat_quote_seen_chars = 300
+chat_packet_max_bytes = 80000
+chat_parallel_per_account = 2
+chat_cleanup_retry_s = 30
+bot_reserve_policy = "off"
+bot_reserve_limit = 4
+bot_instructions_max_chars = 12000
+bot_memory_limit = 12
+bot_source_limit = 8
+bot_source_catalog_limit = 100
+bot_source_slice_bytes = 1200
+bot_source_slice_lines = 30
+bot_table_sample_rows = 5
+bot_avatar_max_bytes = 4194304
+bot_avatar_max_side = 4096
+bot_avatar_render_side = 128
+bot_zion_match_limit = 3
+# Ligar após a migration de medição da Oficina.
+parity_metrics_enabled = true
+claude_task_pilot_enabled = true
+claude_task_pilot_domains = []
+delegation_enabled = false
+auto_assign_max_per_root = 8
+max_depth = 1
+
+# Etapa de planejamento da Oficina (docs/oficina-etapa-de-planejamento-plan.md §6).
+# O estado (carta, itens, revisões e aprovação por hash) fica nas tabelas crew_stage*.
+[crew_stage]
+# Papéis que a sala pede por padrão numa etapa.
+papeis_obrigatorios = ["guardiao", "proponente_a", "proponente_b", "idempotencia", "concorrencia", "desempenho", "relator"]
+# Voltas entre a consolidação (E4) e a conferência (E5) antes de a etapa ficar bloqueada.
+max_voltas = 3
+prazo_passo_min = 20
+# Tetos por item. Material obrigatório nunca é cortado em silêncio: acima disso, a escrita é recusada.
+proposta_max_chars = 12000
+replica_max_chars = 6000
+achado_max_chars = 2000
+achados_max_por_auditor = 12
+# Bytes do prompt reservados para a carta e os achados abertos.
+prompt_reserva_obrigatoria_bytes = 40000
+# Teto do pedido que vai ao Mac por papel (o Mac recusa acima de 80.000 bytes e soma o próprio preâmbulo).
+prompt_max_bytes = 76000
+# Folga do teto da resposta sobre o teto do item, para o JSON. Acima disso, a resposta é recusada, nunca cortada.
+resposta_folga_chars = 3000
+# Papéis que leem a memória do Zion no domínio da sala. Os demais rodam com a memória desligada.
+papeis_com_zion = ["arqueologo"]
+# Proposta em leitura do Planejador. A sala precisa escolher o bot coordenador.
+planner_provider = "openrouter"
+planner_model = "google/gemini-3.1-flash-lite"
+planner_timeout_s = 45
+planner_max_tokens = 6000
+planner_graph_attempts = 2
+# Tentativas de cada nó do grafo antes de pedir decisão ao dono (P4).
+planner_node_attempts = 3
+# Tentativas da gravação do plano (repositório e Zion) antes de marcar a falha.
+planner_record_attempts = 3
+# Prazo de uma tentativa para o Mac gravar e devolver os recibos do arquivo e do Zion.
+planner_record_timeout_s = 60
+# Escritas no worktree ao longo do trabalho, incluindo correções e mudanças de objetivo.
+planner_build_max_writes = 6
+# migration_targets fica vazio por padrão. Por domínio/repositório, configure name, path e dsn_env para um
+# PostgreSQL descartável em loopback, com login sem privilégios administrativos e SQL em migrations/.
+# Pasta do repositório da sala onde a gravação pedida pelo dono escreve o plano.
+plano_pasta = "docs/oficina-planos"
+# P6: validade do acordo, em horas. Vencido, nada novo é despachado até o dono renovar ("retome").
+acordo_validade_h = 72
+# Prazo de uma pendência da raiz (conta, pausa), em horas. Vencido, o ramo fecha como incompleto.
+pendencia_prazo_h = 24
+# Recuo da nova verificação de uma conta pendente (dobra até o teto). Mudança no Cofre ou "pronto" verificam na hora.
+pendencia_reverificar_s = 60
+pendencia_reverificar_max_s = 1800
+# Validade de um acesso conferido sem nova verificação, se a credencial não mudou.
+acesso_validade_s = 600
+# Validade de cada autorização derivada (despacho ou gravação), em minutos. Nunca passa da validade do acordo.
+autorizacao_prazo_min = 120
+
+[crew_workspace]
+room_resource_limit = 16
+chat_repo_limit = 4
+live_file_max_bytes = 32768
+live_page_size = 40
+live_directory_max_entries = 4000
+live_read_limit = 30
+host_timeout_s = 15
+
 [zion]
 # A consulta do Neo ao Zion, a memória de TRABALHO do Daniel: os projetos, a pasta
 # de cada um no Mac e o que os agentes (Claude Code, Codex) sabem de cada um.
@@ -420,3 +1119,1022 @@ timeout_s = 8.0
 max_chars = 6000
 # Quantos registros uma zion_search traz.
 limite_busca = 8
+
+[email_watch]
+# O vigia novo executa as ações. "shadow" mantém só o diário.
+enabled = true
+mode = "on"
+skill = "email-watch"
+# Dono dos avisos, chamados e tarefas deste vigia.
+owner_username = ""
+interval_s = 30
+window_min = 1440
+# "all": lidos e não lidos. "unread": só não lidos.
+read_scope = "all"
+max_per_sweep = 10
+decision_timeout_s = 30
+# Tentativas do modelo por e-mail antes de gravar o aviso genérico como decisão final
+# (modelo indisponível, prazo estourado ou decisão inválida). 1 = grava a primeira falha.
+decision_attempts = 4
+# Intervalo mínimo entre as tentativas do mesmo e-mail, em segundos.
+decision_retry_s = 120
+# Teto em USD por milhão de tokens, tanto na entrada quanto na saída.
+openrouter_max_price_per_million = 0.099
+# Reserva de raciocínio para modelos que não permitem desativá-lo.
+openrouter_reasoning_tokens = 256
+fallback_action = "notify"
+snippet_chars = 500
+max_tasks_per_day = 10
+# Limite do texto por e-mail na ilha.
+island_summary_chars = 230
+# Tempo mínimo do resumo de e-mail na ilha.
+island_min_hold_s = 15
+
+[suporte]
+# O chamado de suporte que chega por e-mail (docs/demo-suporte-ponta-a-ponta.md).
+# G1: o vigia da caixa, em código, sem LLM. Abre um job `chamado` por e-mail novo;
+# o corpo do e-mail não entra no job (quem lê é a triagem, G2).
+# O vigia email-watch assumiu a caixa. Esta flag controla o vigia anterior.
+habilitado = false
+# Rótulo da credencial `email` no cofre (neo-panel → Serviços → Cofre). Vazio = a
+# única caixa cadastrada; com mais de uma, o rótulo é obrigatório.
+credencial = ""
+# De quanto em quanto tempo olhar a caixa, em segundos.
+intervalo_s = 30
+# Janela de leitura em minutos: e-mail mais velho que isso nunca vira chamado.
+janela_min = 1440
+# Teto de chamados abertos por varredura.
+max_por_ciclo = 5
+# O clone do cenário no Mac, onde o coder trabalha. O Zion conhece como domínio
+# `forno-azul`; aqui fica como dado fixo (decisão em código, não no LLM).
+repo_pasta = ""
+repo_remoto = ""
+# De onde a triagem lê as regras de negócio (fonte única, sem cópia no Neo).
+repo_branch = "main"
+regras_arquivo = "REGRAS.md"
+# De onde a triagem lê as regras: "zion" (o espelho no Zion, com o Mac de reserva; não
+# depende do desktop aberto), "mac" (o arquivo em repo_pasta, pelo desktop) ou "github"
+# (o raw público). Os dois primeiros servem a repositório PRIVADO.
+regras_fonte = "zion"
+# Id do registro do Zion com o espelho do REGRAS.md (o arquivo do repositório é a fonte;
+# se ele mudar, atualize o registro: a triagem confere o sha256 e recusa o que não bate).
+regras_zion_id = ""
+# Quantas voltas revisor → coder valem antes de o chamado perguntar ao Daniel.
+max_voltas_revisao = 2
+# Prazo da triagem (a chamada ao modelo), em segundos.
+triagem_timeout_s = 120
+# G10: o vigia do merge. Token do GitHub (só leitura de PRs) no cofre, tipo `token`.
+# Visto o merge, o e-mail à equipe sai sozinho e o chat é avisado. Vazio = desligado.
+github_credencial = ""
+merge_intervalo_s = 30
+# G11: o e-mail de fechamento vai para `caixa+equipe@dominio` (cai na mesma caixa).
+equipe_alias = "equipe"
+# A cópia onde o CODER trabalha, no Mac. Separada da pasta do Daniel (repo_pasta): ele
+# troca de branch e escreve ali. Vazia, o chamado não abre a correção.
+coder_pasta = ""
+# Modelo do coder (sonnet, opus ou haiku).
+coder_modelo = "sonnet"
+
+[suporte.revisao]
+# G7 (docs/suporte-revisor-plan.md): a revisão do PR. Em ordem: o primeiro revisor
+# disponível revisa; falhou (fora do ar, cota, prazo), o próximo. Futuro: ["claude_code", "codex", "neo"].
+revisores = ["neo"]
+# Credencial `token` (Pull requests: write, só no repo do cenário) para postar a review.
+# Vazia, nada é postado e a review vira aviso no chat.
+github_credencial_review = ""
+# "comment" enquanto o coder abrir o PR com a conta do Daniel (o GitHub não deixa o autor
+# aprovar o próprio PR). Com conta de robô: "approve".
+evento_review = "comment"
+# Espera pelo CI (workflow) do commit, em segundos, antes de dar o C5 como pendente.
+espera_ci_s = 300
+# Teto do diff entregue ao revisor, em caracteres (a conferência em código vê tudo).
+teto_diff_chars = 60000
+# C4 (sandbox): sufixo dos arquivos de teste, pasta de trabalho (apagada no fim) e prazo de cada comando.
+sufixos_de_teste = [".test.ts", ".test.tsx", ".test.js", ".spec.ts", ".spec.tsx", ".spec.js"]
+pasta_de_trabalho = "/workspace/revisao"
+sandbox_timeout_s = 300
+# S3: mexer nestes arquivos é dependência nova. S4: o PR não toca nestes caminhos.
+arquivos_de_dependencia = ["package.json", "package-lock.json"]
+arquivos_proibidos = [".github/", "vercel.json", "scripts/", "package.json"]
+
+[email]
+# As caixas de e-mail do cofre e a busca nelas (core/mailbox/). O
+# email_inbox só via a INBOX dos últimos 14 dias e o Neo pediu a senha no chat.
+# A caixa que é DO NEO: a usada sem `credential` e a única que o prompt chama de "seu
+# email". As outras do cofre (a pessoal do Daniel, a do suporte) ele só LÊ quando o
+# pedido é sobre elas. Vazio = a regra de antes (a única caixa, ou pergunta qual).
+caixa_do_neo = "email-pessoal-do-neo"
+# email_buscar: mensagens por página quando o modelo não diz, e o teto.
+busca_por_pagina = 20
+busca_por_pagina_max = 50
+# Consulta original e alternativas executadas na mesma caixa.
+busca_consultas_max = 5
+# Tempo desde a primeira consulta durante o qual novas alternativas podem iniciar.
+busca_expansao_tempo_s = 25.0
+# Até quantos achados a busca data um a um (período + contagem por mês/ano).
+busca_resumo_max = 20000
+# Mensagem maior que isto (bytes) sai sem prévia; teto somado das prévias de uma página.
+busca_previa_bytes_max = 262144
+busca_previa_total_bytes = 4000000
+# Caracteres da prévia de cada mensagem na lista da busca.
+busca_previa_chars = 300
+
+[catalogo]
+# O catálogo de modelos do painel. A marca "lê imagem" de cada modelo do
+# OpenRouter é conferida com a lista pública dele ao abrir as abas Modelos e
+# Providers: modelo marcado como cego que o OpenRouter diz que lê imagem é
+# corrigido sozinho (o contrário só vira aviso no log).
+sincronizar_visao = true
+# De quanto em quanto tempo a lista do OpenRouter é relida, em horas.
+sincronizar_a_cada_h = 6.0
+# Provedores que só repassam ao modelo a 1ª mensagem de sistema (o 9router, rota cx/,
+# converte para o formato Responses e descarta as outras). Para eles, as mensagens de
+# sistema da abertura viram uma só e as do meio vão como mensagem de usuário marcada
+# como nota do sistema. Falha fai_20261205_8p2s. Lista vazia desliga.
+provedores_um_sistema = ["9router"]
+
+[liberacao]
+# O cartão de liberação depois que você aprova. Falha fai_20261121_rmr5: uma liberação de
+# 03/10, aprovada e nunca usada, cobriu um e-mail sem relação em 21/11.
+# Por quantas horas uma liberação APROVADA ainda pode ser usada; depois vence e não cobre nada.
+validade_apos_aprovar_h = 24
+# F2 (docs/arquivos-do-pedido-e-liberacoes-plan.md). O card de liberação fura janela,
+# silêncio e ausência (classe `liberacao` do portão) e leva o id da conversa.
+card_fura_silencio = true
+# Pedido pendente com o mesmo campo, conversa e alvo técnico (domínio, e-mail, número,
+# "chat") é UM pedido, qualquer que seja a redação. Sessão 6d398b86: 4 cards em 2 min.
+dedup_por_alvo = true
+# Pedido igual ao pendente reenvia o card, no máximo uma vez por este intervalo (s).
+reenvio_min_s = 30
+# Aberto o pedido, o turno para: a rodada seguinte vai sem tools, só explica a pendência.
+para_o_turno = true
+
+[noticias]
+# O resumo de notícias das fontes cadastradas (docs/noticias-plan.md).
+# Manchetes que entram de cada fonte (as mais novas).
+manchetes_por_fonte = 8
+# Do Hacker News, só o que tem pelo menos estes pontos.
+hn_pontos_min = 100
+# Quantas fontes ele lê ao mesmo tempo.
+paralelo_fontes = 4
+# Matérias lidas por inteiro em cada categoria; o resto entra só pela manchete.
+corpos_por_categoria = 6
+# Corte de cada matéria antes de ir para o resumo, em palavras.
+palavras_por_corpo = 1200
+# Tópicos no resumo de cada categoria.
+topicos_por_categoria = 6
+# Tamanho máximo do trecho falado de cada tópico, em palavras.
+falado_max_palavras_topico = 90
+# Quando você pede o resumo, um guardado mais novo que isto (em horas) é
+# entregue na hora, sem gerar outro.
+idade_max_horas = 20
+# Um resumo que já foi colado nesta conversa há menos que isto (minutos) não é
+# colado de novo — o Neo só mexe no player ou responde. 0 desliga.
+reentrega_min = 60
+# "me conta o resumo de novo" ou "fala pra mim" numa conversa nova contam como
+# pedido de notícias se houve um resumo entregue nas últimas N horas. 0 desliga.
+contexto_horas = 6.0
+# Prazo da geração inteira, em segundos.
+job_timeout_s = 900
+# Teto de tokens da resposta do resumo de uma categoria.
+llm_max_tokens = 3000
+
+[noticias.tts]
+# O áudio do resumo. Quem fala: "gemini" (TTS que só lê o texto) ou
+# "gpt-audio" (modelo de chat com áudio, conferido pela transcrição).
+provedor = "gemini"
+# Gemini (OpenRouter /audio/speech). Vozes: Kore, Puck, Charon, Aoede, Fenrir…
+modelo_gemini = "google/gemini-3.8-flash-lite-tts"
+voz_gemini = "Kore"
+# gpt-audio: modelo do OpenRouter que fala o texto.
+modelo = "openai/gpt-audio-mini"
+# Voz do gpt-audio: alloy, ash, ballad, coral, echo, sage, shimmer ou verse.
+voz = "alloy"
+# Teto do áudio da edição inteira, em segundos (5 minutos: mais que isso cansa).
+# O que não cabe fica só no texto.
+audio_max_s = 300.0
+# Silêncio entre um tópico e outro, em segundos.
+pausa_s = 0.6
+# Semelhança mínima entre o texto e o que foi de fato falado (0 a 1). Abaixo
+# disso ele refaz o trecho uma vez e, se continuar, marca o áudio como não conferido.
+fidelidade_min = 0.92
+# Trechos de áudio gerados ao mesmo tempo.
+paralelo = 1
+# Novas tentativas para HTTP 429 ou 402 com orçamento ocupado por chamadas em andamento.
+retry_max = 2
+# Sem Retry-After, a espera dobra a cada tentativa, até o teto.
+retry_espera_inicial_s = 2.0
+# Se o servidor pedir uma espera maior, interrompe a fila desta edição.
+retry_espera_max_s = 30.0
+# Qualidade do mp3, em kbps.
+mp3_kbps = 64
+# Prazo de cada trecho de áudio, em segundos.
+timeout_s = 120.0
+
+[musica]
+# A playlist que a extensão do navegador toca sozinha (docs/musica-playlist-ext-plan.md).
+# Buscas no YouTube por pedido para achar músicas da playlist que estão sem link
+# (cada uma gasta 100 da cota diária de 10 mil). O link achado fica gravado na música.
+playlist_buscas_max = 25
+# Quantas faixas vão para a extensão de uma vez (ela guarda até 200).
+playlist_itens_max = 200
+# Antes de mandar, todo link é conferido no YouTube (1 unidade de cota a cada 50
+# vídeos): removido, privado ou bloqueado neste país vai para a busca. País em ISO.
+regiao = "BR"
+
+[wake_word]
+threshold = 0.5     # limiar inicial do LiveKit Axios, calibrado no piloto
+cooldown_ms = 3000  # intervalo mínimo entre detecções de Axios
+
+[presence]
+# Sensores de presença do Mac (docs/presence-attention-plan.md, F0: só mede).
+# A resposta de cada sinal leva estes números ao desktop, que os repassa ao notch.
+# Passo, em segundos, com que o notch olha a ociosidade e o contexto (mic, tela cheia).
+sample_s = 30.0
+# Já ocioso, olha neste passo menor para pegar a volta com precisão.
+idle_sample_s = 2.0
+# Segundos sem mexer em nada para virar um sinal `idle`. Baixo de propósito na F0:
+# a volta (`resumed`) leva a duração da pausa, e é essa distribuição que se quer medir.
+idle_emit_s = 60.0
+# Sem nenhum outro sinal, um `heartbeat` a cada tantos segundos (separa "quieto" de "app fechado").
+heartbeat_s = 600.0
+# Sinal idêntico (mesmo evento, mesmo contexto) dentro deste prazo é descartado no desktop.
+debounce_s = 2.0
+# Sinais guardados no desktop enquanto o core não responde; também o teto por pedido.
+buffer_max = 50
+# Sinal que chega com mais que estes minutos de atraso é gravado com late=true.
+stale_signal_min = 10.0
+# Dias que o log presence_signal guarda.
+retention_days = 14
+# ── Estado (F1). PROVISÓRIOS: calibrar com scripts/presence_report.py (as pausas reais).
+# Segundos sem input (e sem estar ocupado) para contar como "saiu".
+away_idle_s = 300.0
+# Minutos fora para a volta ser uma chegada (gatilho `arrival`).
+arrival_min = 15.0
+# Estava presente e os sinais pararam por mais que estes minutos: `unknown`. Maior que o heartbeat.
+signal_valid_min = 30.0
+# Hora em que o dia começa (fuso do SCHEDULER_TIMEZONE): a 1ª chegada depois dela é o "bom dia".
+day_starts_h = 5
+# Apps de reunião (bundle id): em frente, ele está ocupado.
+meeting_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.cisco.webexmeetingsapp", "com.apple.FaceTime"]
+# Quem abre o microfone sem ser reunião (o corespeechd, "E aí, Siri", liga e desliga sozinho).
+mic_ignore = ["com.apple.CoreSpeech"]
+
+[attention]
+# Portão e fila de atenção (docs/presence-attention-plan.md, F2). Liga por NEO_ATTENTION_MODE.
+# Segundos entre as passadas do laço da fila (fim do silêncio, fim de janela, expiração).
+tick_s = 60.0
+# Itens com detalhe num contato; o resto vira "e mais N coisas".
+items_per_contact = 3
+# Horas até um item segurado e não entregue expirar.
+item_ttl_h = 48.0
+# Classes de notificação que furam janela de exclusão "all" (vazio = nada fura).
+window_bypass_classes = []
+# Modo de contato quando nada foi configurado: "text" ou "voice".
+default_mode = "text"
+# Urgência (0–100) por classe: espera você, mensagem, resultado ok/falhou, lembrete.
+urgency_awaits_owner = 85
+urgency_message = 60
+urgency_result_ok = 45
+urgency_result_fail = 60
+urgency_reminder = 90
+# O que você está esperando passa o portão: notificação de uma conversa em que você escreveu
+# há menos destes minutos sai mesmo com você ocupado (foco, mic, tela cheia). 0 = desliga.
+awaited_min = 15.0
+# ── Porteiro e redator (F3, §18 do plano).
+# Nota mínima (urgência × peso) de algum item para abrir contato fora do bom dia.
+arrival_threshold = 40.0
+# Daqui para cima fura o intervalo e o teto por hora, e sai (mudo) mesmo com ele ocupado.
+urgent_threshold = 95.0
+# Minutos mínimos entre dois contatos, e tetos por hora e por dia (o bom dia não conta).
+min_gap_min = 30.0
+max_per_hour = 2
+max_per_day = 8
+# Gatilhos em que o modo "voice" abre o Live falando (fora deles, texto).
+voice_triggers = ["first_of_day", "arrival", "long_return"]
+# Bom dia segurado ainda sai até estes minutos depois da chegada.
+greeting_max_delay_min = 120.0
+# O bom dia cita a rotina do dia inteiro e as horas de uso de ontem? Desligados em 27/11: às 8h, cada
+# janela da rotina do dia (com o detalhe) e as horas de ontem eram ruído. A rotina segue na volta dela.
+greeting_routine = false
+greeting_yesterday = false
+# Turno do Neo em andamento conta como ocupado por no máximo estes minutos.
+turn_busy_max_min = 10.0
+# Quem escreve o contato: "llm" (slot attention_composer + template de reserva) ou "template".
+composer = "llm"
+# Prazo do redator, em segundos, e o maior texto aceito; fora disso sai o template.
+composer_timeout_s = 6.0
+composer_max_chars = 600
+# Botão "Depois": os itens voltam para a fila por estes minutos.
+later_min = 60.0
+# Texto do redator com algum destes trechos é recusado (sai o template): marcas de mensagem robótica.
+composer_banned = ["bem-vind", "bem vind", "chegou uma notificação", "recebi uma notificação", "você tem uma notificação", "nova notificação", "enquanto você estava fora:", "•", "quer que eu"]
+# Quantos dos últimos contatos vão para o redator, para ele não repetir o começo.
+composer_recent = 3
+# ── Volta longa (§20.3, V1). Fora pelo menos N minutos: a volta cumprimenta, se houver assunto.
+long_return_min = 40.0
+# Segurada (ocupado logo na volta), a saudação ainda sai até N minutos depois da chegada.
+long_return_max_delay_min = 20.0
+# Fora pelo menos N minutos: abertura calorosa em vez de curta.
+long_return_warm_min = 180.0
+# Retomada do trabalho (§20.5): quantas sessões de agente (Claude Code, Antigravity) a volta cita (0 = nenhuma),
+# e o prazo, em segundos, para o Mac responder o que mudou desde a saída.
+work_max = 2
+work_timeout_s = 5.0
+# ── Rotina (F3b). Urgência do "como foi?" na volta de uma rotina.
+urgency_routine = 40
+# A volta conta como "voltou da rotina" até estes minutos do fim dela...
+routine_slack_min = 45.0
+# ... e se a ausência cobriu ao menos esta fração da janela.
+routine_min_cover = 0.5
+
+[attention.island]
+# Saudação curta na ilha da notch (§22): contato sem item guardado no texto, em modo texto e com até
+# max_chars caracteres. A ilha cresce, mostra o ícone, o texto e o ×, e fecha sozinha; o resto vai para o popup.
+enabled = true
+max_chars = 160
+# Tempo na tela: hold_base_s + hold_ms_per_char por caractere, entre hold_min_s e hold_max_s (o mouse em cima pausa).
+hold_base_s = 2.0
+hold_ms_per_char = 60.0
+hold_min_s = 4.0
+hold_max_s = 9.0
+# Live ou ilha expandida abertos: a saudação espera até N segundos; depois vai para o popup.
+busy_wait_s = 60.0
+
+[activity]
+# Uso de apps no Mac (docs/presence-attention-plan.md §20.8, V2): segundos por app, sem título de
+# janela nem URL. Vira o lembrete da volta longa ("1h10 no Figma antes de sair") e a linha de ontem.
+enabled = true
+# Sem input há mais que N segundos, o tempo para de contar (ler sem mexer conta até aqui).
+usage_idle_s = 120.0
+# De quanto em quanto tempo o Mac manda a soma (e sempre numa saída).
+usage_flush_s = 300.0
+# Dias que os baldes ficam guardados.
+retention_days = 35
+# Buraco sem uso (minutos) que encerra o bloco antes da saída; até quantas horas antes procurar.
+block_gap_min = 15.0
+block_lookback_h = 6.0
+# Bloco com menos minutos de uso que isto não vira assunto da volta.
+block_min_min = 20.0
+# App entra no lembrete com esta fração do bloco, ou com pelo menos N minutos.
+block_share = 0.25
+app_min_min = 10.0
+# Categoria de ontem com menos minutos que isto não entra no bom dia.
+yesterday_min_min = 30.0
+# Categorias que não dizem o que a pessoa fazia: não viram lembrete.
+neutral_categories = ["browser", "chat", "meeting"]
+# Rotina observada (§20.7, V4): as saídas que se repetem, em sombra na tela Presença.
+# Saída menor que N minutos não entra; volta mais curta que N minutos junta duas saídas.
+absence_min_min = 20.0
+absence_merge_gap_min = 5.0
+# Dias que as saídas ficam guardadas (o presence_signal só guarda 14).
+absence_retention_days = 120
+# Mesmo padrão = começam a até N min uma da outra; candidato com >= N dias E >= fração dos dias da classe.
+cluster_min = 30.0
+min_occurrences = 6
+min_ratio = 0.6
+lookback_weeks = 4
+# Dia com menos minutos de estado conhecido que isto não conta (Mac desligado o dia todo).
+day_min_known_min = 120.0
+# A pergunta "é alguma rotina?" só com pelo menos N dias observados.
+ask_after_days = 21
+
+[activity.category_labels]
+design = "design"
+code = "código"
+office = "documentos e planilhas"
+video = "edição de vídeo"
+audio = "áudio e música"
+"3d" = "3D"
+data = "dados"
+browser = "navegador"
+chat = "conversas"
+meeting = "reuniões"
+other = "outros apps"
+
+# Nome de exibição quando o do Mac não serve (o VS Code se chama "Code" no Mac).
+[activity.app_names]
+"com.microsoft.VSCode" = "VS Code"
+"com.microsoft.VSCodeInsiders" = "VS Code"
+"com.google.antigravity" = "Antigravity"
+"co.zeit.hyper" = "Hyper"
+"com.todesktop.230313mzl4w4u92" = "Cursor"
+"com.figma.Desktop" = "Figma"
+
+# Bundle id exato, ou prefixo terminado em "*". App fora daqui conta como "other", pelo nome.
+[activity.categories]
+design = ["com.figma.Desktop", "com.adobe.*", "com.bohemiancoding.sketch3", "com.seriflabs.*", "com.pixelmatorteam.*", "com.canva.CanvaDesktop", "com.lukilabs.lukiapp", "com.framer.electron"]
+code = ["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.google.antigravity", "com.todesktop.230313mzl4w4u92", "com.jetbrains.*", "com.apple.dt.Xcode", "dev.zed.Zed", "com.sublimetext.4", "co.zeit.hyper", "com.googlecode.iterm2", "com.apple.Terminal", "dev.warp.Warp-Stable", "com.github.GitHubClient", "com.postmanlabs.mac"]
+office = ["com.microsoft.Word", "com.microsoft.Excel", "com.microsoft.Powerpoint", "com.apple.iWork.*", "notion.id", "md.obsidian", "com.literatureandlatte.scrivener3"]
+video = ["com.apple.FinalCut", "com.blackmagic-design.DaVinciResolve*", "com.apple.iMovieApp", "com.obsproject.obs-studio"]
+audio = ["com.apple.logic10", "com.ableton.live", "com.apple.GarageBand10"]
+"3d" = ["org.blenderfoundation.blender", "com.maxon.cinema4d", "com.autodesk.*"]
+data = ["com.tableau.*", "com.microsoft.PowerBI", "org.jupyter.*"]
+browser = ["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac", "com.apple.Safari", "org.mozilla.firefox", "company.thebrowser.Browser", "com.operasoftware.Opera"]
+chat = ["net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap", "com.hnc.Discord", "ru.keepcoder.Telegram", "com.apple.MobileSMS", "com.microsoft.Outlook", "com.apple.mail"]
+meeting = ["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.cisco.webexmeetingsapp", "com.apple.FaceTime"]
+ignore = ["com.apple.loginwindow", "neo-desktop", "NeoNotificationHost", "NeoNotchHost", "com.apple.finder", "com.apple.systempreferences", "com.apple.SystemSettings", "com.apple.ScreenSaver.Engine", "com.apple.dock", "com.apple.Spotlight"]
+
+[channels]
+# Canais em blocos (docs/canais-plan.md). Contato da atenção no bloco do #geral (true) ou na
+# conversa desktop mais recente (false). Ligado em 25/11 com a vista dos canais no desktop (C3).
+attention_blocks = true
+# Roteador da mensagem dele no canal (C2). Pergunta do Neo "em aberto" por N minutos (R2, D1).
+open_question_min = 10.0
+# Falou num bloco há até N minutos: mensagem curta continua lá (R5).
+focus_min = 3.0
+# "Curta" = até N palavras de conteúdo (ou começa com sim/não/foi…).
+short_max_tokens = 3
+# R4 (parecença por embedding): desligada até medir o acerto (D2).
+similarity_enabled = false
+similarity_min = 0.34
+# Bloco parado há mais de N minutos conta como encerrado; encerrado há mais de N dias só reabre por R1/R3.
+block_idle_min = 30.0
+reopen_max_days = 2.0
+# R3 lê o CORPO do bloco (mensagens dele e do Neo), não só título e palavras do assunto (25/11).
+body_match = true
+# Peso de uma palavra = ln(conversas / conversas com ela). Com 862 conversas: 3,3 ≈ a palavra está em
+# até ~30 delas (3,5%). "zettrox" (6) = 4,8 manda sozinha; "disco" (27) = 3,4 também; "status" (65) = 2,6
+# e "novo" (307) = 1,0 só somadas a outras.
+subject_min = 3.3
+# Palavra com peso abaixo disto não soma (está em mais de ~1 de cada 5 conversas: "ficou", "pronto",
+# "novo"). Sem o piso, três delas passavam da subject_min em qualquer bloco de corpo longo.
+subject_term_min = 1.5
+# Pelo menos uma palavra da soma precisa pesar isto (está em até ~1 de cada 12 conversas). Sem a
+# âncora, só palavra fraca somada mandava: "list" (do link, 1,83) + "salva" (1,67) = 3,5 levaram
+# "salva esse mix <link>" para a ponte do Portwatch (26/11).
+subject_anchor_min = 2.5
+
+# ── Juiz de contexto (R4, docs/canais-contexto-plan.md): um modelo leve (slot channel_router do
+# painel) lê os blocos quando o roteador em código não tem certeza (R6, R3 dividida, ponte) e aponta
+# um bloco numa lista fechada; quem aceita é o código. Medido em 27/11 (J0): Haiku 5.5 acerta 90%
+# contra 77% do código, sem estragar acerto do código, p95 1,2 s.
+# "off" · "shadow" (vota e grava em channel_route.judge, não decide) · "on" (quando o código não tem
+# certeza, o modelo decide pela regra de aceite: R4; o voto continua gravado).
+judge_mode = "on"
+# Prazo da chamada no texto e no Live (voz); estourou, vale a rota do código.
+judge_timeout_s = 2.5
+judge_timeout_voice_s = 1.5
+# Orçamento da conferência do vínculo sem palavra de assunto em comum; usa o prazo restante.
+judge_confirm_max_tokens = 256
+# Prazo da sombra: largo, para medir a latência inteira (o prazo de verdade se aplica na medida).
+# Também é quanto o voto espera a mensagem dele ser salva para gravar nela.
+judge_shadow_timeout_s = 10.0
+# Teto de blocos na chamada; os N mais recentes do canal vão sempre.
+judge_max_blocks = 6
+judge_recent_keep = 3
+# Bloco com fala há até N min conta como recente: certeza "media" do modelo vale para ele.
+judge_recent_min = 30.0
+# Bloco em que o Neo perguntou por último, sem resposta, há até N min: conta como recente e vai na
+# chamada. A R2 só segura a pergunta por open_question_min (10): "nao fui hoje, dor de cabeca", 32 min
+# depois do "como foi a academia hoje?", abria bloco novo (27/11). Valor ainda não medido.
+judge_question_recent_min = 240.0
+# Certeza "media" também vale quando o código só abriria um bloco novo (R6 sem bloco). Medido em 27/11
+# (J0 + 13 casos difíceis, 2 amostras): 88/95 contra 86/92 sem isto, 0 estragos, e nenhum assunto novo
+# puxado para bloco velho. Sem isto, "e pra uma fila de e-mail…" 19 h depois do bloco RabbitMQ saía
+# "media" e abria bloco novo.
+judge_media_when_new = true
+# R2 fraca: a mensagem só é curta (não começa com sim/não/pode…, e ele não falou no bloco da pergunta
+# há focus_min) — a rota continua sendo o bloco da pergunta, mas o modelo confere e pode tirar de lá
+# (outro bloco com alta, ou recente com média; "novo" só com alta). O contato da atenção repete
+# "Quer ouvir?" no bom dia, e "liga o ar" ou "amanhã eu compenso o treino" iam para lá (27/11).
+# Medido em 27/11 (111 casos, 46 de R2, 2 amostras): 81/86 → 88/94 e 91/96, R2 34 → 41 e 44 de 46,
+# 0 estragos; sem o modelo no prazo, fica igual a antes. false = a R2 decide sozinha, como antes.
+judge_r2_weak = true
+# R5 fraca: curta, no bloco em foco (ele falou lá há focus_min), mas com palavra de assunto que o bloco
+# não tem ("placar do flamengo ontem?" 2 min depois de falar no bom dia, 27/11). A rota continua o bloco
+# em foco; o modelo confere com o mesmo aceite da R2 fraca. false = a R5 decide sozinha, como antes.
+judge_r5_weak = true
+# Na ponte da R3, certeza "media" vale para outro bloco que também passou na R3 (como na R3 dividida):
+# "coloca aquele ultimo mix que te passei para tocar" fazia ponte para a academia por "ultimo" + "tocar"
+# (5,6); o modelo apontava, com média, o bom dia em que o mix foi salvo ("mix", 3,65, 27/11).
+# Medido em 27/11 com a R5 fraca (145 casos, 2 amostras): R5 19 → 24/25 de 29, + o mix, 0 estragos.
+judge_r3_bridge_media = true
+# Recorte de cada bloco: as N mensagens mais recentes, cada uma até N caracteres, até N no bloco.
+# No J0, o recorte menor (3 / 200 / 600) acertou menos em todos os modelos.
+judge_msgs_per_block = 6
+judge_msg_chars = 280
+judge_block_chars = 1200
+# R3 "dividida" (chama o modelo) quando o 2º bloco soma pelo menos isto vezes o 1º.
+judge_r3_margin = 0.8
+# O veredito da prévia "Vai para" vale para o turno por N segundos (a mensagem vai para onde a
+# prévia mostrou).
+judge_cache_s = 120.0
+# Sugestões: os chips abaixo do campo, numa chamada separada, depois da resposta do Neo.
+suggest_enabled = true
+suggest_count = 3
+# Os N blocos mais recentes do canal entram na chamada.
+suggest_blocks = 3
+suggest_max_chars = 60
+suggest_timeout_s = 4.0
+# Sugestão que COMEÇA com um destes (sem acento, sem caixa) é recusada: ordem irreversível no
+# imperativo e a voz do Neo. "o que posso apagar pra liberar espaço?" passa (no J0, a lista por
+# radical recusava essa pergunta).
+suggest_banned = ["apaga", "apague", "exclui", "exclua", "deleta", "envia", "envie", "paga", "pague", "compra", "compre", "transfere", "transfira", "quer que eu", "deseja que eu"]
+
+[scheduler]
+# Memória das tarefas agendadas (docs/agenda-conversa-por-tarefa-plan.md §4.8, F2).
+# Quantos resultados anteriores entram no bloco de memória do turno, e o corte de cada um.
+memory_recent_results = 3
+memory_result_max_chars = 600
+# Teto do [[STATE]] guardado (corta no fim).
+state_max_chars = 4000
+# Tarefa pausada ou concluída continua no grupo "Encerradas" da agenda no desktop por N dias.
+finished_visible_days = 7
+
+[tool_output]
+# Saída grande de comando no sandbox (docs/saida-grande-plan.md). Acima de 60 KB
+# ela é guardada inteira em /workspace/.outputs e o Neo recebe a FORMA (JSON) ou
+# uma prévia (começo e fim do texto), e consulta o que precisa com output_query.
+# Teto do que é guardado de uma saída (MB).
+capture_max_mb = 20
+# Tamanho da prévia que vai no lugar da saída (bytes).
+preview_max_bytes = 8000
+# Resposta logo depois de uma saída cortada, sem consultá-la: mais uma passada.
+truncation_guard = true
+# Piloto F3b: trocar prévias antigas por referências consultáveis, acima do teto.
+poda = true
+poda_teto_tokens = 12000
+poda_rodadas_inteiras = 2
+# Saídas privadas do servidor, com leitura pelo dono no banco.
+servidor = true
+contas = []
+servidor_limpeza_s = 900
+inline_max_chars = 12000
+servidor_max_bytes = 2097152
+servidor_retencao_h = 24
+# output_query com grep numa saída guardada no servidor (web_fetch, email, file_read):
+# a saída é lida em linhas (cada campo de texto nas suas linhas reais) e o grep
+# devolve um trecho por ocorrência, com o número da linha, como o grep -n do sandbox.
+# Até quantos trechos por consulta (o resto vem com o offset para continuar).
+grep_max_trechos = 20
+# Tamanho de cada trecho (caracteres). Linha maior que isto vira uma janela em volta
+# de cada ocorrência, para uma página sem quebra de linha não esconder a 2ª.
+grep_trecho_chars = 300
+# Documento grande em markdown (o corpo de um plano do Zion) volta como SUMÁRIO,
+# com os títulos e onde ficam, e o Neo pede a seção (zion_get com secao=…).
+# Quantos títulos o sumário lista.
+sumario_max_titulos = 60
+
+[skills]
+# Material do turno (docs/material-do-turno-e-tabelas-plan.md): anexo ou texto colado
+# é o alvo do pedido, e a palavra-chave de uma skill que lê dado dele (financas,
+# clientes, pks…) cede: não carrega a skill sozinha nem obriga tool. Ela segue no
+# catálogo para o skill_read. Por quantas mensagens SEGUINTES o material vale.
+material_turnos = 3
+# Grupo de skills (`group:` no SKILL.md, ex.: cadastros) com até este número de
+# skills aparece no catálogo uma linha por skill, com o que cada uma faz; acima,
+# vira uma linha só com os nomes (economia quando há muitos cadastros).
+grupo_expandido_ate = 6
+
+[tabela]
+# Perfil de tabela (CSV/TSV/XLSX) ao materializar no sandbox com file_stage:
+# colunas, janela e fuso das datas e o comando do agrupar (skills/analise-csv).
+perfil_ao_materializar = true
+# Tempo do perfil (s). Acima disto ele sai PARCIAL; o agrupar lê o arquivo todo.
+perfil_tempo_max_s = 20
+# Tamanho do perfil que vai para o contexto (caracteres).
+perfil_max_chars = 4000
+
+[notifications]
+# Entrega ao aparelho com confirmação (core/notifications/device_notif_broadcaster.py, 27/11).
+# O desktop confirma cada notificação; a que ele não confirmou volta quando reconecta, se tiver
+# até N segundos. Caso que motivou: o bom dia de 27/11 foi para a conexão de antes do sono e sumiu.
+replay_window_s = 600
+# Teto da lista de espera por aparelho (as mais velhas saem primeiro).
+replay_max = 50
+# Ao reconectar, o aparelho também recebe do BANCO o que nunca foi entregue (a lista acima é
+# em memória: some no reload do core e não existe para o Mac que estava fechado, 09/12,
+# fai_20261209_x32h). Só o que tem até N segundos (6 h). 0 desliga.
+replay_db_window_s = 21600
+
+[delivery]
+# A entrega de uma tarefa em camadas (docs/resposta-final-e-bastidores-plan.md, 27/11).
+# Conclusão = o balão, a voz e o notch; resultado = o cartão abaixo dela; bastidores =
+# o ⓘ do balão e a nota que o cérebro recebe no histórico.
+# Teto da conclusão (caracteres). Acima disto, ou com id/URL/caminho dentro, o código pede
+# uma reescrita; falhando de novo, vale o texto fixo.
+conclusion_max_chars = 320
+# Pedir a reescrita da conclusão fora da regra (false = só registra no log).
+conclusion_retry = true
+# Na consulta concluída (sem formulário), o redator lê os itens para RESPONDER ao pedido; o
+# cartão segue íntegro, e número que não está no material é barrado. Às cegas, "me diz o que
+# aparece na tela" virou "foi verificada e está no ar" (job a91eb8a5, 03/12). false = às cegas.
+conclusion_reads_items = true
+# Teto da conclusão nesse modo. O redator mira o conclusion_max_chars; a guarda só recusa
+# acima deste (com 320, 6 de 6 respostas boas do a91eb8a5 viravam o texto fixo).
+conclusion_answer_max_chars = 500
+# Quanto dos itens ele lê (caracteres).
+conclusion_items_max_chars = 6000
+# Prints no balão; os outros vão para o ⓘ. Com janela, o print do fim vai para o ⓘ (ele viu).
+bubble_images_max = 1
+# O cartão de resultado vem aberto a partir de N itens; abaixo, fechado com a 1ª linha à mostra.
+result_open_min_items = 2
+# Itens à mostra no cartão aberto (o resto abre com "ver todos").
+result_preview_items = 3
+# Entregas de job cujos bastidores (aba, diário, uuid de retomada) vão como nota de sistema
+# no histórico do cérebro: as N mais recentes.
+backstage_note_last_n = 6
+# Teto da nota de bastidores de uma entrega (caracteres).
+backstage_note_max_chars = 1500
+
+[delegation]
+# Sessão filha (docs/bots-sessao-filha-plan.md, 28/11): o bloco do canal delega o trabalho
+# pesado (pdf, planilha, pesquisa) a uma sessão do próprio Neo com kit fechado de tools e
+# só repassa a resposta e o arquivo. off = nada; shadow = decide e escreve o briefing no
+# diário sem delegar; on = delega. O ícone "à parte" força fora do off.
+mode = "shadow"
+# Teto do turno da filha (s), somando a cobrança e a espera dos jobs dela.
+step_timeout_s = 900
+# Falas do pai (só texto) que o planejador do briefing lê, e o teto delas.
+parent_context_messages = 6
+parent_context_max_chars = 4000
+# Mensagens mais antigas do pai achadas pelas palavras do pedido.
+parent_search_messages = 3
+# Prazo do planejador do briefing (s) e teto de cada fonte citada que vai íntegra.
+brief_timeout_s = 20.0
+brief_ref_max_chars = 3000
+# Teto do texto repassado ao pai (o cartão de resultado).
+relay_max_chars = 6000
+# Filhas rodando ao mesmo tempo por usuário; acima disto o pedido fica no pai.
+max_running_per_user = 2
+# Turnos de cobrança quando a filha acaba sem step_deliver; depois, entrega parcial.
+nudge_max = 1
+# De quanto em quanto tempo (s) a etapa confere se os jobs da filha terminaram.
+quiet_poll_s = 5.0
+# Vale também nas conversas normais (S5). Por ora só canal.
+in_chat = false
+# Verbo de produção sem artefato só conta em mensagem com pelo menos N palavras.
+min_words_for_verb = 6
+# Âncora de artefato da porta (palavra inteira, sem acento, minúscula). Medido na S0 (28/11).
+artifact_terms = [
+    "pdf", "doc", "docx", "documento", "planilha", "xls", "xlsx", "csv", "apresentacao",
+    "slide", "slides", "relatorio", "grafico", "imagem", "imagens", "mp3", "wav", "audio",
+    "zip", "video", "legenda", "tabela", "png", "jpg", "jpeg", "svg", "html", "markdown"
+]
+# Âncora de verbo de produção (só conta com min_words_for_verb palavras ou mais).
+produce_verbs = [
+    "monta", "montar", "gera", "gerar", "cria", "criar", "escreve", "escrever", "converte",
+    "converter", "compila", "compilar", "junta", "juntar", "transforma", "transformar",
+    "elabora", "elaborar", "redige", "redigir", "desenha", "compara", "comparar", "pesquisa",
+    "pesquisar", "analisa", "analisar", "extrai", "extrair", "baixa", "baixar"
+]
+
+[delegation.kits]
+# Lista fechada de tools da filha por tipo de tarefa. O kit document cobriu 30 de 34 turnos
+# reais que salvaram arquivo (S0, 28/11). Os esquemas das tools são 47% do que vai ao modelo.
+document = [
+    "web_search", "web_fetch", "deep_read", "neo_bash", "neo_bash_background",
+    "neo_write_file", "neo_read_file", "neo_list_files", "output_query", "file_save",
+    "file_read", "file_list", "file_info", "file_olhar", "file_stage", "wm_write", "wm_read",
+    "search_pks", "job_status"
+]
+# Índice de contexto em sombra. A busca ativa continua a usar o índice anterior.
+[indice]
+# F9: habilita gravação de leituras do catálogo e conclusões na conversa de origem.
+leituras = true
+leitura_resumo_chars = 160
+# F9b: habilita a indexação do conteúdo dos arquivos do catálogo.
+arquivos = true
+# Limites do arquivo no disco, do conteúdo descompactado e do texto extraído.
+arquivo_max_mb = 20
+arquivo_max_chars = 60000
+# Teto do dia da indexação de arquivos (origem "arquivos"). Um arquivo de 60 mil caracteres
+# reserva ~US$ 0,01 e custa ~US$ 0,003. Arquivo cuja reserva sozinha passa do teto fica de fora.
+arquivo_teto_usd_dia = 0.05
+# Prazo da extração do texto de um arquivo, em segundos. Vencido, ele fica de fora e a fila segue.
+arquivo_extracao_prazo_s = 120.0
+modo = "ligado" # "sombra" volta ao prompt anterior
+provedor = "openrouter"
+modelo = "cohere/embed-5-fast"
+dimensoes = 512
+trecho_chars = 500
+sobreposicao_chars = 250
+trecho_tokens = 256
+max_trechos = 30
+user_min_chars = 60
+assistant_min_chars = 40
+lote_mensagens = 32
+lote_trechos = 32
+pausa_lote_s = 0.5
+intervalo_s = 15.0
+timeout_s = 15.0
+fuso_preenchimento = "America/Fortaleza"
+inicio_preenchimento = 100 # HHMM
+fim_preenchimento = 530 # HHMM
+# Contas (id do usuário) cujo texto pode ir à OpenRouter. Vazia: nenhuma, nem na gravação nem na busca.
+contas = []
+# Vão em toda chamada (provider.only e provider.max_price); a tarifa calcula a reserva antes da chamada.
+provedores_openrouter = ["cohere"]
+tarifa_max_usd_por_milhao = 0.08
+# Tetos do dia, cada um com a sua origem em memoria_indice_gasto: o trabalho de fundo não
+# gasta o teto da busca do turno (fai_20261207_v9x5). teto_usd_dia = gravação das conversas
+# (mensagens novas e leituras, origem "diario"); teto_busca_usd_dia = vetor da pergunta
+# (origem "busca"); o dos arquivos é arquivo_teto_usd_dia. O preenchimento usa --teto-usd.
+# Gasto medido em 05–06/12: ~US$ 0,0007/dia somando busca e gravação.
+teto_usd_dia = 0.02
+teto_busca_usd_dia = 0.01
+# Mensagem recusada pelo provedor: espera dobrando de espera_base_s até espera_max_s, e para depois de tentativas_max.
+tentativas_max = 5
+espera_base_s = 60.0
+espera_max_s = 3600.0
+# UUID autorizado para a leitura em sombra. Vazio deixa a leitura desligada.
+busca_sombra_dono = "00000000-0000-4000-8000-000000000001"
+busca_sombra_limite = 5
+busca_sombra_rrf_k = 60
+busca_sombra_n3 = false
+busca_sombra_variantes = 2
+# Rótulo da busca: chamada própria ao modelo do classificador (na mesma chamada da rota o
+# campo novo mexia no roteamento). Resposta é um JSON curto. Em sombra roda depois da
+# resposta, junto com a busca: o turno não espera por ele.
+rotulo_max_tokens = 600
+rotulo_temperatura = 0.0
+# Prazo da chamada do rótulo, em segundos. Vencido, o rótulo fica vazio e o diário registra "prazo".
+rotulo_prazo_s = 5.0
+# Limites da leitura para o prompt, com reposição depois do filtro por conversa.
+busca_prompt_orcamento_tokens = 1200
+busca_prompt_limite_n1 = 8
+busca_prompt_limite_n2 = 12
+busca_prompt_limite_n3 = 20
+busca_prompt_por_conversa = 3
+busca_prompt_candidatos = 40
+busca_prompt_prazo_s = 4.0
+# Recall vetorial: maior distância da evidência certa na régua v1 (0,7223) mais margem.
+recall_distancia_maxima = 0.78
+# Páginas de continuação do conversation_recall (cursor ou o before da próxima página) que
+# um turno pode abrir. Depois disso a chamada não busca e o modelo pergunta se ele quer ver
+# mais; o cursor salvo continua valendo na próxima mensagem. Falha fai_20261205_jzy6
+# (o modelo foi da página 2 à 9 num turno só, 34 s).
+recall_paginas_por_turno = 2
+recall_consulta_mensagens = 160
+recall_consulta_trecho_chars = 1800
+recall_acompanhamento_dias = 30
+recall_acompanhamento_itens = 12
+recall_acompanhamento_cabecalhos_max = 200
+recall_acompanhamento_prazo_s = 5.0
+# No turno logo depois do teto, "pode continuar", "sim" ou "mostra mais" reabrem a busca
+# de onde parou. Mensagem com mais palavras que isto não conta como esse pedido.
+recall_seguir_max_palavras = 8
+# Usa a versão do rótulo já medida na F6 até concluir a avaliação da versão com partes.
+rotulo_por_partes = false
+
+[preferencias]
+por_item = true # false volta ao bloco único, em segundos
+contas = []
+# Identificadores categoria/chave aprovados na revisão de 05/12. O que não está
+# em chaves_gerais nem em um assunto fica fora do prompt.
+chaves_gerais = ["behavior/communication_style", "language/response_language"]
+chaves_ignoradas = []
+
+# Cada assunto é um nome descritivo; o rótulo do índice escolhe pelo nome.
+[preferencias.assuntos]
+"conferir o que foi salvo" = ["behavior/verify_persistence"]
+"jogo da velha" = ["display/tic_tac_toe_symbols", "games/tic_tac_toe_board_empty", "games/tic_tac_toe_symbol"]
+"meus dispositivos" = ["other/device_registration_nickname"]
+"recomendação de música" = ["other/music_genre", "other/music_recommendation_avoid"]
+"minha cidade" = ["other/my_city"]
+"pesquisa aprofundada" = ["other/research_depth"]
+"compras e comparação de preços" = ["tools/store_search_query_terms", "tools/e_commerce_preference"]
+"análise detalhada de dados" = ["behavior/analysis_quality"]
+"análise de dossiês" = ["behavior/analysis_workflow"]
+"análise política" = ["behavior/analytical_rigor"]
+"preenchimento de formulários" = ["behavior/form_filling_method", "behavior/form_filling_policy", "behavior/form_filling_safety_protocol"]
+"recomendação de jogos" = ["behavior/game_history_tracking", "games/preferred_genres", "games/preferred_settings", "other/gaming_platform"]
+"monitoramento do port de GTA VI" = ["behavior/gta6_monitor_reporting_style"]
+"análise de casos judiciais" = ["behavior/legal_case_reporting_criteria"]
+"cálculo matemático" = ["behavior/math_response_format"]
+"planejar horários e rotina" = ["behavior/morning_routine_availability", "other/daily_routine"]
+"aviso de tarefa do navegador concluída" = ["behavior/task_completion_notification"]
+"brasões, bandeiras e montagem de imagens" = ["display/emblem_presentation", "display/flag_presentation", "display/image_label_position", "display/image_layout_style"]
+"geração de PDF" = ["display/pdf_visual_identity", "formatting/pdf_style"]
+"treino na academia" = ["formatting/exercise_list_detail", "other/training_goal"]
+"geração de prompts" = ["formatting/prompt_output_format"]
+"tabelas" = ["formatting/table_output"]
+"abrir arquivo em editor de texto" = ["tools/default_text_editor"]
+
+[consolidador]
+# Em sombra, registra a seleção no diário dos turnos das contas autorizadas.
+# orcamento_tokens vale para as citações e os avisos de lacuna. Caderno, preferências
+# e PKS entram inteiros por cima, com o orçamento da própria camada.
+modo = "sombra"
+contas = []
+orcamento_tokens = 3000
+
+[compactacao]
+# "medir" usa a conta autorizada do consolidador. Registra contagens antes do corte.
+# "sombra" também calcula a proposta quando há excesso. O prompt segue como antes.
+modo = "sombra"
+disparo_tokens = 3000
+alvo_tokens = 1500
+# Medido em 06/12: a chamada com ~5,9 mil tokens leva de 1,2 a 2,1 s; com 2 s, 1 de 4 estourou.
+prazo_s = 3.0
+max_saida_tokens = 256
+# Teto do que vai ao modelo (fontes antigas + pedido). Acima dele, o modelo escolhe só
+# entre as fontes do ranking que cabem no teto; as outras ficam de fora, como no corte
+# por ranking. Não decide se o modelo é consultado.
+max_entrada_tokens = 6000
+provedor = "openrouter"
+modelo = "google/gemini-2.5-flash-lite"
+# Só estes provedores e só até este preço (USD por milhão de tokens): a faixa padrão
+# permite até 0,30/1,60. O texto das conversas vai ao provedor.
+provedores_openrouter = ["google-ai-studio", "google-vertex"]
+preco_max_entrada_usd_por_milhao = 0.30
+preco_max_saida_usd_por_milhao = 1.60
+
+[contexto_antigo]
+# Trechos de OUTRAS conversas no prompt do cérebro (docs/contexto-antigo-plan.md).
+# "sombra": o v2 é calculado e vai ao diário; o prompt fica o de antes.
+# "ligado": só o que o v2 deixa entra, rotulado. "desligado": o de antes, sem cálculo.
+modo = "sombra"
+# Semelhança a partir da qual o trecho é o eco do pedido atual ou repete outro trecho.
+eco_semelhanca = 0.9
+# Trechos que entram, no máximo, quando a mensagem aponta para o passado.
+max_trechos = 3
+# A mensagem aponta para o passado (regex no texto sem acento): só assim entra trecho.
+referencia_ao_passado = '(?<!\w)(?<!me )(lembr(?!ete)\w*|aquel[ae]s?|daquel[ae]s?|naquel[ae]s?|ontem|anteontem|semana passada|mes passado|outro dia|(da|na|como na|como da) (outra|ultima) vez|ja (falamos|conversamos|combinamos|vimos|fizemos|tinhamos)|a gente (ja )?(falou|conversou|combinou|viu|fez)|conversa anterior|outra conversa|de antes|de onde (parou|paramos|parei))(?!\w)|(?<!\w)(que|q) (eu )?(te |lhe |pra voce |para voce |pra vc |p vc )?(passei|mandei|falei|pedi|disse|enviei|contei|mostrei|cadastrei|salvei|ensinei)(?!\w)|(?<!\w)(voce|vc) (ja )?(me )?(fez|disse|falou|mandou|passou|mostrou|prometeu|criou|gerou|achou)(?!\w)'
+# Aviso, promessa ou recusa do Neo: nunca entram.
+aviso_do_neo = '^(estou (gerando|pesquisando|abrindo|buscando|montando|baixando|preparando|rodando)|vou (pesquisar|buscar|montar|gerar|abrir|baixar|verificar|preparar)|a busca .{0,40}(foi iniciada|comecou)|rodando no seu navegador|pesquisa aberta|ja estou|comecei a)|(te (trago|entrego|aviso|mando) .{0,40}(assim que|quando))'
+recusa_do_neo = '^(nao posso|nao consigo|nao vou|nao e possivel|nao tenho como|infelizmente,? nao)'
+rotulo = "Trechos de conversas antigas (referência: use só se servir a este pedido; não é regra nem decisão)"
+
+[entrega]
+recusas_validacao_max = 2
+# Extensões reconhecidas ao conferir nomes de saída sem caminho absoluto.
+extensoes_artefato = [
+    "htm", "html", "css", "js", "json", "jpg", "jpeg", "png", "gif", "svg",
+    "webp", "zip", "pdf", "md", "txt", "csv", "py", "sh", "xls", "xlsx", "ods",
+]
+# Marcador de arquivo com id que não existe, mas com essa semelhança com o de um arquivo
+# do turno: o modelo copiou errado e o código troca pelo certo (0,7 a 1).
+id_copiado_min_semelhanca = 0.85
+# Resposta só de pontuação («...») sem tool call: quantas vezes por turno o laço pede
+# resposta de verdade, com o estado real do turno, antes da resposta de recurso do código.
+# O gpt-6-luna fechou 7 de 12 laços longos assim (29/11). 0 = direto para o recurso.
+retentativas_sem_conteudo = 1
+# Esteira de fatos, comum aos dois navegadores e ao replay.
+portao_max_recusas = 3
+portao_passos_extras = 8
+# Tarefa de ação com contador ("Questão N de M") e questões que a tarefa não abriu: quantas
+# vezes o `done` é recusado com "passe pelas não vistas", à parte do prazo acima. No job
+# 2b4028ad o prazo venceu por uma recusa anterior e ele entregou 2 de 10 conferidas (29/11).
+portao_nao_vistas_max = 2
+evidencia_max_tentativas = 2
+# Leituras imutáveis por execução; validade não autoriza reutilizar após navegação.
+leituras_max = 64
+leituras_validade_s = 180
+# Reemissão de JSON inválido no mesmo estado; nunca executar objeto reparado.
+protocolo_max_tentativas = 2
+redacao_max_reescritas = 1
+material_max_chars = 12000
+cobertura_ordem_min_blocos = 5
+# Ativar após calibrar o limite com percurso válido e laço em E2E.
+rodadas_sem_avanco_max = 0
+limpar_restricoes = true
+
+[resposta]
+bullets_max = 7
+titulos_min_chars = 1200
+titulos_min_partes = 3
+andamento_max_chars = 280
+guarda_turno_modo = "sombra"
+
+[composicao]
+# Tools do cérebro (composicao_*), com a skill composicao-imagens:
+# docs/composicao-como-tool-do-cerebro-plan.md. O interceptador saiu na F3 (30/11).
+# Desligado, a skill fica fora do catálogo e as tools recusam.
+enabled = true
+# Mensagem que pede nome/legenda em CADA item (regex no texto sem acento): com ela,
+# titulo sem rotulos é recusado (caso 89ff536d: "os nomes de cada imagem" virou título).
+pede_rotulos = '(?<!\w)(rotul\w*|legend\w*|labels?|etiquet\w*)(?!\w)|(?<!\w)nomes?(?!\w)[^.?!]{0,40}(?<!\w)(cada|ao lado|embaixo|abaixo|em baixo|do lado)(?!\w)|(?<!\w)identific\w*[^.?!]{0,20}(?<!\w)cada(?!\w)'
+# Vazio = todas as contas. Com ids, só elas (ligada para todas em 30/11, D6).
+enabled_users = []
+concurrency = 4
+sources_per_item = 2
+collection_seconds = 30
+attempt_seconds = 10
+max_media_bytes = 8388608
+max_pixels = 8000000
+max_items = 24
+# Fotos que já estão na conversa numa imagem só (composicao_fotos, caso 3cd719f8): quantas
+# cabem, o maior arquivo aceito em bytes e em pixels (foto de celular) e o lado, em pixels,
+# em que cada uma é reduzida antes de montar.
+arquivos_max = 40
+arquivo_max_bytes = 26214400
+arquivo_max_pixels = 25000000
+arquivo_lado_max = 1600
+# Largura do mosaico de fotos quando ele não diz o tamanho, e o maior PNG que pode sair.
+mosaico_largura = 1800
+max_png_bytes = 20971520
+default_width = 1500
+default_height = 650
+default_columns = 6
+thumbnail_width = 800
+# Resolvedor de nomes e mídia (docs/composicao-como-tool-do-cerebro-f0.md §7).
+# Idiomas da busca pelo nome; o segundo só para o nome que o primeiro não achou.
+busca_idiomas = ["pt", "en"]
+candidatos_por_item = 7
+# Entidades por consulta (teto do Wikidata: 50).
+wikimedia_lote = 50
+wikimedia_tentativas = 4
+# Espera máxima aceita de um Retry-After, em segundos.
+retry_after_max_s = 30.0
+# Prazo de uma consulta SPARQL antes de cair na API, em segundos.
+sparql_segundos = 12.0
+# Sem resposta do SPARQL nesse tempo, a API começa em paralelo (vale a primeira).
+sparql_recurso_s = 3.0
+# Prazo total da resolução de uma lista, em segundos.
+resolucao_segundos = 30.0
+# Requisições simultâneas à API do MediaWiki no caminho de recurso.
+wikimedia_concorrencia = 2
+# Validade do cache de buscas e entidades no Postgres, em dias. 0 desliga.
+cache_dias = 30
+# Lista-fonte com filtro: fração mínima dos itens com a relação achada para apontar
+# o que falta. Abaixo dela, tenta o salto por uma entidade no meio (seleção → país → continente).
+filtro_min_fracao = 0.6
+# Lista-fonte: fração dos itens que um tipo direto (P31) precisa cobrir para filtrar
+# as ligadas da página. A superclasse é larga demais (punha cidades entre os países).
+lista_tipo_min_fracao = 0.5
+# Lista "todos de X": achar mais que isso faltando = o artigo é largo demais para ser a
+# lista do grupo, e o que falta não é apontado.
+lista_faltando_max = 24
+# Sem artigo pela entidade do grupo, quantos resultados da busca da Wikipédia são testados
+# até um que ligue a maioria dos itens (1 a 8).
+lista_artigos_max = 3
+# lista="nomeada" só vale quando essa fração dos itens aparece nas mensagens do usuário
+# (prefixo de uma palavra própria do item: "sueca" ↔ "Suécia"). Senão, é conjunto ou livre.
+nomeada_min_fracao = 0.5
+# Quantas mensagens do usuário, das mais recentes, contam como "o que ele escreveu".
+nomeada_mensagens = 6
+
+[cobertura]
+# Cobertura do conjunto (docs/cobertura-do-conjunto-plan.md): pedido sobre os arquivos de
+# uma pasta ou os anexos da mensagem só fecha quando cada item foi lido ou tem motivo.
+# "sombra" só escreve no diário; "ligado" reabre a resposta e completa o que faltou.
+# Ligado em 09/12/2026 (F2), depois da régua do rótulo e dos E2E em sombra.
+modo = "ligado"
+# Espaço no prompt da retomada para a última leitura de cada item que saiu da janela
+# de 6 passos. O que não couber aparece na resposta como pendente.
+prompt_chars = 60000
+
+[lote]
+# Busca por item: pedido que vira N buscas ("uma foto de cada raça") roda uma busca por
+# item, em paralelo, com um registro de como cada uma terminou (docs/busca-por-item-plan.md).
+# Quando neo_buscar_por_item entra na mesa do cérebro: "sempre" ou "nunca".
+mesa = "sempre"
+# Itens por pedido; acima disso a tool recusa e manda dividir.
+itens_max = 40
+# Itens buscados ao mesmo tempo, e chamadas simultâneas ao Openverse (cota anônima baixa).
+concorrencia = 4
+concorrencia_openverse = 1
+# Itens resolvidos juntos no Wikidata; o grupo seguinte anda enquanto o anterior baixa.
+grupo = 12
+# Prazo de uma tentativa, repetições quando a fonte estoura e espera entre elas, em segundos.
+tentativa_s = 15.0
+tentativas_transitorias = 2
+espera_s = 1.0
+# Quanto o turno espera antes de entregar o que tem e deixar o resto em Tarefas.
+prazo_turno_s = 75.0
+# Prazo do lote inteiro, contando o segundo plano.
+prazo_total_s = 600.0
+# A Wikimedia pediu para esperar (429): pausa quando ela não diz o tempo, a maior aceita e
+# quantas por lote antes de a fonte sair da escada. O que passar do turno segue em Tarefas.
+pausa_s = 20.0
+pausa_max_s = 60.0
+pausas_max = 3
+# Candidatos olhados e baixados por item no Openverse e na busca de imagens.
+candidatos = 8
+downloads_por_fonte = 3
+# Nome que serve para várias coisas: vale a entidade com página em pelo menos tantos projetos
+# da Wikimedia e tantas vezes mais que a segunda ("Coliseu" é o de Roma). Senão, fica ambíguo.
+notoriedade_min = 20
+notoriedade_razao = 3.0
+# Menor lado aceito numa foto, em pixels.
+imagem_lado_min = 200
+
+[bot_conversacional.f0]
+# Perfis da bancada, usados somente pelo replay com NEO_VOICE_BENCH=1.
+silencio_base_ms = 800
+smart_turn_ms = [350, 400, 500]
+pausa_maxima_ms = 1500
+quadro_replay_ms = 20
+cauda_replay_ms = 2000
+timeout_replay_s = 90
+modelos = [
+    { id = "google/gemini-2.5-flash-lite", provedor = "google-ai-studio" },
+    { id = "qwen/qwen3.5-flash-02-23", provedor = "alibaba" },
+]
+timeout_modelo_s = 15
+max_tokens_saida = 128
+max_bytes_cabecalho = 384
+
+[bot_conversacional.f1]
+# Só é acionado com NEO_BOT_SHADOW_URL, NEO_BOT_CORE_SHARED_KEY e NEO_BOT_SHADOW_USER_ID no Core.
+janela = 6
+janela_chars = 360
+candidatos_lexicais = 4
+candidatos_pks = 4
+evidencias_chars = 220
+turno_chars = 2400
+timeout_contexto_s = 0.75
+timeout_servico_s = 18
+simultaneos = 2

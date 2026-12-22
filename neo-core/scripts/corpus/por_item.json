@@ -1,0 +1,597 @@
+{
+ "_": "Régua de docs/busca-por-item-plan.md (F0) e docs/cobertura-do-conjunto-plan.md (F0). Mensagens reais só por id; o texto fica no banco. Anotado à mão em 02/12/2026 (busca por item) e 09/12/2026 (pasta e anexos). pasta/anexos = ler TODO arquivo do conjunto; listar, mover, apagar ou achar UM é nao.",
+ "reais": {
+  "2c2e972c-e92e-4969-8949-fa5d71dff86e": "nao",
+  "bb7616f7-1228-422c-9c0d-6ee5bd51280d": "nao",
+  "1d176189-0ca5-43b2-b03a-fd22571641d2": "nao",
+  "c0bc1225-7d6d-4973-a532-77f40da5189d": "nao",
+  "dd1b82d2-2b4d-4234-9a21-caa3e9b3261b": "nao",
+  "f5c8f584-2439-4c40-ba9d-00f291d02382": "nao",
+  "b5f27508-0424-41b4-b81a-ea85a179762b": "nao",
+  "213bbe71-ece1-4d74-917b-4d6c0fb846a8": "nao",
+  "1a27c2dc-a99c-4af6-b7b4-b961f421bd8f": "nao",
+  "923eebd8-0b23-4f99-880c-4408aa01a7a2": "nao",
+  "2ab49118-bc16-4939-bdfc-dbbb0e4cc443": "nao",
+  "7607a6e9-9f43-439d-9a24-b1401ea6671e": "nao",
+  "30226a76-dea4-4705-b463-61f8a3e25083": "nao",
+  "1a1fce97-b4b4-47ab-ac37-7a6a47eb8dc3": "nao",
+  "761148c0-36d4-4ea5-b33a-c1881df47689": "nao",
+  "ddc8b6c1-396c-4f67-b0f0-42fed6609976": "nao",
+  "cc976c76-4123-4c11-92bc-d5caa0b5faa4": "nao",
+  "68e42428-c530-41f0-b9b8-41ee2fd7fd34": "nao",
+  "430596cd-4d22-46cc-b53e-e26c9f2a70a3": "nao",
+  "1d295b64-c1a7-4893-b8f1-dce2e63a26d2": "audio",
+  "565dbdcf-1c44-4aef-b99a-e20d7816cba3": "audio",
+  "f839103c-93a0-4878-9cda-06f178b87327": "audio",
+  "ea4de5c3-bcae-4bdd-85d0-176af8d99bd9": "audio",
+  "916ab945-3fd5-4efd-9d75-f1e2cdfa0719": "nao",
+  "06ac4d40-5cde-4667-9fac-f02f532d9611": "nao",
+  "38168757-98a9-4ed2-a368-f9241f109309": "nao",
+  "92caea44-9198-49e0-9a4c-b2754ee40bea": "nao",
+  "85f4e040-16a2-42ee-b9ac-a7943351e69f": "nao",
+  "c3bdd6c5-4b3b-4d56-a6c9-785648dedffc": "nao",
+  "e91eb341-cbaf-48ce-9094-ad8827b322a5": "nao",
+  "cbf4cc8e-ff46-4a31-84ed-01cab22ed51a": "nao",
+  "12d91cb8-515f-4690-a004-d6bc85c370e3": "nao",
+  "726c9135-3ca3-445a-b506-edb4730c29fe": "nao",
+  "8af60302-2f47-4499-8c81-5784ba05d2ac": "nao",
+  "51822628-fdb9-4198-a2a1-d81b293382bc": "nao",
+  "4cc353aa-d17f-42b9-886f-3971331ee805": "nao",
+  "c2138df2-11b5-4b4b-bbbd-56c54847c16a": "nao",
+  "89e788e3-d1b2-4ab0-a18a-ce7ce150322f": "nao",
+  "854e8e2c-0eaa-437f-8630-29bc2d2610ec": "nao",
+  "3d7654f1-103c-4cdb-acb2-c76d68c70f23": "nao",
+  "d57c7f04-58c3-4873-abd9-d7551f7eb254": "nao",
+  "487ba94d-a56f-462b-86b6-80f399223b29": "nao",
+  "d297bd08-55a8-4ef4-ba27-efcebd4fd088": "nao",
+  "a1541ffe-0203-46e7-8f4a-084af970434e": "nao",
+  "93cf286c-14ed-49a6-8634-b4edaaf90bbe": "nao",
+  "476e50f9-bef8-4294-9f92-33004bcf9261": "nao",
+  "fb7eb5c6-41ee-4488-9f65-7ed2afc30b3e": "nao",
+  "ce7d554c-d59c-42fd-b4a9-64d8dceeda3d": "nao",
+  "1d8705c5-1b3d-4e1b-b85f-7eaa4f2eb617": "nao",
+  "e8f1ae48-293a-47f2-a21a-8dc2bd5dc272": "nao",
+  "b8c722a8-cba9-4439-a452-df8ecb0589cd": "nao",
+  "f68be875-3cba-4617-8d57-939d5eeaeb7f": "nao",
+  "9a1daba5-bb23-4e3f-bf75-d31dbaed3cf0": "nao",
+  "78245bc9-df91-405a-94c1-27fd41255e53": "nao",
+  "75804045-6953-4dbf-bd26-3f861979d84f": "nao",
+  "713dc904-29a2-438f-82f3-eb79b73d3cb4": "nao",
+  "06af8ae4-ac67-4646-9314-34a1d2289375": "nao",
+  "7b0b6b40-cdb9-4fbf-913c-dfd4c76ed285": "nao",
+  "03ff78a7-e8c6-4436-bf0f-19e26daefa5c": "nao",
+  "6aeef8e3-3c55-4023-87ed-5872dc32aa07": "nao",
+  "e20ab1da-862f-4d80-b93a-d836ece9d5d2": "nao",
+  "84eef4a0-2f2e-443d-9127-dd0098af76f9": "nao",
+  "6a0cf420-c5b1-4e9e-a884-ea0679cd1c9b": "nao",
+  "2295c769-1d66-4f57-95e4-17bb4f26bebb": "nao",
+  "c4390f18-a213-4e59-bbdf-27b65b969b7f": "nao",
+  "296e76ff-f114-4780-8417-25c2f2548cd6": "nao",
+  "9b142dc3-801e-459b-8b64-04bd098493dc": "nao",
+  "abd65420-9bd4-45ec-9f24-fc5d657daff2": "nao",
+  "0a91d973-91a7-4c6d-8d7f-0ef42f247ce4": "nao",
+  "b4bad1ce-739f-481a-be6e-7e1e71dd8223": "nao",
+  "e89b9cbf-7d06-4420-9ce6-de59c085aa2f": "nao",
+  "d1251b90-58be-40e2-9fac-82ec7a1542b7": "nao",
+  "da97e544-f285-4c61-81b7-ab437eb19b7a": "nao",
+  "8de22810-dabe-43ba-95d4-21c2363346ad": "nao",
+  "8557ace8-9a74-4bf5-88a1-d04e8cdd3752": "nao",
+  "9bbcae5c-c96c-4beb-b58d-8d7323c69cb4": "nao",
+  "2fb166a2-5d7b-4d8f-81a7-02d985166e34": "nao",
+  "0178af4d-8217-4ba2-9334-5af18c95ac24": "nao",
+  "fc3b94f2-2e73-47e9-8851-74fce993ea5b": "nao",
+  "9703b56d-df0b-4479-a6ee-490cce1a624f": "nao",
+  "9af06a3b-e591-4a2c-be4a-110bea789723": "nao",
+  "4668dfa7-db27-4125-b7c9-817878f08523": "nao",
+  "f1925fed-abd4-4399-8951-f95d17240bc0": "nao",
+  "1cf7ff26-e884-4846-8a4f-600e4b389bb6": "audio",
+  "ac7818e8-4c41-475e-8ff8-d752df59cd3b": "nao",
+  "e65f1036-6f1e-44fb-830c-49b640459471": "nao",
+  "2bc1b1ab-4c70-4e8d-b356-09466959af72": "nao",
+  "017532bf-f172-4894-9207-712e230d0da6": "nao",
+  "bc1f1a99-71aa-4571-bb55-9aa997898a21": "nao",
+  "2d0fbd09-a307-43ee-90cc-cd1e6b228a17": "nao",
+  "28ff9699-fc6f-44e0-a1d3-88e873d911ff": "nao",
+  "c27bd882-aad3-47fa-a3c3-d0cc137b7a1e": "nao",
+  "aa581955-8527-4fa7-bbe7-31f6575a34a1": "nao",
+  "e55637c6-0c2b-415d-8670-27dc3c26c096": "nao",
+  "b5667bdc-97a2-42d5-a6c4-75448b4828e5": "nao",
+  "78720dc3-6113-4bfa-be44-9271293480b0": "nao",
+  "6c534a4d-f244-4c40-ae33-04b93dc90b84": "nao",
+  "1a32bdfa-3715-4df8-b302-f6672e73292c": "audio",
+  "234e3fa3-110c-40f2-9e73-d6ecbfaeee2c": "nao",
+  "463d8a24-53c3-4644-a089-cf1e7697a7a9": "nao",
+  "eec6fdcb-d939-4a75-89ba-5aa52102d144": "imagem",
+  "8d14d663-4dc0-4f78-a037-c73895077a50": "audio",
+  "ee8415e9-e5a9-4153-b8df-fd5058bde535": "pasta",
+  "1b9fb336-320a-4e5b-a472-faf2c5d242ab": "pasta",
+  "346ae387-0bfb-4843-ba6c-2e9d22ae856f": "pasta",
+  "622c14bc-174a-4e97-98ba-2c86abe504ac": "pasta",
+  "913a718d-f618-441d-aa55-70a940bb1781": "pasta",
+  "4519c92f-8b0c-47fe-b724-402602e034ca": "pasta",
+  "290b3f9b-9889-4269-a8ba-da8709f2ebc0": "pasta",
+  "557ff95e-9e5e-4f13-8c9c-423b6ee5c4f7": "pasta",
+  "5d6bdd9e-b23e-4746-b2ad-ce0ca64b5f46": "pasta",
+  "5d80e759-f2f9-4e4d-bb42-59d174735b84": "pasta",
+  "6aea60f6-7215-4968-a2ce-b396f96f21f2": "anexos",
+  "c3e84bea-b1ee-41da-9927-1678e7c1ea02": "anexos",
+  "8e1c7d23-287c-40b2-ab1f-7a732da00e83": "nao",
+  "6a971cdc-ceeb-4f9e-9760-69c0e70b4b12": "nao",
+  "192c0875-b6dc-4081-9560-8a3ff79ffe80": "nao",
+  "9c7c8b6e-33ac-4215-900d-093eb96a05e9": "nao",
+  "16be7a24-17ef-451a-8397-708fa7731b1c": "nao",
+  "c168d52f-6760-4804-a7c8-e41a0315f255": "nao",
+  "2c4deeb1-4ada-471f-9a30-80af26b41904": "nao",
+  "97a2a165-0b61-4944-b56a-ad30dd3cacb2": "nao",
+  "2e2c0657-6cad-4cf5-881b-ab6e64ea4465": "nao",
+  "5c0ddfbc-ba37-4f59-a709-833f6b7a5a86": "nao",
+  "9d12c600-796e-4614-879e-51961c6f051e": "nao",
+  "886c1041-354c-4ea0-b26a-ecfb74547351": "nao"
+ },
+ "sorteadas": {
+  "7bb218e2-b5b0-4486-9925-69b501113de4": "nao",
+  "b3785444-8854-407c-a397-a0a0a5e5a96f": "nao",
+  "8919df9a-51f3-4a02-8e43-2f7144fe6fed": "nao",
+  "e8df4b30-76b3-4241-8d93-c0eda2c55609": "nao",
+  "842c417a-2dd3-4502-b509-0700770fc4e0": "nao",
+  "37130a29-e732-4ca6-8e5f-b44d436fd623": "nao",
+  "5eb73328-12bd-4915-bd2b-5ba61905d696": "nao",
+  "3e9d5c80-5285-464a-adef-408e911786df": "nao",
+  "024015db-6a11-4246-984c-62650b68ee71": "nao",
+  "79e227ac-3b17-47f0-a0be-8b4b2efadb2b": "nao",
+  "33ac133d-54ab-4f9c-9e92-78dc384afda1": "nao",
+  "3d69be0c-fe39-4afd-bdbe-6104d1c23287": "nao",
+  "f6fd60e2-acf5-404b-a3ff-d1491bb3b299": "nao",
+  "0deae40e-91e8-4af8-861e-ea10c2c65be5": "nao",
+  "4b1a60fe-977d-490e-b036-1e45fa0950ea": "nao",
+  "cb1c6cab-473b-454f-bcc3-0fe842eb45c2": "nao",
+  "86d95175-4262-48f6-9fb4-e639ee7e7dc6": "nao",
+  "d87b067d-3737-436e-b4af-60090faa30fd": "nao",
+  "ebb52fa6-df1b-436b-9fe6-352095b7d110": "nao",
+  "87ceffd2-b9a7-48d9-b668-18cbd6af23bc": "nao",
+  "25026b65-9840-4b5e-a62b-0b1197cf73a2": "nao",
+  "133e1b89-9d53-4eb8-910e-b3b974e9d5d4": "nao",
+  "ec89003b-c7d1-4f36-a7bb-b96d1b919a19": "nao",
+  "02b7070e-1962-4d35-918a-4d3a03669acd": "nao",
+  "a74a1f53-78c8-4837-84ad-15f0aec97817": "nao",
+  "0ab518d5-a1e3-4e92-b4a0-e2ee29376555": "nao",
+  "19736a32-8513-4f60-b9a9-172c0efd174e": "nao",
+  "a40caaba-2747-4a4e-a3b4-0d8b64c0e51b": "nao",
+  "86b004b1-41e8-4b3f-a045-60235f18a0e9": "nao",
+  "82213564-3971-447d-8ec8-5c94226817bc": "nao",
+  "9fe56377-634c-47c9-ac67-90f6e3e85205": "nao",
+  "3816fb1a-b15b-459d-b6d1-2a4820520621": "nao",
+  "9bd49a88-02d4-4b5a-92f7-5429554ae69a": "nao",
+  "ed0eb560-0e1b-4abe-8858-2c36b7acccbe": "nao",
+  "2f4faff7-717e-458d-ae4a-a8bbee8c78a4": "nao",
+  "fb6fd118-5c65-4667-b034-763bef998abd": "nao",
+  "8882bf1f-743d-41fc-b93f-4b71ae35df15": "nao",
+  "53c700b9-247d-4da2-9cfc-bb0e1d7bcf3d": "nao",
+  "db88f5c7-e505-4b4d-9232-0c4272f33dd7": "nao",
+  "30337cf0-9c99-4d42-a29b-f4ed67e2093a": "nao",
+  "8b595f97-9521-4aba-988a-b750afa4f97f": "nao",
+  "d0bf2e72-25e2-49c7-9f35-fbe7bc84ad3c": "nao",
+  "90f66d58-5d08-4029-8b97-59d5c046ed45": "nao",
+  "13778be2-9a52-4cf6-a42b-e07a05912628": "nao",
+  "61a62840-e433-4e17-bfaf-5102cc36973b": "nao",
+  "e5a3e2cc-826e-4e94-91a3-8aac0d259c4f": "nao",
+  "f6ff9869-eac8-41fb-935d-36370c4196f0": "nao",
+  "e2df9feb-bf51-427f-b480-46a1dd895d7b": "nao",
+  "4d0e93d6-3328-4d65-bedc-d710f3e9de41": "nao",
+  "dac606c2-6510-4f74-b936-77b737839154": "nao",
+  "f4b76789-c0ca-46af-9014-fc036f6d197f": "nao",
+  "de4b17bc-2506-4022-97cb-a2cc1405c0dd": "nao",
+  "862ded18-1d12-4a90-9997-7ba47192711d": "nao",
+  "494fbcbd-e3c8-435b-9aa6-d1deb79b334b": "nao",
+  "02961c3f-e455-45af-a514-482f2b6d1773": "nao",
+  "fdb4af42-1f59-47f1-9a5b-88969e5469d6": "nao",
+  "1163481c-3f1e-4398-9a18-312b2cc1eda3": "nao",
+  "ec345362-44f4-44f0-89e7-3a1435b3b882": "nao",
+  "03b448e7-c20b-435e-8398-a33c8a7e3aac": "nao",
+  "4c643003-abf7-46cc-99ce-6a0f0821f6a0": "nao",
+  "3506768d-20ae-4de9-9edf-5d717b707d2e": "nao",
+  "3d717852-d8ec-479f-bdba-8752f1b51915": "nao",
+  "f381cb52-e260-456c-bda6-89ee697a275c": "nao",
+  "5b687886-f013-461e-b916-eb0deaadde95": "nao",
+  "a5c5ff9b-f676-4238-8b10-e4d2e6f601af": "nao",
+  "a0041d00-a068-4f7b-9840-dbcd7ab230a3": "nao",
+  "f0f09e9a-b41f-48e5-a9ac-dee9bfb5d746": "nao",
+  "b407706c-f850-4e7e-9e0d-3375c36a5466": "nao",
+  "11ae33b6-bf3e-4d53-bd7f-89eb53552f28": "nao",
+  "d559dcaa-6771-40cf-8043-f92237619650": "nao",
+  "ea3aa03f-3664-428c-a7f7-11e2ba2f0d96": "nao",
+  "2798397b-30a6-4ffb-8d3c-4925d9f03518": "nao",
+  "f5dcd2c9-6e39-49c3-ae7e-b3f38b5cdc4f": "nao",
+  "e627b5e0-315b-48f6-9f5b-86b397571c53": "nao",
+  "ccc900d7-c746-4d12-8f0f-3bf7d2770b7b": "nao",
+  "60fe0ecf-dab7-4503-8379-4d0b9ff07532": "nao",
+  "af620e15-4369-4ef5-ac61-b188af12c9ad": "nao",
+  "b0f9c8a0-a43f-476d-a630-f577910e54be": "nao",
+  "ee86ee88-2523-449d-8ff0-f358d755fae3": "nao",
+  "aaf4d723-13eb-4ada-947b-5db0a8ed9981": "nao",
+  "260655dc-8556-42f0-9fc5-906e2c65d692": "nao",
+  "fd7e9410-486f-4bd1-9e30-d529af71383d": "nao",
+  "8520f150-f77c-4d28-8445-d4e7ee6a472e": "nao",
+  "491773dd-0ec9-43bb-b4a0-0b60d975a37c": "nao",
+  "0cc88849-46b6-459d-821f-17967c2c840a": "nao",
+  "960d1106-9de3-4bc4-bc00-fc7252a519b8": "nao",
+  "cc7e8338-e8de-412f-bd0f-d67cde8777db": "nao",
+  "0d06693b-521b-4f0c-99e6-f86e330e4120": "nao",
+  "0c5334e2-8db8-4982-867c-cd08e6707daf": "nao",
+  "4be67c7a-3599-4dfb-9ad0-3c539ed76e2b": "nao",
+  "08c1ecb7-7df2-4cbb-8553-bd97ff96bfd2": "nao",
+  "598e9209-00de-42a0-bc52-3dad49929e9e": "nao",
+  "5c6ea132-f996-469c-866d-3706c871e569": "nao",
+  "17898c20-c6fb-4112-a9d7-e44d7f59cd27": "nao",
+  "7a14c6d5-e087-4334-8731-975ff9cec873": "nao",
+  "4758cdb1-fe6e-453d-af34-6bcba526166b": "nao",
+  "dbeae016-5269-4b2a-9c22-7643a8c934b8": "nao",
+  "4088694e-a54d-4236-a9bd-b695ef7911a2": "nao",
+  "56be3c51-bc84-41ba-a621-822bc002e267": "nao",
+  "d0e79768-0c60-45ac-9841-acf968f712b9": "nao",
+  "23326b8c-dc77-4713-9411-acfaae0b3d93": "nao",
+  "cb7562b5-5b6d-4f1e-ba84-630cee041d5d": "nao",
+  "bdf7b90a-7bbb-43dc-b98d-f7e211b1c92e": "nao",
+  "77310598-3ca3-419f-b11f-1c708f459831": "nao",
+  "5ce71ee8-cfd1-4067-a615-4d49e73a7168": "nao",
+  "5d85df3a-8a09-4c25-9b43-27c6d6edf3f3": "nao",
+  "1027524b-a1ee-470b-b160-91616e5202b6": "nao",
+  "ef8f57c1-ad9d-4f2b-95d4-e4d865619487": "nao",
+  "42851bb2-556e-4398-ad6f-0c3d37a0f764": "nao",
+  "5297e5fc-e129-4c07-982b-edc3b0e498f1": "nao",
+  "099d807c-64a7-4919-9ddb-f4cc252c40b2": "nao",
+  "319dcde8-40af-4122-982c-2fa7703aa42f": "nao",
+  "72a0c9d7-edb3-48e2-9ffa-d8a85920209b": "nao",
+  "11179183-25e9-4c1b-a648-5d7115274e44": "nao",
+  "0251ab8c-6228-47a3-ac27-3c41a55d9110": "nao",
+  "97a9962a-aaee-4b4b-af9c-ba5790668517": "nao",
+  "441a7835-1038-4621-9816-bee309bb2298": "nao",
+  "b243935d-8233-4b84-808e-6844c13e4666": "nao",
+  "62d01b1a-dba9-48d8-91cd-e01897754a4c": "nao",
+  "7c0e87ba-db5b-4fe3-b9b8-c45da2843efb": "nao",
+  "5dfb2e24-852e-47ce-aba1-372b16ee8bb1": "nao",
+  "9e009c89-2601-415e-b227-1fef1582035a": "nao",
+  "3060a3ef-9fab-4dda-ae0d-9a59339f4c34": "nao",
+  "aab2f637-3f48-40cb-b501-535f75acf859": "nao",
+  "4b884bb2-9231-48b5-8713-d6bb21473e7e": "nao",
+  "34905417-4c37-41c3-b2c6-4076000c3b82": "nao",
+  "aff7cc1f-cb8a-4eb7-9e32-ab8f5735aa70": "nao",
+  "cb92dbef-01cb-4bd1-9e69-ddfbf21caa84": "nao",
+  "7c1e7bee-f3f1-4bfa-9d0f-0c1fced6a4e1": "nao",
+  "6d4155ce-a76a-461d-8315-889ae414ccd8": "nao",
+  "702a29f1-8773-4951-b265-e80c2e45d132": "nao",
+  "5c3f1e23-44db-48f4-b4d6-471a37fed54d": "nao",
+  "cc148c46-8ea3-4389-92e8-5cd92827b71b": "nao",
+  "f2041a3f-367e-4040-93c8-0ccfc412c23a": "nao",
+  "cf7f76f9-dca6-4bf4-bc6b-bb5c5092f8f7": "nao",
+  "8449f18e-03df-4fef-a9eb-1224093abcc0": "nao",
+  "b08b5cb1-169f-498e-8531-e404c7baf857": "nao",
+  "6974421f-da12-4bb0-8d13-5adf9e5130bd": "nao",
+  "06a490b8-27a6-4d22-9de8-4758e27e844b": "nao",
+  "01a0fba3-ce69-4b74-b72c-66131899adfd": "nao",
+  "d97760d3-6ec4-4e2a-89d8-8c33a13d6ff5": "nao",
+  "82ae89dc-6278-4816-b3b8-6beb7e37ffcd": "nao",
+  "83b6e3f0-9d3d-42a7-87d3-a8d25df91eff": "nao",
+  "de533680-4c29-4d6b-b0f3-1ed8906e146f": "nao",
+  "ac55efc9-0747-4973-a7f8-d68e4d652ccc": "nao",
+  "7ffd81a3-4395-4ade-bea9-0740282c9768": "nao",
+  "26f1fb84-736e-4c98-a9d3-b70dcf2d7582": "nao",
+  "22e87dba-8983-49f9-9871-d44d5b2a67a8": "nao",
+  "dbbf1697-8e4a-47b0-bd7c-0941c3bdb54f": "nao",
+  "83112fc3-b027-4cae-9cd0-84202939ff24": "nao",
+  "7b6791a3-7193-4b6d-bb54-bed59ba57e46": "nao",
+  "47e5f0dd-1b2e-465d-9061-6f06fd2a267b": "nao",
+  "065dad3f-9825-4b62-888e-58c30b5aeb76": "nao",
+  "c2c97df3-67f6-4d2a-8743-2a8ccfbc1398": "nao",
+  "5ee3a7a6-fe00-4f4b-858f-5ba47f161918": "nao",
+  "6662ae33-8d3a-4742-94ac-4fee84db7b4c": "nao",
+  "265a9e42-7caa-47b9-a503-74f9fefc989c": "nao",
+  "ea305a68-36de-4726-8771-eefcc899281a": "nao",
+  "e0916478-56cf-4289-978b-f60124cad377": "nao",
+  "0382cfca-d446-48aa-bfef-30216c77d2ed": "nao",
+  "153d945b-b1c4-41a8-a81a-a4c0ce42234c": "nao",
+  "a72e6d31-d8c6-434f-971f-6d20c9ce72bd": "nao",
+  "84109431-26d8-4487-9528-a2a44a949181": "nao",
+  "12f8668c-7c5e-464a-b856-ca5d7157fc51": "nao",
+  "974f84dc-1035-4300-9b8b-de070971aefc": "nao",
+  "520384e3-a2a7-4607-bb5c-eca557fe0bbc": "nao",
+  "e1e8df7d-32f2-42a0-a851-f6a683293e5e": "nao",
+  "236a4f25-6166-446e-9cac-8e0de80802bc": "nao",
+  "5873e927-4705-4644-98f9-1b9bdd681e1d": "nao",
+  "a0d284c5-60e1-497d-82e9-e0b0c9f100f6": "nao",
+  "50aacea0-a54a-492f-a6c7-81cc24211c26": "nao",
+  "2c1bf75f-40b8-43dc-875c-b09d616029f3": "nao",
+  "471718e1-803b-45fa-ae9e-a6886ae731ee": "nao",
+  "281dbd5f-e5a4-454e-9bc2-b2ebb817a1d2": "nao",
+  "8de332c0-16ae-428f-b159-6c79a7bec22f": "nao",
+  "48ac53c6-d19d-430a-a8af-91a69bc2ffd5": "nao",
+  "f4ffbb9f-c97f-4ce8-b628-7ccf72f3c677": "nao",
+  "85092da0-8413-41f0-9a17-81547676b804": "nao",
+  "df8d4a4d-73e1-4f40-bce2-049367b7fcd7": "nao",
+  "2a3c2842-0cb0-46e1-a1b9-6dfbfdaeeed6": "nao",
+  "d21a2ca9-e068-41a0-96fd-13a27a47d287": "nao",
+  "fecc5a97-0034-451c-98db-ab56d833d3f8": "nao",
+  "a2d56a7e-360c-4184-bcd5-31531f4bbbea": "nao",
+  "0fe17914-46a5-4afa-b381-440b739efbaf": "nao",
+  "75a9e326-440b-4f4e-8c47-c42c8b95f65d": "nao",
+  "1aee737b-a1a3-4923-a0a4-750a5e89f53b": "nao",
+  "f9c5d730-1ba1-4f85-91ac-c206855c7400": "nao",
+  "54c87866-fdd9-4315-b8f0-009f1bef40f6": "nao",
+  "6153996b-c207-45a5-83d4-77ef6f5a3ac2": "nao",
+  "184aa955-c62c-45dd-baa9-d81f3fb338dd": "nao",
+  "bb408026-70d4-4ce8-8b4d-5261226971c2": "nao",
+  "1abb68f2-715e-4a9c-9ae2-907f2cc5495d": "nao",
+  "ed155c18-23c6-4bad-8c4e-8a5234552cff": "nao",
+  "dfe5b952-4ee2-4b6c-844d-5e3ac8449d7c": "nao",
+  "d678a7b0-fc2a-4218-9a95-1656db276b10": "nao",
+  "924311e0-3772-4f8b-bcd9-3efb39fee09f": "nao",
+  "c909f71d-0956-4945-9eb7-3061fae12b31": "nao",
+  "d1c9a642-d6fd-4329-a168-b281903efc9d": "nao",
+  "d4728add-22dc-4268-b200-f5227690f3e5": "nao"
+ },
+ "sinteticos": [
+  {
+   "texto": "me manda uma foto de cada uma das 5 maiores capitais do Nordeste",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "quero a bandeira de cada estado do Brasil, uma imagem separada por estado",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "preciso de fotos do Cristo Redentor, da Torre Eiffel e do Coliseu",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "acha uma imagem pra cada planeta do sistema solar",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "busca foto de gato persa, siamês, maine coon e sphynx",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "uma foto de cada presidente do Brasil desde 1990",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "me mostra como são as árvores ipê, jacarandá e pau-brasil, uma imagem de cada",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "quero ver imagens dos 4 tipos de nuvem",
+   "rotulo": "imagem"
+  },
+  {
+   "texto": "quero o hino do Brasil, da Argentina e do Uruguai em MP3, um arquivo para cada",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "baixa o som de um leão, de um lobo e de uma baleia",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "me consegue o hino de cada país do Mercosul",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "pega o toque padrão do iPhone, do Nokia e do Samsung em mp3",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "quero o áudio de cada nota do violão, seis arquivos",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "baixa o canto do sabiá, do bem-te-vi e do canário",
+   "rotulo": "audio"
+  },
+  {
+   "texto": "qual o site oficial de cada uma: USP, Unicamp, UFRJ, UFMG, UFC e UnB? quero o link",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "me passa o link da documentação do Redis, do Postgres, do Kafka e do RabbitMQ",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "acha a página da Wikipédia de cada um dos Beatles",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "quero o repositório no GitHub do FastAPI, do Django e do Flask",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "link do edital de cada concurso: INSS, Receita e Polícia Federal",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "site da prefeitura das 3 maiores cidades do Ceará",
+   "rotulo": "pagina"
+  },
+  {
+   "texto": "Notícias de hoje sobre futebol, com link e data de cada uma.",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "lista os estados do Brasil e a capital de cada um",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "monta uma imagem só com as bandeiras da França, Itália e Alemanha lado a lado",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "compara Redis, Memcached e Valkey: quando usar cada um?",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "quero uma foto do Cristo Redentor",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "baixa o hino do Brasil em mp3",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "qual o site oficial da USP?",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "acende a luz da sala, do quarto e da cozinha",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "apaga os arquivos a.txt, b.txt e c.txt",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "manda oi pro João, pra Maria e pro Pedro",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "toca uma música de cada banda da minha playlist",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "me diz o que é um poodle, um beagle e um boxer",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "resume cada um dos PDFs que anexei",
+   "rotulo": "anexos",
+   "anexos": [
+    "extrato-jan.pdf",
+    "extrato-fev.pdf",
+    "extrato-mar.pdf"
+   ]
+  },
+  {
+   "texto": "põe o nome de cada imagem embaixo dela",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "Dá uma olhada nos arquivos .txt da pasta ~/Documents/ideias e me fala se as ideias fazem sentido",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "lê todos os PDFs da pasta ~/Downloads/contratos e me faz um resumo de cada um",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "resume os documentos que estão na pasta Relatórios da área de trabalho",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "confere as planilhas da pasta ~/financas/2026 e me diz se algum mês fechou no vermelho",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "analisa os textos que deixei na pasta ~/escrita e me diz qual está melhor",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "revisa os .md da pasta ~/notas e aponta os erros de português",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "o que tem nos arquivos da pasta /Users/usuario/Desktop/projeto-x?",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "compara os currículos que estão na pasta ~/Downloads/vagas",
+   "rotulo": "pasta"
+  },
+  {
+   "texto": "resume esses três anexos",
+   "rotulo": "anexos",
+   "anexos": [
+    "proposta-a.pdf",
+    "proposta-b.pdf",
+    "proposta-c.pdf"
+   ]
+  },
+  {
+   "texto": "lê as fotos que mandei e me diz o que está escrito em cada uma",
+   "rotulo": "anexos",
+   "anexos": [
+    "IMG_0412.jpg",
+    "IMG_0413.jpg",
+    "IMG_0414.jpg",
+    "IMG_0415.jpg"
+   ]
+  },
+  {
+   "texto": "aqui estão as notas fiscais do mês, soma tudo pra mim",
+   "rotulo": "anexos",
+   "anexos": [
+    "nf-0311.pdf",
+    "nf-0312.pdf",
+    "nf-0313.pdf"
+   ]
+  },
+  {
+   "texto": "compara esses dois contratos e me diz as diferenças",
+   "rotulo": "anexos",
+   "anexos": [
+    "contrato-2025.docx",
+    "contrato-2026.docx"
+   ]
+  },
+  {
+   "texto": "acha o .txt da pasta ~/Documents/ideias que fala de horário",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "lista os arquivos da pasta ~/Downloads",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "qual é o maior arquivo da minha pasta Downloads?",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "move os PDFs da área de trabalho para a pasta Documentos",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "apaga os arquivos .tmp da pasta ~/projeto",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "lê o arquivo ~/Documents/ideias/cafe.txt e me diz se faz sentido",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "procura na pasta Downloads o PDF do boleto da luz",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "quantos arquivos tem na pasta ~/fotos?",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "resume esse anexo",
+   "rotulo": "nao",
+   "anexos": [
+    "relatorio-anual.pdf"
+   ]
+  },
+  {
+   "texto": "o que diz esse arquivo?",
+   "rotulo": "nao",
+   "anexos": [
+    "carta.docx"
+   ]
+  },
+  {
+   "texto": "renomeia todas as fotos da pasta ~/viagem com a data",
+   "rotulo": "nao"
+  },
+  {
+   "texto": "zipa a pasta ~/projeto e me manda",
+   "rotulo": "nao"
+  }
+ ]
+}

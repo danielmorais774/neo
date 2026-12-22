@@ -18,6 +18,8 @@ from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 from core.session.embedding_service import EmbeddingService
+from core.session.fake_tool_text import strip_fake_tool_text_logged
+from core.session.tool_note import TOOL_NOTE_HEADER, strip_tool_trace_note
 from db.async_client import AsyncPostgresClient
 from db.models.conversation import ConversationMessage, ConversationSession
 from shared.config import get_settings
@@ -56,13 +58,45 @@ def _flag(settings: object, nome: str, default: bool) -> bool:
 #: seletor de sessões) e nada mais mexe nisso. Prefixos porque o mesmo cliente
 #: aparece com sufixo (`neo-desktop`, `neo-desktop-tauri`). Ver
 #: ``PersistentSessionManager._is_user_owned_chat``.
-_CHAT_SERVICE_PREFIXES = ("neo-desktop", "desktop-chat", "neo-panel")
+_CHAT_SERVICE_PREFIXES = ("neo-desktop", "desktop-chat", "neo-panel", "neo-mobile")
+
+
+def is_scheduled_task_session(session: object) -> bool:
+    """A sessão é a conversa de uma tarefa agendada?
+
+    Ela nasce em ``ScheduleService._task_session`` com ``scheduled_task_id`` no
+    metadata (docs/agenda-conversa-por-tarefa-plan.md §3.8) e é dona de si, como a
+    conversa do usuário: não expira pelo relógio nem rotaciona por assunto. Sem
+    isto, uma tarefa diária passava das 12h paradas e ganhava sessão nova a cada
+    disparo (o ar-condicionado tinha 31).
+    """
+    meta = getattr(session, "extra_metadata", None) or {}
+    return bool(meta.get("scheduled_task_id"))
+
+
+def is_bot_step_session(session: object) -> bool:
+    """A sessão é uma sessão filha (docs/bots-sessao-filha-plan.md)?
+
+    Dona de si como a conversa da tarefa: a alteração pedida dias depois tem de cair
+    NELA (o PDF e os caminhos estão lá), e não numa sessão nova criada pelo relógio.
+    """
+    if str(getattr(session, "service", "") or "") == "neo-bot-step":
+        return True
+    meta = getattr(session, "extra_metadata", None) or {}
+    return bool(meta.get("bot_step"))
 
 # Quantas mensagens do assistente (as mais recentes) ganham a nota técnica —
 # só o turno imediatamente anterior importa pra continuidade de curto prazo
 # ("cade os arquivos?"); memória de longo prazo é papel do PKS, não daqui.
 _TOOL_TRACE_ENRICH_LAST_N_ASSISTANT = 2
 _TOOL_TRACE_NOTE_MAX_CHARS = 800
+
+
+#: Resposta que usou conteúdo de fora da conversa (leitura de arquivo, página, conclusão
+#: de tarefa, conteúdo do catálogo). Ela fica no histórico do cérebro, mas a memória do
+#: usuário (preferências e PKS) não aprende com ela. Ver ``indice_prompt.de_fora``.
+METADATA_CONTEUDO_DE_FORA = "conteudo_de_fora"
+HISTORICO_CONTEUDO_DE_FORA = "_conteudo_de_fora"
 
 
 def _render_tool_trace_note(extra_metadata: dict[str, Any] | None) -> str | None:
@@ -79,55 +113,139 @@ def _render_tool_trace_note(extra_metadata: dict[str, Any] | None) -> str | None
     files = extra_metadata.get("files") or []
     if not trace and not files:
         return None
-    lines = [
-        "[nota técnica automática do turno anterior — não é algo que você disse; "
-        "use como contexto do que já foi feito, não repita isso ao usuário]"
+    passos_max, teto = _limites_da_nota()
+    rodape = [
+        f"- entregue ao usuário: '{f.get('name')}' (file_id={f.get('file_id')})" for f in files[:5]
     ]
-    for entry in trace[:8]:
-        tool = entry.get("tool", "?")
+    grupos = [_linhas_da_entrada(e) for e in trace if isinstance(e, dict)]
+    # Os passos MAIS RECENTES primeiro, enquanto couberem: com o turno inteiro no
+    # trace (idas ao Mac incluídas, fai_20261210_q4kn), os primeiros costumam ser a
+    # exploração e os últimos, o que valeu.
+    def _linha_dos_omitidos(n: int) -> str:
+        return f"- (+{n} passo(s) antes destes neste turno, não listados)"
+
+    # O espaço da linha dos omitidos é reservado antes: sem isso ela empurrava o
+    # rodapé dos arquivos entregues para fora do teto.
+    usado = (
+        len(TOOL_NOTE_HEADER) + sum(len(linha) + 1 for linha in rodape)
+        + (len(_linha_dos_omitidos(len(grupos))) + 1 if len(grupos) > 1 else 0)
+    )
+    escolhidos: list[list[str]] = []
+    for grupo in reversed(grupos[-passos_max:]):
+        custo = sum(len(linha) + 1 for linha in grupo)
+        if escolhidos and usado + custo > teto:
+            break
+        escolhidos.append(grupo)
+        usado += custo
+    escolhidos.reverse()
+    lines = [TOOL_NOTE_HEADER]
+    if omitidos := len(grupos) - len(escolhidos):
+        lines.append(_linha_dos_omitidos(omitidos))
+    for grupo in escolhidos:
+        lines.extend(grupo)
+    lines.extend(rodape)
+    return "\n".join(lines)[:teto]
+
+
+def _limites_da_nota() -> tuple[int, int]:
+    """(passos, caracteres) da nota, do ``[cerebro]`` do neo.toml."""
+    try:
+        from shared.ajustes import ajustes
+
+        cfg = ajustes().cerebro
+        return cfg.nota_turno_passos, cfg.nota_turno_chars
+    except Exception:  # noqa: BLE001 — ajuste ilegível não tira a nota do turno
+        return 8, _TOOL_TRACE_NOTE_MAX_CHARS
+
+
+def _linhas_da_entrada(entry: dict[str, Any]) -> list[str]:
+    """As linhas de UMA entrada do ``tool_trace`` na nota do turno anterior."""
+    lines: list[str] = []
+    tool = entry.get("tool", "?")
+    if entry.get("no_mac"):
+        # Passo que rodou na máquina do usuário (busca, comando, arquivo): o que
+        # foi pedido e o que voltou, para o turno seguinte não refazer nem
+        # procurar o achado no histórico de conversas (diário 299bb824).
+        chamada = str(entry.get("chamada") or tool)
+        linha = f"- {tool} no Mac: `{chamada}`"
+        if entry.get("argumentos"):
+            linha += f" {entry['argumentos']}"
         if not entry.get("ok", True):
-            lines.append(f"- {tool}: falhou ({entry.get('error', '?')})")
-        elif tool == "neo_write_file":
-            lines.append(f"- {tool} → {entry.get('path')} ({entry.get('bytes')} bytes)")
-        elif tool == "neo_bash":
-            lines.append(f"- {tool} → `{entry.get('command')}` (exit={entry.get('exit_code')})")
-        elif tool == "file_save":
-            lines.append(f"- {tool} → '{entry.get('name')}' salvo no catálogo")
-        elif tool == "email_inbox":
-            msgs = entry.get("mensagens") or []
-            lines.append(
-                f"- {tool} (janela {entry.get('janela_min')} min): {len(msgs)} mensagem(ns)"
-            )
-            for m in msgs[:3]:
-                anexos = ", ".join(str(a) for a in (m.get("anexos") or [])[:3])
-                lines.append(
-                    f"  · id {m.get('id')} · '{m.get('assunto')}' · de {m.get('de')} · "
-                    f"{m.get('quando')}" + (f" · anexos: {anexos}" if anexos else "")
-                )
-        elif tool == "email_message":
-            anexos = ", ".join(
-                f"{a.get('indice')}={a.get('nome')}" for a in (entry.get("anexos") or [])[:3]
-            )
-            lines.append(
-                f"- {tool} id {entry.get('id')}: '{entry.get('assunto')}' de {entry.get('de')}, "
-                f"texto {entry.get('texto_chars')} chars"
-                + (f", anexos: {anexos}" if anexos else ", sem anexo")
-            )
-        elif tool == "email_anexo":
-            lines.append(
-                f"- {tool} → '{entry.get('name')}' no catálogo (file_id={entry.get('file_id')})"
-            )
-        elif entry.get("async_job"):
-            # Job aberto: o resumo genérico sai vazio ("neo_bash_background: "),
-            # e o que o próximo turno precisa é saber QUAL job está rodando.
-            lines.append(
-                f"- {tool} → job '{entry.get('job_title') or '?'}' (job_id={entry.get('job_id')})"
-            )
+            linha += f" → falhou ({entry.get('error') or '?'})"
+        elif entry.get("saida"):
+            linha += f" → {entry['saida']}"
         else:
-            lines.append(f"- {tool}: {str(entry.get('summary', ''))[:120]}")
-    for f in files[:5]:
-        lines.append(f"- entregue ao usuário: '{f.get('name')}' (file_id={f.get('file_id')})")
-    return "\n".join(lines)[:_TOOL_TRACE_NOTE_MAX_CHARS]
+            linha += " → ok, sem saída"
+        return [linha]
+    if not entry.get("ok", True):
+        lines.append(f"- {tool}: falhou ({entry.get('error', '?')})")
+    elif tool == "neo_write_file":
+        lines.append(f"- {tool} → {entry.get('path')} ({entry.get('bytes')} bytes)")
+    elif tool == "neo_bash":
+        lines.append(f"- {tool} → `{entry.get('command')}` (exit={entry.get('exit_code')})")
+    elif tool == "file_save":
+        lines.append(f"- {tool} → '{entry.get('name')}' salvo no catálogo")
+    elif tool == "neo_buscar_por_item" and entry.get("arquivos"):
+        # Os ids moram no registro de arquivos (ledger): aqui só o que fazer com eles.
+        lines.append(
+            f"- {tool}: {str(entry.get('summary', ''))[:200]}. As fotos estão no catálogo (ids em ARQUIVOS DESTA "
+            "CONVERSA). Juntar numa imagem só: composicao_fotos(ultima_busca=true), da skill "
+            "composicao-imagens. Não busque de novo"
+        )
+    elif tool == "email_inbox":
+        msgs = entry.get("mensagens") or []
+        lines.append(
+            f"- {tool} [{entry.get('credencial') or '?'}] {entry.get('caixa') or ''} "
+            f"(janela {entry.get('janela_min')} min): {entry.get('count', len(msgs))} mensagem(ns)"
+        )
+        for m in msgs[:3]:
+            anexos = ", ".join(str(a) for a in (m.get("anexos") or [])[:3])
+            lines.append(
+                f"  · id {m.get('id')} · '{m.get('assunto')}' · de {m.get('de')} · "
+                f"{m.get('quando')}" + (f" · anexos: {anexos}" if anexos else "")
+            )
+    elif tool == "email_buscar":
+        periodo = entry.get("periodo") or {}
+        lines.append(
+            f"- {tool} [{entry.get('credencial')}] {entry.get('caixa') or ''} `{entry.get('consulta')}`: "
+            f"{entry.get('total')} achado(s), página {entry.get('pagina')} de "
+            f"{entry.get('paginas')}"
+            + (
+                f", de {periodo.get('primeira')} a {periodo.get('ultima')}"
+                if periodo else ""
+            )
+            + (" · busca parcial" if entry.get("parcial") else "")
+        )
+        for m in (entry.get("mensagens") or [])[:5]:
+            lines.append(
+                f"  · id {m.get('id')} · '{m.get('assunto')}' · de {m.get('de')} · "
+                f"{m.get('quando')}"
+            )
+    elif tool == "email_message":
+        anexos = ", ".join(
+            f"{a.get('indice')}={a.get('nome')}" for a in (entry.get("anexos") or [])[:3]
+        )
+        lines.append(
+            f"- {tool} [{entry.get('credencial') or '?'}] id {entry.get('id')}: "
+            f"'{entry.get('assunto')}' de {entry.get('de')}, "
+            f"texto {entry.get('texto_chars')} chars"
+            + (f", anexos: {anexos}" if anexos else ", sem anexo")
+        )
+    elif tool == "email_anexo":
+        lines.append(
+            f"- {tool} → '{entry.get('name')}' no catálogo (file_id={entry.get('file_id')})"
+        )
+    elif entry.get("async_job"):
+        # Job aberto: o resumo genérico sai vazio ("neo_bash_background: "),
+        # e o que o próximo turno precisa é saber QUAL job está rodando.
+        lines.append(
+            f"- {tool} → job '{entry.get('job_title') or '?'}' (job_id={entry.get('job_id')})"
+        )
+    else:
+        lines.append(f"- {tool}: {str(entry.get('summary', ''))[:120]}")
+    if referencia := entry.get("output_ref"):
+        lines.append(f"  · saída completa: output_query(output={referencia!r})")
+    return lines
 
 
 #: Texto já sem acento e em minúsculas (``_normalize_context_text``).
@@ -196,9 +314,12 @@ class PersistentSessionManager:
         if session_id:
             session = await self.db.get_conversation_session(session_id)
             if session:
-                if not self._is_user_owned_chat(service, mode) and self._is_expired(
-                    session, mode=mode
-                ):
+                dona_de_si = (
+                    self._is_user_owned_chat(service, mode)
+                    or is_scheduled_task_session(session)
+                    or is_bot_step_session(session)
+                )
+                if not dona_de_si and self._is_expired(session, mode=mode):
                     logger.info(f"Sessão {session.id} expirada por inatividade")
                     await self.close_session(session.id, reason="inactivity")
                     session = await self.db.create_conversation_session(
@@ -348,6 +469,12 @@ class PersistentSessionManager:
         mission_id: UUID | None = None,
     ) -> ConversationMessage:
         """Adiciona mensagem com contagem de tokens e embedding opcional."""
+        # Nota técnica vazada pelo modelo não entra no banco: no turno seguinte
+        # ela viraria exemplo de "como o assistente fala" (ver core.session.tool_note).
+        # Nem a tool do caderno escrita como texto (core.session.fake_tool_text).
+        if role == "assistant":
+            content = strip_tool_trace_note(content) or content
+            content = strip_fake_tool_text_logged(content, where="banco") or content
         embedding = None
         if generate_embedding and self.embeddings.available and role in ("user", "assistant"):
             try:
@@ -495,7 +622,8 @@ class PersistentSessionManager:
         4. Se um embedding da mensagem atual chegar, mescla por similaridade as
            mensagens da própria sessão que não couberam na janela.
 
-        Retorna lista de {role, content} (sem token_count — limpo para o LLM).
+        Retorna role, content e metadados internos (sem token_count). O ID permite
+        ao recall excluir mensagens já entregues; não é enviado ao LLM.
         """
         limit = limit if limit is not None else self.settings.history_limit_messages
         if max_tokens_budget is None:
@@ -654,22 +782,60 @@ class PersistentSessionManager:
         return new_relevant + budgeted
 
     def _render_history(self, budgeted: list[dict[str, Any]]) -> list[dict[str, str]]:
-        """Corta para {role, content} e anexa a nota técnica de tools.
+        """Corta para {role, content} e põe a nota técnica de tools em ``tool_note``.
 
-        A nota (tools executadas, arquivos criados) vai SÓ no content mandado
-        pro LLM — o texto salvo no banco, que é o que o chat mostra, nunca é
-        tocado, porque a enriquização acontece aqui e não em `add_message`.
+        A nota NÃO vai mais colada no ``content`` do assistente: colada, o modelo
+        a imitava e escrevia uma nota inventada na resposta (sessão 0a115557).
+        Ela vai num campo à parte, e quem monta mensagens pro LLM a emite como
+        mensagem ``system`` (``core.session.tool_note.expand_tool_notes``).
+        Quem só lê o texto da conversa nem vê o campo.
+
+        O ``content`` do assistente passa pelo filtro de nota e pelo de tool
+        escrita como texto (``[[wm_write]] … [[/wm_write]]``): cura mensagens que
+        já foram salvas assim, e que o modelo copiava (sessão 260211a5).
         """
+        from core.jobs.camadas import nota_de_bastidores
+        from core.mailbox.context import caixa_do_turno
+        from shared.ajustes import ajustes
+
+        cfg = ajustes().delivery
         result: list[dict[str, str]] = []
         enriched = 0
+        #: Os bastidores das entregas de job (aba, diário, uuid de retomada) saíram
+        #: do texto do balão (docs/resposta-final-e-bastidores-plan.md). Voltam ao
+        #: cérebro aqui, como nota de sistema, nas N entregas mais recentes — e não
+        #: só nas 2 últimas respostas, como a nota das tools: um "pode continuar"
+        #: três mensagens depois ainda precisa do uuid.
+        bastidores_restantes = cfg.backstage_note_last_n
         for m in reversed(budgeted):
             content = m["content"]
-            if m["role"] == "assistant" and enriched < _TOOL_TRACE_ENRICH_LAST_N_ASSISTANT:
-                note = _render_tool_trace_note(m.get("extra_metadata"))
+            entry: dict[str, str] = {"role": m["role"], "content": content}
+            if m.get("_message_id"):
+                entry["_message_id"] = m["_message_id"]
+            if m["role"] == "assistant":
+                if (m.get("extra_metadata") or {}).get(METADATA_CONTEUDO_DE_FORA):
+                    entry[HISTORICO_CONTEUDO_DE_FORA] = "true"
+                content = strip_tool_trace_note(content) or content
+                entry["content"] = strip_fake_tool_text_logged(content, where="histórico") or content
+                note = ""
+                if enriched < _TOOL_TRACE_ENRICH_LAST_N_ASSISTANT:
+                    note = _render_tool_trace_note(m.get("extra_metadata")) or ""
+                    if note:
+                        enriched += 1
+                        credencial = caixa_do_turno(m.get("extra_metadata"))
+                        if credencial:
+                            entry["email_credencial"] = credencial
+                if bastidores_restantes > 0:
+                    nota_b = nota_de_bastidores(
+                        (m.get("extra_metadata") or {}).get("delivery"),
+                        cfg.backstage_note_max_chars,
+                    )
+                    if nota_b:
+                        bastidores_restantes -= 1
+                        note = f"{note}\n{nota_b}" if note else f"{TOOL_NOTE_HEADER}\n{nota_b}"
                 if note:
-                    content = f"{content}\n\n{note}"
-                    enriched += 1
-            result.append({"role": m["role"], "content": content})
+                    entry["tool_note"] = note
+            result.append(entry)
         result.reverse()
         return result
 
@@ -724,6 +890,11 @@ class PersistentSessionManager:
             base["reason"] = (
                 f"canal {session.service or 'chat'} — a sessão só muda quando o usuário muda"
             )
+            base["duration_ms"] = (_time.monotonic() - t0) * 1000
+            return base
+
+        if is_scheduled_task_session(session):
+            base["reason"] = "conversa de tarefa agendada — uma tarefa, uma conversa"
             base["duration_ms"] = (_time.monotonic() - t0) * 1000
             return base
 

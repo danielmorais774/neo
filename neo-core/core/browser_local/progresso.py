@@ -15,14 +15,19 @@ presente nos 13 questionários medidos) diz em qual item a tarefa está e quanto
 são; e o device lê o controle DEPOIS do clique ("→ SELECIONADO"), que diz qual
 alternativa ficou marcada.
 
-**Marcada não é respondida.** No Portal a marcação só vale depois de
+**Marcada não é respondida.** No sistema a marcação só vale depois de
 "Responder" (que salva e já pula para a questão seguinte). Respondida é:
 
 - um clique de confirmação depois de marcar (`_CONFIRMA`);
 - a página trocar de item logo depois da marcação (o 12axes avança sozinho);
 - para quem só confere ou extrai, a alternativa JÁ marcada com o botão de
-  confirmação desabilitado — é como o Portal mostra uma resposta salva (antes de
-  marcar, o "Responder" também vem desabilitado, mas aí não há marcada).
+  confirmação desabilitado — é como o sistema mostra uma resposta salva (antes de
+  marcar, o "Responder" também vem desabilitado, mas aí não há marcada);
+- a alternativa que a página JÁ mostrava marcada, quando o placar da própria
+  página, no mesmo snapshot do contador, diz que a série está completa
+  ("Avaliação 100% concluída"). No job ad9db2e9 (sessão e89667bb, 03/12) as 10
+  já estavam salvas, o "Responder" seguia habilitado com a marcada, e o livro
+  entregou "a página confirma 0 de 10" com a página dizendo 100%.
 
 **Sem contador na página** (decisão do Daniel, 2026-11-08: a opção "c"), o
 total vem do PEDIDO ("são 10 questões") e o código conta as marcações que o
@@ -44,7 +49,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 #: O contador do SITE. Só os substantivos medidos nos diários: "Questão N de N
-#: Responder Finalizar" (Portal), "Pergunta N de N N% concluído" e "Identificando
+#: Responder Finalizar", "Pergunta N de N N% concluído" e "Identificando
 #: seu arquétipo N de N" (12axes). "Passo N de M" fica de fora de propósito: é
 #: como o próprio driver escreve o orçamento dele, e é como cadastro e checkout
 #: numeram etapas que não são perguntas.
@@ -60,6 +65,18 @@ _CONFIRMA = re.compile(
     r"continuar|next|submit|check)\b",
     re.IGNORECASE,
 )
+
+#: O placar AGREGADO que a própria página escreve: "Avaliação 100% concluída.
+#: Clique em finalizar" e "40% concluído do formulário", "N% concluído"
+#: (12axes), "N% respondido" (cartão do agendamento). Só vale no snapshot que tem
+#: o contador, e com UM valor só: dois percentuais na mesma tela são outra coisa.
+_CONCLUSAO_DA_PAGINA = re.compile(
+    r"\b(\d{1,3})\s?%\s*(?:conclu[ií]d[oa]|complet[oa]|respondid[oa]|completed?|done|answered)\b",
+    re.IGNORECASE,
+)
+
+#: O trecho da página que vai para a entrega como prova.
+_TRECHO_MAX = 120
 
 #: O total que o PEDIDO declara, para a página que não numera as questões.
 #: Medido nas tarefas dos 20 diários: "quiz de 36 perguntas", "atividade de 10
@@ -139,6 +156,23 @@ def ler_contador(snapshot: dict) -> tuple[str, str, int, int] | None:
     return None
 
 
+def ler_conclusao(snapshot: dict) -> tuple[int, str] | None:
+    """``(percentual, linha da página)`` do placar agregado, ou ``None``.
+
+    Dois percentuais diferentes na mesma tela não dizem qual é o da série.
+    """
+    achados: dict[int, str] = {}
+    for texto in _textos(snapshot):
+        for linha in texto.splitlines():
+            for m in _CONCLUSAO_DA_PAGINA.finditer(linha):
+                pct = int(m.group(1))
+                if 0 <= pct <= 100:
+                    achados.setdefault(pct, " ".join(linha.split())[:_TRECHO_MAX])
+    if len(achados) != 1:
+        return None
+    return next(iter(achados.items()))
+
+
 def _limpo(rotulo: str) -> str:
     texto = " ".join(str(rotulo or "").split())
     return texto if len(texto) <= _ROTULO_MAX else texto[:_ROTULO_MAX].rstrip() + "…"
@@ -154,7 +188,7 @@ def _mesmo_rotulo(a: str, b: str) -> bool:
 def _marcadas(snapshot: dict) -> list[str]:
     """O que a página mostra marcado agora (rádio/caixa), sem repetir.
 
-    O Portal manda cada alternativa duas vezes — o `<label>` com o texto e o rádio
+    O sistema manda cada alternativa duas vezes — o `<label>` com o texto e o rádio
     sem texto — e as duas vêm `[marcado]`; a sem texto não diz nada.
     """
     vistos: list[str] = []
@@ -165,6 +199,11 @@ def _marcadas(snapshot: dict) -> list[str]:
         if texto and not any(_mesmo_rotulo(texto, v) for v in vistos):
             vistos.append(texto)
     return vistos if len(vistos) <= _MARCADAS_MAX else []
+
+
+def _painel_aberto(snapshot: dict) -> bool:
+    """Há menu/diálogo aberto na página (os elementos dele vêm com `menu`)."""
+    return any(item.get("menu") for item in snapshot.get("elements") or [])
 
 
 def _confirmacao_desabilitada(snapshot: dict) -> bool:
@@ -219,9 +258,25 @@ class Serie:
     nome: str
     total: int
     itens: dict[int, ItemDoProgresso] = field(default_factory=dict)
+    #: A linha do placar agregado da página quando ela diz que a série está
+    #: completa (100%), do snapshot mais recente da série. Vazia se não diz.
+    completa_pela_pagina: str = ""
+    #: O último percentual que a página mostrou para a série, se mostrou.
+    pct_pagina: int | None = None
 
     def respondidas(self) -> list[int]:
         return [n for n, i in self.itens.items() if i.respondida]
+
+    def contadas(self) -> int:
+        """Respondidas para o placar: as que têm ✓ e, com a página dizendo 100%,
+        as que a tarefa não viu (a página responde por elas)."""
+        return len(self.respondidas()) + (len(self.nao_vistas()) if self.completa_pela_pagina else 0)
+
+    def pendentes_encontradas(self) -> list[int]:
+        """Sem ✓ e já marcadas quando a tarefa chegou, sem a tarefa mexer: não
+        há prova de que estão salvas, e também não há de que faltam."""
+        return [n for n, i in self.itens.items()
+                if i.marcada and not i.respondida and i.como == "já estava"]
 
     def so_marcadas(self) -> list[int]:
         return [n for n, i in self.itens.items() if i.marcada and not i.respondida]
@@ -254,9 +309,107 @@ class Progresso:
         #: marcação é de outra questão.
         self._fronteira = True
         self._marcou_agora_sem_numero = False
+        #: O botão de envio foi clicado com este item marcado. Quem dá o ✓ é o
+        #: snapshot SEGUINTE, não o rótulo do botão. No job 542b36dc o
+        #: "Próxima questão" deu ✓ à Q2, e a página respondeu com «Confirme sua
+        #: resposta: você alterou a questão 2 e não clicou em responder».
+        self._enviou_agora: tuple[str, int] | None = None
+        self._enviou_sem_numero = False
+        #: A tarefa marcou outra alternativa numa questão numerada (clicar na que
+        #: a página já mostrava não conta).
+        self._marcou_numerada = False
+        #: O placar agregado da página na hora do envio, para ver se ele subiu.
+        self._pct_antes_do_envio: int | None = None
 
     def __bool__(self) -> bool:
         return bool(self.series) or self._sem_contador()
+
+    def placar(self) -> tuple[int, int] | None:
+        """``(respondidas, total)`` pelo contador da página, somando as séries.
+
+        Desde o E4 (docs/browser-envio-por-item-e-recusas-plan.md) o ✓ só sai com
+        prova da página: o contador avançou ou o botão de envio ficou
+        desabilitado. Por isso o placar serve de prova do efeito. Sem contador,
+        devolve None: a contagem pelo pedido (`_sem_contador`) é estimativa.
+        """
+        series = [s for s in self.series.values() if s.total]
+        if not series:
+            return None
+        return sum(s.contadas() for s in series), sum(s.total for s in series)
+
+    def placar_detalhado(self) -> dict | None:
+        """O placar com o que a tarefa NÃO viu separado do que viu sem ✓.
+
+        "Não vista" não é "sem resposta". No job b6e4f89b as 10 já estavam
+        salvas e a tarefa só abriu a 1, a 2 e a 10. O "3 de 10" saiu como "as
+        que estão sem ✓ não tiveram o envio confirmado", mas 3–9 só não tinham
+        sido abertas.
+        """
+        placar = self.placar()
+        if placar is None:
+            return None
+        series = [s for s in self.series.values() if s.total]
+        # Com a página dizendo 100%, a não vista não é dúvida: a página responde
+        # por ela, e mandar a tarefa abrir uma a uma só gasta passo.
+        nao_vistas = sorted(n for s in series if not s.completa_pela_pagina for n in s.nao_vistas())
+        pendentes = sorted(n for s in series for n, i in s.itens.items() if not i.respondida)
+        encontradas = sorted(n for s in series for n in s.pendentes_encontradas())
+        # O que ESTA tarefa fez, contado no livro: a conclusão da entrega diz
+        # quantas enviou sem depender do modelo (o `done` do job c8826fea disse
+        # "as 4 pendentes" com 7 enviadas).
+        enviadas = sorted(n for s in series for n, i in s.itens.items()
+                          if i.respondida and i.como == "marquei")
+        ja_estavam = sorted(n for s in series for n, i in s.itens.items() if i.como == "já estava")
+        return {
+            "respondidas": placar[0],
+            "total": placar[1],
+            "vistas": sum(len(s.itens) for s in series),
+            "nao_vistas": nao_vistas,
+            "nao_vistas_faixas": _faixas(nao_vistas),
+            "pendentes": pendentes,
+            "pendentes_faixas": _faixas(pendentes),
+            # Pendentes que a tarefa ENCONTROU marcadas e não tocou: "não
+            # provada" não é "não respondida" (job ad9db2e9).
+            "pendentes_encontradas": encontradas,
+            "pendentes_encontradas_faixas": _faixas(encontradas),
+            "pendentes_minhas_faixas": _faixas([n for n in pendentes if n not in encontradas]),
+            "pagina": self.conclusao_da_pagina(),
+            "nada_marcado_nesta_tarefa": self.nada_marcado_nesta_tarefa(),
+            "enviadas_nesta_tarefa": enviadas,
+            "enviadas_nesta_tarefa_faixas": _faixas(enviadas),
+            "ja_estavam": ja_estavam,
+            "ja_estavam_faixas": _faixas(ja_estavam),
+        }
+
+    def conclusao_da_pagina(self) -> str:
+        """A linha da página que diz "100%" — só se TODA série com total a diz."""
+        series = [s for s in self.series.values() if s.total]
+        if not series or not all(s.completa_pela_pagina for s in series):
+            return ""
+        return " · ".join(dict.fromkeys(s.completa_pela_pagina for s in series))
+
+    def nada_marcado_nesta_tarefa(self) -> bool:
+        """A tarefa não marcou nada numa questão numerada: só encontrou."""
+        return bool(self.series) and not self._marcou_numerada
+
+    def marca_de_producao(self) -> tuple[int, int, int, int]:
+        """O que o progresso já provou, para o freio de improdutividade.
+
+        Sobe quando uma questão ganha ✓ (ou a página diz que a série fechou),
+        quando a tarefa encontra uma questão que JÁ ESTAVA marcada (descoberta,
+        com teto no total da série), quando um envio de marcação é confirmado,
+        ou quando uma questão NOVA é marcada. Ver uma questão nova sem resposta
+        NÃO sobe: folhear perguntas é o giro que o freio existe para pegar
+        (`test_clique_que_nao_marca_nada_segue_a_regua_de_antes`). No job
+        fbfcbb26 o freio só contava nota nova e matou um questionário que
+        salvava uma questão a cada 2 ou 3 passos.
+        """
+        return (
+            sum(s.contadas() for s in self.series.values()),
+            sum(1 for s in self.series.values() for i in s.itens.values() if i.como == "já estava"),
+            sum(1 for m in self.marcacoes if m.respondida),
+            len(self.marcacoes),
+        )
 
     def _sem_contador(self) -> bool:
         """Contagem pelo pedido: só sem contador nenhum no job e com total declarado."""
@@ -273,6 +426,31 @@ class Progresso:
         """Cada snapshot: em que item a página está e o que ela já mostra marcado."""
         contador = ler_contador(snapshot)
         agora = (contador[0], contador[2]) if contador else None
+        conclusao = ler_conclusao(snapshot) if contador else None
+        # Painel aberto logo depois do envio = a página SEGUROU a resposta
+        # (confirmação, guarda de saída, erro). Não há ✓ sem a página aceitar.
+        segurou = _painel_aberto(snapshot)
+        if self._enviou_agora is not None:
+            item = self._item(self._enviou_agora)
+            # O placar da página SUBIU logo depois do envio: ela contou a
+            # resposta. Vale na última questão, em que nada avança e o botão
+            # pode seguir habilitado.
+            subiu = (conclusao is not None and agora is not None and agora[0] == self._enviou_agora[0]
+                     and self._pct_antes_do_envio is not None and conclusao[0] > self._pct_antes_do_envio)
+            if (item is not None and item.marcada and not segurou
+                    and (agora != self._enviou_agora or _confirmacao_desabilitada(snapshot) or subiu)):
+                item.respondida = True
+            self._enviou_agora = None
+            self._pct_antes_do_envio = None
+        if self._enviou_sem_numero:
+            self._enviou_sem_numero = False
+            if not segurou and self.marcacoes:
+                self.marcacoes[-1].respondida = True
+                self._fronteira = True
+                self._marcou_agora_sem_numero = False
+        if segurou:
+            # O avanço por marcação também não vale com a página segurando.
+            self._marcou_agora = None
         if self._marcou_agora is not None and agora != self._marcou_agora:
             item = self._item(self._marcou_agora)
             if item is not None and item.marcada:
@@ -291,9 +469,21 @@ class Progresso:
         # "7 de 7" quando a resposta abriu uma pergunta a mais.
         serie.total = total
         item = serie.itens.setdefault(numero, ItemDoProgresso(numero))
+        serie.pct_pagina = conclusao[0] if conclusao else None
+        serie.completa_pela_pagina = conclusao[1] if conclusao and conclusao[0] == 100 else ""
         marcadas = _marcadas(snapshot)
-        if not marcadas:
-            return
+        if marcadas:
+            self._ver_marcadas(item, marcadas, snapshot, segurou)
+        if serie.completa_pela_pagina and not segurou:
+            # A página diz que a série está completa: o que ela mostrava marcado
+            # (e esta tarefa não trocou) está salvo. A marcação NOSSA sem envio
+            # não entra: o 100% é da resposta antiga, não da nova.
+            for pendente in serie.itens.values():
+                if pendente.marcada and not pendente.respondida and pendente.como != "marquei":
+                    pendente.respondida = True
+
+    def _ver_marcadas(self, item: ItemDoProgresso, marcadas: list[str], snapshot: dict,
+                      segurou: bool) -> None:
         rotulo = "; ".join(marcadas)
         if not item.marcada:
             item.marcada, item.como = rotulo, "já estava"
@@ -301,7 +491,7 @@ class Progresso:
             # A página é a verdade: o que está marcado agora não é o que eu
             # marquei (ou o que ela mostrava antes).
             item.marcada, item.como, item.respondida = rotulo, "na página", False
-        if _confirmacao_desabilitada(snapshot):
+        if _confirmacao_desabilitada(snapshot) and not segurou:
             # Marcada E botão de envio desabilitado: a resposta está salva (antes
             # de marcar ele também vem desabilitado, mas aí não há marcada; logo
             # depois de marcar, sem enviar, ele vem habilitado).
@@ -371,21 +561,31 @@ class Progresso:
         # 9c9b5bae o modelo voltou à Q1 (achando que era a Q9) e clicou na
         # alternativa que já estava salva. Trocar de alternativa desfaz, até a
         # nova confirmação.
-        if not (item.respondida and _mesmo_rotulo(item.marcada, rotulo)):
+        mesma = bool(item.marcada) and _mesmo_rotulo(item.marcada, rotulo)
+        if not (item.respondida and mesma):
             item.respondida = False
-        item.marcada, item.como = rotulo, "marquei"
+        # Clicar na alternativa que a página já mostrava não muda a resposta:
+        # continua sendo a que a página trazia (e o 100% dela continua valendo).
+        if not (mesma and item.como in ("já estava", "na página")):
+            item.como = "marquei"
+            self._marcou_numerada = True
+        item.marcada = rotulo
         self._marcou_agora = self.atual
 
     def clicou(self, rotulo: str) -> None:
-        """Clique que não marcou nada: se for o botão de envio, a marcada foi enviada."""
+        """Clique que não marcou nada: se for o botão de envio, a marcada foi ENVIADA.
+
+        Enviada não é aceita. O ✓ sai no próximo `ver`, quando a página prova:
+        o contador avançou ou o botão de envio ficou desabilitado com a marcada.
+        """
         envio = bool(_CONFIRMA.search(str(rotulo or "")))
         item = self._item(self.atual)
         if item is not None and item.marcada and envio:
-            item.respondida = True
+            self._enviou_agora = self.atual
+            self._pct_antes_do_envio = self.series[self.atual[0]].pct_pagina
         self._marcou_agora = None
         if self.atual is None and self.marcacoes and not self._fronteira and envio:
-            self.marcacoes[-1].respondida = True
-            self._fronteira = True
+            self._enviou_sem_numero = True
         self._marcou_agora_sem_numero = False
 
     # ── como aparece ────────────────────────────────────────────────────
@@ -435,8 +635,7 @@ class Progresso:
             return saida
         saida: list[str] = []
         for chave, serie in self.series.items():
-            respondidas = serie.respondidas()
-            cabeca = f"Progresso — {serie.nome}: {len(respondidas)} de {serie.total} respondidas"
+            cabeca = f"Progresso — {serie.nome}: {serie.contadas()} de {serie.total} respondidas"
             marcadas = serie.so_marcadas()
             if marcadas:
                 cabeca += f", {len(marcadas)} marcada(s) sem envio confirmado"
@@ -447,8 +646,13 @@ class Progresso:
                 item = serie.itens[numero]
                 saida.append(f"- {serie.nome} {numero} {self._estado(item)}")
             faltam = serie.nao_vistas()
-            if faltam:
+            if faltam and serie.completa_pela_pagina:
+                saida.append(f"- Não vistas nesta tarefa: {_faixas(faltam)} — contam como respondidas "
+                             f"porque a página mostra «{serie.completa_pela_pagina}»")
+            elif faltam:
                 saida.append(f"- Não vistas nesta tarefa: {_faixas(faltam)}")
+            if serie.completa_pela_pagina and not faltam:
+                saida.append(f"- A página mostra «{serie.completa_pela_pagina}»")
         return saida
 
     @staticmethod
@@ -482,12 +686,28 @@ class Progresso:
             linha = f"{serie.nome} — {serie.total} no total."
             if serie.respondidas():
                 linha += f" Respondidas: {_faixas(serie.respondidas())}."
-            if serie.so_marcadas():
-                linha += f" Marcadas, envio não confirmado: {_faixas(serie.so_marcadas())}."
+            encontradas = serie.pendentes_encontradas()
+            minhas = [n for n in serie.so_marcadas() if n not in encontradas]
+            if minhas:
+                linha += f" Marcadas, envio não confirmado: {_faixas(minhas)}."
+            if encontradas:
+                # Não é "falta enviar": a resposta já estava lá quando a tarefa
+                # chegou (job eb2843da: sem esta separação, o modelo foi e
+                # voltou entre a Q1 e a Q2 sem saber se mexia).
+                linha += (f" Já estavam marcadas quando você chegou: {_faixas(encontradas)} "
+                          "(não reenvie nem troque, a não ser que o pedido mande).")
             if serie.abertas():
                 linha += f" Abertas sem nada marcado: {_faixas(serie.abertas())}."
-            if serie.nao_vistas():
+            if serie.nao_vistas() and serie.completa_pela_pagina:
+                linha += (f" Não vistas nesta tarefa: {_faixas(serie.nao_vistas())}, mas a página "
+                          "diz que a série está completa.")
+            elif serie.nao_vistas():
                 linha += f" Ainda não vistas nesta tarefa: {_faixas(serie.nao_vistas())}."
+            if serie.completa_pela_pagina:
+                linha += f" A página mostra «{serie.completa_pela_pagina}»."
+            elif serie.pct_pagina is not None:
+                linha += (f" A página mostra {serie.pct_pagina}% concluído "
+                          f"(cerca de {round(serie.pct_pagina * serie.total / 100)} de {serie.total} salvas).")
             if self.atual and self.atual[0] == chave:
                 item = serie.itens.get(self.atual[1])
                 linha += f" Você está na {serie.nome} {self.atual[1]}"

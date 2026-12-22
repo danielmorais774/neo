@@ -122,8 +122,10 @@ class ReleaseToolExecutor:
             # Erro de negócio volta em português para o turno, não como stack.
             return {"ok": False, "erro": exc.code, "mensagem": exc.message}
 
+        duplicado = bool(getattr(vista, "duplicado", False))
         logger.info(
-            "[solicitar_dado] pedido %s (%s → %s)", vista.id, ",".join(campos), destino
+            "[solicitar_dado] pedido %s (%s → %s)%s", vista.id, ",".join(campos), destino,
+            " — já pendente" if duplicado else "",
         )
         return {
             "ok": True,
@@ -132,10 +134,17 @@ class ReleaseToolExecutor:
             "campos": vista.campos,
             "destino": vista.destino,
             "expira_em": vista.expira_em,
+            "duplicado": duplicado,
             "mensagem": (
-                "Pedido de liberação registrado. O Daniel recebeu o aviso nos "
-                "aparelhos dele e só ele pode aprovar. Encerre o turno dizendo o que "
-                "ficou pendente — não espere aqui e não repita este pedido."
+                (
+                    "Este pedido JÁ estava registrado e aguardando a decisão dele"
+                    + ("; o aviso foi reenviado." if getattr(vista, "reenviado", False) else ".")
+                    if duplicado else
+                    "Pedido de liberação registrado. O Daniel recebeu o aviso nos "
+                    "aparelhos dele e só ele pode aprovar."
+                )
+                + " Encerre o turno dizendo o que ficou pendente — não espere aqui e "
+                "não repita este pedido."
             ),
         }
 

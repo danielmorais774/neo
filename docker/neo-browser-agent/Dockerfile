@@ -12,6 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN pip install --no-cache-dir browser-use==0.13.4 "fastapi>=0.110" "uvicorn[standard]>=0.29"
 
+# Aviso de certificado sem o "prosseguir mesmo assim": em 28/11 o agente passou
+# por cima de um certificado vencido (job 3375d367). Regra no prompt não segura
+# isso; a política gerenciada do Chromium tira o botão da tela.
+RUN mkdir -p /etc/chromium/policies/managed \
+    && printf '{"SSLErrorOverrideAllowed": false}\n' > /etc/chromium/policies/managed/neo.json
+
 # Chromium não roda como root sem --no-sandbox; rodamos como usuário comum E
 # mesmo assim passamos --no-sandbox (sem userns no container). /data/profiles é
 # o volume dos perfis persistentes (cookies/logins).

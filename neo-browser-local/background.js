@@ -5,6 +5,10 @@ const RECONNECT_ALARM_NAME = "open-browser-use-native-reconnect";
 const HEARTBEAT_ALARM_NAME = "open-browser-use-heartbeat";
 const DEFAULT_CDP_TIMEOUT_MS = 10_000;
 const CURSOR_ARRIVAL_TIMEOUT_MS = 1_000;
+// Neo: teto da publicação do cursor numa aba. O cursor é enfeite, e uma aba
+// congelada pelo navegador (as antigas do grupo da sessão) não responde nunca:
+// o `turnEnded` esperava por ela e passava dos 3 s do desktop (teste f391d5ca).
+const CURSOR_PUBLISH_TIMEOUT_MS = 1_000;
 const MAX_USER_TABS = 1000;
 const DEFAULT_SESSION_GROUP_TITLE = "Task - OBU";
 const DELIVERABLE_GROUP_TITLE = "✅ Open Browser Use";
@@ -1107,7 +1111,13 @@ class BrowserBackend {
     }
   }
 
+  // Neo: com prazo. Quem espera por ela (`turnEnded`, `setSessionActiveTab`)
+  // já fez o que importa antes; o cursor não pode segurar a resposta.
   async publishCursorState(tabId) {
+    return comPrazo(this.publishCursorStateSemPrazo(tabId), CURSOR_PUBLISH_TIMEOUT_MS, false);
+  }
+
+  async publishCursorStateSemPrazo(tabId) {
     if (!(await this.ensureCursorContentScript(null, tabId))) {
       return false;
     }
@@ -1121,6 +1131,15 @@ class BrowserBackend {
       return false;
     }
   }
+}
+
+// Neo: resolve com `fallback` se a promessa não andar em `ms`.
+function comPrazo(promessa, ms, fallback) {
+  let timer;
+  const prazo = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([promessa, prazo]).finally(() => clearTimeout(timer));
 }
 
 function hasTabId(tab) {
@@ -1472,6 +1491,7 @@ function neoDownloadItem(item, nowMs) {
     path: typeof item.filename === "string" ? item.filename : "",
     url: item.finalUrl || item.url || "",
     state,
+    mime: typeof item.mime === "string" ? item.mime : "",
     error: typeof item.error === "string" ? item.error : "",
     paused: item.paused === true,
     bytes: Number(item.bytesReceived) || 0,

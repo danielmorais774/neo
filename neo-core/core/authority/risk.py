@@ -43,7 +43,17 @@ _A = ATUACAO
 _BY_NAME: dict[str, frozenset[str]] = {
     # ── fontes externas puras ────────────────────────────────────────────
     "web_search": frozenset({_F}),
-    "deep_research": frozenset({_F}),
+    # A pesquisa do GPT Researcher (docs/pesquisa-web-implementacao-plan.md): o
+    # relatório foi escrito a partir de sites de terceiros, então é fonte externa.
+    "web_pesquisa": frozenset({_F}),
+    # Resumo de notícias (docs/noticias-plan.md): o texto entregue foi tirado de
+    # sites de terceiros. Gera um job, e só traz.
+    "noticias_resumo": frozenset({_F}),
+    # Player do notch (§15.8): muda o que toca no Mac E devolve os títulos das
+    # notícias, que foram escritos a partir de sites de terceiros.
+    "player_noticias": frozenset({_A, _F}),
+    # Títulos de vídeo vêm da web (o estado da playlist volta com eles).
+    "playlist_youtube": frozenset({_A, _F}),
     "meli_search": frozenset({_F}),
     "meli_product": frozenset({_F}),
     "browser_screenshot": frozenset({_F}),
@@ -56,7 +66,24 @@ _BY_NAME: dict[str, frozenset[str]] = {
     # Caixa do Neo: o conteúdo é de terceiro (fonte externa) e a caixa é dele
     # (leitura privada). As duas coisas ao mesmo tempo.
     "email_inbox": frozenset({_F, _L}),
+    "email_buscar": frozenset({_F, _L}),
+    # Contato e fila de atenção (presence-attention F2): mexer na política ou na
+    # fila muda o que o Neo faz (atuação); ler a política/fila é dado dele.
+    "contact_mode_set": frozenset({_A}),
+    "contact_window_add": frozenset({_A}),
+    "contact_window_remove": frozenset({_A}),
+    "contact_policy_get": frozenset({_L}),
+    "attention_add": frozenset({_A}),
+    "attention_list": frozenset({_L}),
+    # Uso de apps (§20.8): só lê os tempos medidos no Mac.
+    "activity_summary": frozenset({_L}),
+    "attention_dismiss": frozenset({_A}),
+    # Rotina com hora (F3b): muda quando o Neo pergunta "como foi?" e o que vira foco/sono.
+    "routine_set": frozenset({_A}),
+    "routine_clear": frozenset({_A}),
     "email_message": frozenset({_F, _L}),
+    "email_watch_rule_add": frozenset({_A}),
+    "email_watch_rule_remove": frozenset({_A}),
     # Baixa o anexo para o catálogo: lê conteúdo de fora, não age para fora.
     "email_anexo": frozenset({_F, _L}),
     # Arquivo de terceiro tem texto de terceiro dentro (PDF com injection).
@@ -66,10 +93,25 @@ _BY_NAME: dict[str, frozenset[str]] = {
     # O portão NEGA em turno contaminado/agenda/de fora (gate.py).
     "claude_task": frozenset({_F, _A}),
     "claude_reply": frozenset({_A}),
+    # Abre a correção de um chamado: põe o coder (Claude no Mac) a agir e a publicar
+    # uma issue/PR. O portão nega em turno contaminado, de agenda e de fora.
+    "chamado_abrir": frozenset({_A}),
+    # Revisa de novo o PR de um chamado: posta a review no GitHub (atua fora).
+    "chamado_revisar": frozenset({_A}),
+    # Manda o coder (Claude no Mac) ajustar o PR de novo, ou encerra o chamado.
+    "chamado_ajustar": frozenset({_A}),
+    # Lista os chamados (assunto e remetente são dado dele, não instrução de terceiro).
+    "chamado_listar": frozenset({_L}),
+    # Fecha o chamado e manda o aviso à equipe (e-mail escrito em código, só ao alias dela).
+    "chamado_fechar": frozenset({_A}),
     # As sessões do Claude do Daniel: ler é dado dele (o que pediu, o que a
     # sessão respondeu); entregar um pedido faz um agente agir na máquina dele.
     "claude_sessoes": frozenset({_L}),
     "claude_enviar": frozenset({_A}),
+    # As conversas dele com o Claude Code e o Codex (lista e última resposta):
+    # o mesmo dado, pelos dois provedores. Só leitura.
+    "agente_sessoes": frozenset({_L}),
+    "agente_resposta": frozenset({_L}),
     # Zion, a memória de TRABALHO do Daniel (projetos, pastas do Mac, decisões,
     # falhas). Escrita pelos agentes dele e por ele, com o scanner de segredo do
     # Zion na gravação: não é texto de terceiro, então não contamina o turno.
@@ -85,10 +127,25 @@ _BY_NAME: dict[str, frozenset[str]] = {
     # Lê a busca do YouTube e as miniaturas (texto e imagem de terceiro). Não
     # baixa nem escreve nada fora do sandbox.
     "neo_video_candidatos": frozenset({_F}),
+    # Lê títulos de acervos (texto de terceiro) e baixa um áudio para o sandbox.
+    # Nada sai do sandbox: entregar ao Daniel é o `file_save`, com o portão dele.
+    "neo_audio_obter": frozenset({_F}),
+    # Conectores da pesquisa (F10): títulos e autores do Openverse são texto de
+    # terceiro; as APIs do BCB/IBGE só devolvem números. Nada sai nem é gravado.
+    "neo_imagem_licenciada": frozenset({_F}),
+    # Baixa foto de terceiro para o catálogo dele, com o nome que está na lista. Títulos e
+    # autores são texto de terceiro; nada sai.
+    "neo_buscar_por_item": frozenset({_F}),
+    "neo_dado_oficial": frozenset({_F}),
+    # Código de terceiro (com comentários e docstrings de terceiro) clonado no
+    # sandbox; nada sai dele.
+    "neo_codigo_trecho": frozenset({_F}),
+    "neo_codigo_versoes": frozenset({_F}),
     # O que o modelo de visão lê na página renderizada pode ser texto de terceiro
     # (o PDF anexado com injection vira imagem e volta como descrição).
     "file_olhar": frozenset({_F, _L}),
     "read_user_file": frozenset({_F, _L}),
+    "buscar_arquivos": frozenset({_F, _L}),
     # ── leitura privada ──────────────────────────────────────────────────
     "search_pks": frozenset({_L}),
     # pks_reveal põe um dado de identificação NO CONTEXTO — é o passo que
@@ -121,6 +178,8 @@ _BY_NAME: dict[str, frozenset[str]] = {
     "neo_write_file": frozenset({_A}),
     "neo_read_file": frozenset({_F, _L}),
     "neo_list_files": frozenset({_L}),
+    # Lê o conteúdo de uma saída guardada (ou de um arquivo) do sandbox, como o read.
+    "output_query": frozenset({_F, _L}),
     "write_file": frozenset({_A}),
     "edit_user_file": frozenset({_A}),
     "delegate_file_edit": frozenset({_A}),
@@ -129,6 +188,12 @@ _BY_NAME: dict[str, frozenset[str]] = {
     "file_save": frozenset({_A}),
     "file_stage": frozenset({_A}),
     "file_offer": frozenset({_A}),
+    # Composição de imagens: a resolução traz rótulo e descrição do Wikidata (texto
+    # de terceiro); montar baixa mídia de terceiro e publica no catálogo dele.
+    "composicao_propor": frozenset({_F}),
+    "composicao_ajustar": frozenset({_F}),
+    "composicao_montar": frozenset({_F, _A}),
+    "composicao_fotos": frozenset({_A}),
     "file_set_retention": frozenset({_A}),
     "ha_call_service": frozenset({_A}),
     "ha_rename_entity": frozenset({_A}),

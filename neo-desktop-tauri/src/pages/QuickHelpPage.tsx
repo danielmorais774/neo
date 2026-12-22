@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import RichMarkdown from '../components/RichMarkdown';
 import './QuickHelpPage.css';
 
 type State = 'idle' | 'loading' | 'streaming' | 'answered' | 'error';
@@ -238,7 +237,7 @@ export function QuickHelpPage() {
       {(state === 'streaming' || state === 'answered' || state === 'error') && (
         <div className={`qh-answer ${state === 'error' ? 'qh-answer--error' : ''}`}>
           <div className="qh-answer-scroll">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{answer}</ReactMarkdown>
+            <RichMarkdown>{answer}</RichMarkdown>
             {isAnswering && <span className="qh-typing-dot" />}
           </div>
         </div>

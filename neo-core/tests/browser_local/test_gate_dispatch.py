@@ -196,7 +196,7 @@ async def test_continuacao_sem_device_nao_promove():
 @pytest.mark.asyncio
 async def test_tools_que_nao_sao_de_browser_passam_intactas():
     ex = _executor("no meu navegador, faz tudo")
-    assert await ex._gate_browser("deep_research") == "deep_research"
+    assert await ex._gate_browser("web_pesquisa") == "web_pesquisa"
     assert await ex._gate_browser("neo_bash_background") == "neo_bash_background"
 
 
@@ -211,11 +211,14 @@ async def test_flag_desligada_rebaixa_tudo(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sem_device_cai_para_o_servidor_em_vez_de_desistir():
+async def test_sem_device_cai_para_o_servidor_em_vez_de_desistir(monkeypatch):
     """Canal que não identifica a máquina (WhatsApp, neo-panel) não tem navegador
     local — mas DESISTIR era pior que o problema: o trabalho simplesmente não
     acontecia. O servidor faz a mesma coisa de uma origem que parte da web
     recusa; tentar lá e dizer a verdade se apanhar é melhor que não tentar."""
+    from shared.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "browser_agent_enabled", True)
     ex = JobToolExecutor(
         db=_FakeDB(),
         job_manager=SimpleNamespace(poke=lambda: None),

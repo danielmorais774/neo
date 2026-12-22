@@ -42,6 +42,18 @@ export interface AttachmentRef {
 
 export type MessageType = 'text' | 'thinking' | 'plan_update' | 'command' | 'mission' | 'result' | 'error';
 
+export interface RichDelivery {
+  v: number;
+  conclusion?: string;
+  report?: string;
+  backstage?: {
+    conferencia?: { outcome: string; raw_notes?: string[]; result: {
+      gaps: string[];
+      items: { key: string; fields: Record<string, { value: string; url: string; at: string; excerpt: string }> }[];
+    } };
+  };
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -55,6 +67,7 @@ export interface ChatMessage {
   attachments?: AttachmentRef[];
   /** O que o NEO salvou no catálogo neste turno — chip com botão de download. */
   files?: AttachmentRef[];
+  delivery?: RichDelivery;
 }
 
 export type ChatMode = 'agent' | 'plan' | 'ask';
@@ -129,5 +142,6 @@ export function normalizeHistoryMessage(raw: any): ChatMessage {
     timestamp: raw.timestamp ? new Date(raw.timestamp) : new Date(),
     mission: raw.mission,
     files: raw.files,
+    delivery: raw.delivery,
   };
 }

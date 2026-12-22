@@ -18,14 +18,14 @@ from modules.desktop.ai_service import (
     _repeated_actuation,
 )
 
-_TRECHO = "/Users/daniel/Downloads/trecho_jessica.mp4"
+_TRECHO = "/Users/usuario/Downloads/trecho_jessica.mp4"
 
 
 def test_correcao_de_comando_que_falhou_nao_e_quase_repeticao():
     passos = [{
         "command": f'open -a QuickTime\\\\ Player "{_TRECHO}"',
         "ok": False,
-        "error": "The file /Users/daniel/Player does not exist.",
+        "error": "The file /Users/usuario/Player does not exist.",
     }]
     corrigido = f'open -a "QuickTime Player" "{_TRECHO}"'
     assert _near_repeated_actuation(passos, corrigido) == []
@@ -58,7 +58,7 @@ def test_link_markdown_de_arquivo_local_vira_cartao():
 
 
 def test_link_com_colchetes_do_yt_dlp_no_nome():
-    caminho = "/Users/daniel/Downloads/Já acabou Jessica [bOY3qic5_t4].mp4"
+    caminho = "/Users/usuario/Downloads/Já acabou Jessica [bOY3qic5_t4].mp4"
     out = _links_locais_para_cartao(f"aqui: [o vídeo](<{caminho}>)")
     assert out == f"aqui: [[FILE:{caminho}]]"
 

@@ -1,4 +1,4 @@
-/* Menu de botão direito e confirmação de "Apagar conversa" (SessionDelete.tsx).
+/* Menu de botão direito ("Copiar ID" / apagar) e confirmação de "Apagar conversa" (SessionDelete.tsx).
    Fundo opaco (--sessions-bg) como a gaveta de sessões: no Glassmorphism o
    --modal-bg é vidro e o texto da confirmação ficaria em cima da conversa. */
 
@@ -50,6 +50,10 @@
 .session-menu-item:focus-visible {
   outline: none;
   background: var(--control-bg-hover);
+}
+
+.session-menu-copied {
+  color: var(--success, #22c55e);
 }
 
 .session-menu-danger {

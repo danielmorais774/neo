@@ -26,7 +26,7 @@ PREF_KEY = "enabled"
 #: As tools que somem do Neo com a chave desligada. As duas últimas são as
 #: sessões que o DANIEL usa (docs/ambiente-de-trabalho-plan.md); a chave própria
 #: delas no painel é a F6 do plano.
-TOOLS = ("claude_task", "claude_reply", "claude_sessoes", "claude_enviar")
+TOOLS = ("claude_task", "claude_reply", "claude_sessoes", "claude_enviar", "chamado_abrir", "chamado_fechar", "chamado_ajustar")
 
 #: None = o painel nunca gravou; vale o `.env`.
 _valor: bool | None = None

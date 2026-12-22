@@ -23,7 +23,7 @@ import json
 import os
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -171,6 +171,10 @@ class SessionFileLogger:
             role = msg.get("role", "?")
             content = msg.get("content", "")
             self._write(f"**[{i}] {role}:**\n```\n{content}\n```\n\n")
+            # Nota técnica: vai ao LLM como `system` à parte (core.session.tool_note).
+            note = msg.get("tool_note")
+            if note:
+                self._write(f"**[{i}] ↳ nota técnica (system):**\n```\n{note}\n```\n\n")
 
     def log_intent_classification(
         self,
@@ -368,6 +372,25 @@ class SessionFileLogger:
             self._write(f"- **Model:** {model}\n")
         self._write(f"- **Tamanho:** {len(response)} chars\n\n")
         self._write(f"```\n{response}\n```\n\n")
+
+    def log_relogio(self, rotulo: str, inicio: datetime, ms: float) -> None:
+        """Uma linha com a hora de início, a de fim e a duração de um pedaço do turno.
+
+        Sem ela, o diário dizia o que cada rodada pediu, mas não quanto custou:
+        na session-b8a91f73 os 75 s de LLM só puderam ser repartidos pelo header
+        ``date`` das respostas no ``app.log``. ``scripts/medir_buscas_do_turno.py``
+        lê estas linhas.
+        """
+        fim = inicio + timedelta(milliseconds=ms)
+        self._write(
+            f"- ⏱ **{rotulo}** · `{inicio.strftime('%H:%M:%S.%f')[:-3]}` → "
+            f"`{fim.strftime('%H:%M:%S.%f')[:-3]}` · `{ms:.0f} ms`\n\n"
+        )
+
+    def log_relogio_da_rodada(self, inicio: datetime, ms: float, extra: str = "") -> None:
+        """O relógio da última rodada de LLM pedida (o mesmo número do cabeçalho)."""
+        rotulo = f"rodada {getattr(self, '_rodada', 0)}"
+        self.log_relogio(f"{rotulo} {extra}".strip(), inicio, ms)
 
     def log_tool_request(
         self,

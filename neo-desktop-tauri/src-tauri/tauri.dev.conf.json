@@ -1,0 +1,11 @@
+{
+  "productName": "Neo Desktop Dev",
+  "identifier": "com.neo.desktop.dev",
+  "build": {
+    "devUrl": "http://127.0.0.1:5187",
+    "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 5187"
+  },
+  "bundle": {
+    "icon": ["icons/icon-dev.png", "icons/icon-dev.icns"]
+  }
+}

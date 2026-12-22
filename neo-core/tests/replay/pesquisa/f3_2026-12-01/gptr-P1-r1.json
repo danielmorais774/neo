@@ -1,0 +1,74 @@
+{
+  "caminho": "gptr",
+  "pedido": "P1",
+  "rodada": 1,
+  "conta": "teste",
+  "job": "186a79be-2d7f-488a-800a-a94b6c49a876",
+  "inicio": "2026-12-01T03:26:42.549963+00:00",
+  "pedido_servico": {
+    "id": "186a79be-2d7f-488a-800a-a94b6c49a876",
+    "prompt_relatorio": "Responda em português do Brasil à pergunta: \"Qual a vantagem de usar Kafka no lugar do RabbitMQ?\"\nUse SOMENTE o contexto abaixo: trechos de páginas lidas, cada um com a URL de origem. Agora é 01/12/2026 00:26 (horário de Brasília, UTC-3).\nTamanho: no máximo 400 palavras. Comece pela resposta direta; depois, os pontos que a sustentam.\nCite a fonte de toda afirmação factual com link Markdown no formato [Nome do site](URL), usando apenas URLs que aparecem no contexto. Nunca invente URL nem cite fonte que não está no contexto.\nQuando o contexto trouxer documentação oficial ou fonte primária, prefira-a às demais.\nIsto é um relatório entregue depois, não uma conversa: nunca peça informação, confirmação ou lista ao usuário. Faça o melhor com o contexto e diga o que faltou.\nSe o contexto não cobre parte da pergunta, termine com a seção '## O que não encontrei', dizendo o que faltou.\nNão escreva seção de referências nem bibliografia no fim: as fontes já estão nos links.",
+    "tipo": "research_report",
+    "palavras": 400,
+    "subconsultas": 3,
+    "resultados_por_subconsulta": 3,
+    "prazo_s": 300.0,
+    "modo": "web",
+    "recorte": "geral",
+    "idioma": "portuguese"
+  },
+  "duracao_s": 33.2,
+  "status_servico": "concluida",
+  "resposta": "A principal vantagem do Kafka é combinar **alto volume de eventos, retenção para reprocessamento e consumo independente por múltiplos sistemas**. Isso o torna especialmente útil para streaming e pipelines de dados; para filas de tarefas ou roteamento complexo, o RabbitMQ pode ser uma escolha mais simples. [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/) · [Roarbit](https://blog.roarbit.com.br/filas-de-mensagens-rabbitmq-vs-sqs-vs-kafka-quando-e-como-usar-cada-um/)\n\n- **Retenção e replay:** o Kafka mantém mensagens em um log por um período configurável. Consumidores controlam sua posição por *offsets*, o que permite reler eventos enquanto estiverem retidos. O RabbitMQ também oferece replay por meio de **Streams**; portanto, essa capacidade não é exclusiva do Kafka. [LinkedIn](https://pt.linkedin.com/pulse/mensageria-rabbitmq-vs-apache-kafka-roberto-vieira-wmelf) · [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/)\n- **Múltiplos consumidores:** diferentes consumidores podem ler os mesmos eventos independentemente e em ritmos próprios, favorecendo, por exemplo, pipelines analíticos e processamento em tempo real. [Roarbit](https://blog.roarbit.com.br/filas-de-mensagens-rabbitmq-vs-sqs-vs-kafka-quando-e-como-usar-cada-um/)\n- **Desempenho e escala:** o Kafka é voltado a altas taxas de transferência e pode ampliar sua capacidade com brokers e partições. O resultado depende do cenário; o RabbitMQ Streams também é apresentado como opção para altas taxas. [LinkedIn](https://pt.linkedin.com/pulse/mensageria-rabbitmq-vs-apache-kafka-roberto-vieira-wmelf) · [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/)\n- **Contrapartida operacional:** Kafka exige lidar com cluster, partições e replicação, o que pode não compensar em volumes pequenos. RabbitMQ oferece roteamento flexível e confirmação por mensagem, sendo adequado a filas de tarefas e comunicação entre serviços. [Roarbit](https://blog.roarbit.com.br/filas-de-mensagens-rabbitmq-vs-sqs-vs-kafka-quando-e-como-usar-cada-um/)\n\n## O que não encontrei\n\nOs trechos não trazem benchmarks comparáveis, com as mesmas condições e configurações, nem custos operacionais detalhados para fundamentar uma diferença quantitativa entre as ferramentas.",
+  "erro": null,
+  "custo_estimado_sdk_usd": 0.058965000000000004,
+  "vistos": [
+    "https://ads.anynines.com/rabbitmq-on-openstack-or-vsphere?utm_term=kubernetes%20rabbitmq&utm_campaign=Search+%7C+DACH+-+EU+-+NA+%7C+DS+on+Openstack+or+vSphere&utm_source=bing&utm_medium=ppc&utm_id=571550907&hsa_acc=8373222429&hsa_cam=24001070817&hsa_grp=1178678823401702&hsa_ad=&hsa_src=o&hsa_tgt=kwd-73668166938054:loc-66&hsa_kw=kubernetes%20rabbitmq&hsa_mt=p&hsa_net=adwords&hsa_ver=3&msclkid=930b2a0a7d6e1e9029bd410443edb72e&utm_content=RabbitMQ%20on%20OpenStack%20or%20vSphere",
+    "https://blog.roarbit.com.br/filas-de-mensagens-rabbitmq-vs-sqs-vs-kafka-quando-e-como-usar-cada-um/",
+    "https://dev.to/mathsena/kafka-x-rabbitmq-escolha-entre-processamento-de-fluxo-e-filas-de-mensagens-5e5o",
+    "https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/",
+    "https://pt.linkedin.com/pulse/kafka-vs-rabbitmq-pergunta-errada-que-todo-mundo-faz-é-souza-vieira-u8adf",
+    "https://pt.linkedin.com/pulse/mensageria-rabbitmq-vs-apache-kafka-roberto-vieira-wmelf",
+    "https://www.bing.com/aclick?ld=e8qqPt3-C3zYd3fxTsVDOcCjVUCUy7y5FsJED7_l1p0FZf7M4nybtPW-32RDtGdA8A-SkJEu1nAC_vJRnJzgw3gxKT3jr2stbTHJj2ImPHltW2P_BsrobkafUR9u_XqKPzJEYsxKwpLYtaByaNNKDy0xf0qKwtdsIfaeEu1uwqMKiLSugGVzKYyu6t2_3EvRx927xG7A&u=aHR0cHMlM2ElMmYlMmZhZHMuYW55bmluZXMuY29tJTJmcmFiYml0bXEtb24tb3BlbnN0YWNrLW9yLXZzcGhlcmUlM2Z1dG1fdGVybSUzZGt1YmVybmV0ZXMlMjUyMHJhYmJpdG1xJTI2dXRtX2NhbXBhaWduJTNkU2VhcmNoJTJiJTI1N0MlMmJEQUNIJTJiLSUyYkVVJTJiLSUyYk5BJTJiJTI1N0MlMmJEUyUyYm9uJTJiT3BlbnN0YWNrJTJib3IlMmJ2U3BoZXJlJTI2dXRtX3NvdXJjZSUzZGJpbmclMjZ1dG1fbWVkaXVtJTNkcHBjJTI2dXRtX2lkJTNkNTcxNTUwOTA3JTI2aHNhX2FjYyUzZDgzNzMyMjI0MjklMjZoc2FfY2FtJTNkMjQwMDEwNzA4MTclMjZoc2FfZ3JwJTNkMTE3ODY3ODgyMzQwMTcwMiUyNmhzYV9hZCUzZCUyNmhzYV9zcmMlM2RvJTI2aHNhX3RndCUzZGt3ZC03MzY2ODE2NjkzODA1NCUzYWxvYy02NiUyNmhzYV9rdyUzZGt1YmVybmV0ZXMlMjUyMHJhYmJpdG1xJTI2aHNhX210JTNkcCUyNmhzYV9uZXQlM2RhZHdvcmRzJTI2aHNhX3ZlciUzZDMlMjZtc2Nsa2lkJTNkOTMwYjJhMGE3ZDZlMWU5MDI5YmQ0MTA0NDNlZGI3MmUlMjZ1dG1fY29udGVudCUzZFJhYmJpdE1RJTI1MjBvbiUyNTIwT3BlblN0YWNrJTI1MjBvciUyNTIwdlNwaGVyZQ&rlid=930b2a0a7d6e1e9029bd410443edb72e",
+    "https://www.linkedin.com/pulse/kafka-vs-rabbitmq-diferenças-reais-dia-andré-luís-santos-pereira--qnuyf/",
+    "https://www.pingobox.com.br/apps-e-software/kafka-vs-rabbitmq-qual-message-broker-usar/"
+  ],
+  "tools": [],
+  "chamadas_llm": 3,
+  "tokens": {
+    "entrada": 9195,
+    "saida": 866
+  },
+  "retentativas_vazio": 0,
+  "modelos": [
+    "openai/gpt-6.1-terra"
+  ],
+  "fontes_lidas": 8,
+  "fontes_citadas": 3,
+  "hosts_citados": [
+    "blog.roarbit.com.br",
+    "mindconsulting.com.br",
+    "pt.linkedin.com"
+  ],
+  "links": {
+    "citados": 3,
+    "no_diario": 3,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 3,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": true,
+    "P1.c3": true,
+    "P1.c4": true,
+    "P1.c5": false
+  },
+  "palavras": 235
+}

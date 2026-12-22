@@ -4,9 +4,9 @@ Sessão d9f9417b (2026-09-20). O usuário: "cria a pasta, voce vai ter que baixa
 os pdfs na internet". O trilho SERVER_TOOL abriu três `sandbox_task` mirando o
 Desktop dele — de dentro de um container Linux na VPS:
 
-    mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais
+    mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais
       → mkdir: cannot create directory '/Users': Permission denied   (×2)
-    ls -la /Users/daniel/Desktop/teste-de-analise/relatorios-anuais/
+    ls -la /Users/usuario/Desktop/teste-de-analise/relatorios-anuais/
       → No such file or directory
 
 Falha garantida, e cara: cada um virou job, entrou na fila, rodou e falhou.
@@ -29,13 +29,13 @@ from core.workbench.user_paths import refusal_for, user_machine_paths
 @pytest.mark.parametrize(
     "command",
     [
-        "mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais",
-        "mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais && echo 'Pasta criada'",
-        "ls -la /Users/daniel/Desktop/teste-de-analise/relatorios-anuais/",
-        "cp relatorio.pdf /Users/daniel/Downloads/",
+        "mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais",
+        "mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais && echo 'Pasta criada'",
+        "ls -la /Users/usuario/Desktop/teste-de-analise/relatorios-anuais/",
+        "cp relatorio.pdf /Users/usuario/Downloads/",
         "curl -sL https://x/y.pdf -o ~/Desktop/y.pdf",
         r"copy arquivo.txt C:\Users\daniel\Desktop\arquivo.txt",
-        "cat C:/Users/daniel/Documents/nota.md",
+        "cat C:/Users/usuario/Documents/nota.md",
     ],
 )
 def test_comando_no_disco_do_usuario_e_recusado(command):
@@ -43,8 +43,8 @@ def test_comando_no_disco_do_usuario_e_recusado(command):
 
 
 def test_a_recusa_nomeia_o_caminho_e_ensina_a_ponte():
-    recusa = refusal_for("mkdir -p /Users/daniel/Desktop/teste-de-analise")
-    assert "/Users/daniel" in recusa
+    recusa = refusal_for("mkdir -p /Users/usuario/Desktop/teste-de-analise")
+    assert "/Users/usuario" in recusa
     # O modelo precisa saber PARA ONDE ir, não só que errou.
     assert "file_save" in recusa
     assert "save_generated_file" in recusa
@@ -53,9 +53,9 @@ def test_a_recusa_nomeia_o_caminho_e_ensina_a_ponte():
 
 def test_lista_os_caminhos_achados_sem_repetir():
     achados = user_machine_paths(
-        "cp /Users/daniel/a.txt /Users/daniel/b.txt && ls ~/Desktop"
+        "cp /Users/usuario/a.txt /Users/usuario/b.txt && ls ~/Desktop"
     )
-    assert achados == ["/Users/daniel", "~/Desktop"]
+    assert achados == ["/Users/usuario", "~/Desktop"]
 
 
 # ── e o trabalho legítimo de sandbox continua passando ────────────────────
@@ -100,7 +100,7 @@ async def test_run_recusa_sem_tocar_no_docker():
     # teste quebra de um jeito bem diferente de uma recusa limpa.
     sandbox._docker_socket = "/caminho/que/nao/existe.sock"
 
-    res = await sandbox.run("mkdir -p /Users/daniel/Desktop/teste-de-analise")
+    res = await sandbox.run("mkdir -p /Users/usuario/Desktop/teste-de-analise")
 
     assert res.ok is False
     assert res.exit_code == 126
@@ -118,7 +118,7 @@ async def test_run_recusa_o_comando_embrulhado_do_job():
     sandbox._docker_socket = "/caminho/que/nao/existe.sock"
     embrulhado = (
         "mkdir -p '/workspace/.jobs' && "
-        "( mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios-anuais ) "
+        "( mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios-anuais ) "
         "> '/workspace/.jobs/abc.log' 2>&1"
     )
 

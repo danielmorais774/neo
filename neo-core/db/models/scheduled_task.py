@@ -26,6 +26,10 @@ SCHEDULE_KINDS = ("once", "interval", "cron")
 #: O que o disparo faz (§5). ``prompt`` é o único que paga um turno cognitivo.
 ACTION_KINDS = ("prompt", "tool", "notify", "job")
 
+# Created and managed by the authenticated Oficina endpoints.
+CREW_ROUTINE_ACTION = "crew_routine"
+CREW_ROUTINE_JOB_KIND = f"scheduled_{CREW_ROUTINE_ACTION}"
+
 #: Modo de sessão do turno agendado (§6.1). O padrão NÃO é a sessão ativa.
 SESSION_MODES = ("nova", "propria", "ativa")
 
@@ -118,6 +122,19 @@ class ScheduledTask(SQLModel, table=True):
     )
     session_id: Optional[uuid.UUID] = Field(
         default=None, sa_column=Column("session_id", SAUuid, nullable=True)
+    )
+    #: A conversa em que a tarefa foi criada (agenda-conversa-por-tarefa §3.7). A
+    #: conversa DA tarefa é o ``session_id`` acima; esta é só o link de origem.
+    origin_session_id: Optional[uuid.UUID] = Field(
+        default=None, sa_column=Column("origin_session_id", SAUuid, nullable=True)
+    )
+    #: Memória pedida (tela ou tool; agenda-conversa-por-tarefa §3.3). A que vale é
+    #: ``core.scheduler.memory.effective_memory``: ``only_if_changed`` liga sozinha,
+    #: ``once`` e ação sem turno desligam. O estado (``memory_state*``) fica FORA do
+    #: model de propósito: quem escreve é só o ``MemoryStore``, por SQL direto.
+    memory: bool = Field(
+        default=False,
+        sa_column=Column("memory", Boolean, nullable=False, server_default="false"),
     )
 
     # ── GUARDAS (§8) ──────────────────────────────────────────────────

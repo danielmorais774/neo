@@ -35,7 +35,7 @@ from modules.desktop.ai_service import (
     _limites_do_comando,
 )
 
-_ZIP = "cd /Users/daniel/Documents/work/ && zip -r projeto-loja.zip projeto-loja/"
+_ZIP = "cd /Users/usuario/Documents/work/ && zip -r projeto-loja.zip projeto-loja/"
 
 
 def _tarefa(**extra) -> dict:
@@ -43,12 +43,12 @@ def _tarefa(**extra) -> dict:
         "id": "t-1",
         "status": "running",
         "command": _ZIP,
-        "cwd": "/Users/daniel",
+        "cwd": "/Users/usuario",
         "elapsed_s": 90,
         "max_runtime_s": 7200,
         "tail": "  adding: projeto-loja/a.txt (stored 0%)\n",
         "stderr_tail": "",
-        "log_path": "/Users/daniel/Library/Application Support/neo-desktop/tarefas/t-1.log",
+        "log_path": "/Users/usuario/Library/Application Support/neo-desktop/tarefas/t-1.log",
     }
     t.update(extra)
     return t
@@ -87,7 +87,7 @@ def test_saida_comum_nao_e_tarefa(result):
 def test_fim_da_tarefa_vira_estado_do_job(estado, status):
     fim = rcl.terminal(
         {"status": "exited", "elapsed_s": 312, "tail": "  adding: x\ntotal ok\n", **estado},
-        {"command": _ZIP, "cwd": "/Users/daniel"},
+        {"command": _ZIP, "cwd": "/Users/usuario"},
     )
     assert fim["status"] == status
     assert _ZIP in fim["result_summary"]
@@ -253,7 +253,7 @@ async def test_adocao_abre_job_running_e_fecha_pelo_settle(monkeypatch):
     assert job.kind == "comando_local" and job.status == "running"
     assert job.spec_json["device_id"] == "dev-1" and job.spec_json["tarefa_id"] == "t-1"
     assert job.notify_policy == "chat"
-    assert job.title.startswith("Comando no computador: cd /Users/daniel")
+    assert job.title.startswith("Comando no computador: cd /Users/usuario")
     await asyncio.gather(*list(jm._active.values()))
     assert any(u.get("status") == "completed" for u in db.updates), db.updates
     # Sobrevive a reload do core: volta para a fila e o runner reata.
@@ -406,7 +406,7 @@ async def test_saida_comum_segue_o_caminho_de_sempre():
 # ── A guarda de repetição responde com o que já tem ───────────────────────
 
 
-_DU = "du -sh /Users/daniel/Documents/work/projeto-loja/acme-mobile/android/app/* 2>/dev/null"
+_DU = "du -sh /Users/usuario/Documents/work/projeto-loja/acme-mobile/android/app/* 2>/dev/null"
 _SAIDA_DU = "1,6G\t.../android/app/build\n712K\t.../android/app/src\n"
 
 
@@ -467,12 +467,11 @@ async def test_retomada_usa_a_temperatura_de_oficina():
                                 message="ok", is_final=True)
 
     async def vazio(*a, **kw):
-        return ""
+        return "", {}, False
 
     svc._handle_direct_response = direto
-    svc._build_system_context = lambda md: ""
-    svc._build_attachments_manifest = vazio
-    svc._file_links_block = vazio
+    # A retomada monta o contexto do sistema numa função só (fai_20261207_8x4r).
+    svc._contexto_do_sistema = vazio
     _ = [r async for r in svc._reenter_cognitive(
         uuid4(), user_message="checa lá", pend={"metadata": {}}, extra_note=None,
         slog=None, trace=None, steps=[],

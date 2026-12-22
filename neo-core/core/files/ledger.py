@@ -19,7 +19,7 @@ os testes exercitam; :class:`FileLedger` só persiste e consulta.
 E os do mesmo usuário nas últimas 72 h — a sessão pode rotacionar e o arquivo
 continua o mesmo. Mas tudo caía num bloco só, chamado "ARQUIVOS DESTA CONVERSA",
 com a regra "na dúvida, o gerado mais recente". Numa conversa NOVA sobre o template
-de Processos de Software que ele anexou, o TXT de questões de semiótica de outra
+de Matéria de Exemplo que ele anexou, o TXT de questões de estatística de outra
 conversa (08/11) apareceu ali como se fosse desta; o Neo batizou o anexo de
 `questoes.docx` e dois turnos depois propôs encher o template com aquelas questões.
 Agora:
@@ -27,8 +27,8 @@ Agora:
 * anel 1 — documento com movimento NESTA conversa (ou anexado nela): uso livre;
 * anel 2 — documento só de outras conversas: entra só quando a mensagem cita o
   nome ou o assunto dele (:func:`ancorado`), com a origem dita e sem a regra do
-  mais recente; quando entra pela citação, é ADOTADO (evento ``adopted``) e passa
-  para o anel 1. Conversa sem arquivo nenhum ainda mostra os recentes — é o caso
+  mais recente. Uma citação inequívoca registra ``cited`` e vincula o documento
+  nos turnos seguintes. Conversa sem arquivo nenhum ainda mostra os recentes — é o caso
   da rotação que motivou as 72 h — mas como "pergunte qual é".
 * na hora do USO, ler um documento do anel 2 devolve um aviso de origem junto do
   resultado da tool (:meth:`FileLedger.nota_de_origem`).
@@ -50,7 +50,11 @@ logger = logging.getLogger(__name__)
 #: ``attached``: o arquivo que ele anexou no chat (vai direto para o catálogo).
 _CONTENT_ACTIONS = {"pulled", "attached", "saved", "edited_sandbox", "written_host", "edited_host"}
 _HOST_ACTIONS = {"pulled", "delivered", "written_host", "edited_host", "read_host", "deleted_host"}
+_REFERENCIAS = ("adopted", "cited")
 _MAX_DOCS_IN_BLOCK = 8
+#: ``note`` do arquivo que veio da busca por item: ``busca:<id do lote>``.
+NOTA_DE_BUSCA = "busca:"
+NOTA_ANEXO_EMAIL = "origem:email"
 #: Documentos de OUTRAS conversas mostrados quando esta ainda não tem nenhum.
 _MAX_OUTRAS_SEM_ANCORA = 3
 #: Quanto tempo um documento do usuário continua visível em conversas novas.
@@ -106,7 +110,7 @@ def texto_de_ancora(user_message: str | None, history: list[dict[str, Any]] | No
     """O texto contra o qual um documento de outra conversa é "citado".
 
     É a mensagem dele. Quando ela é só uma confirmação curta ("faz isso"), soma-se
-    a ÚLTIMA fala do Neo: se o Neo perguntou "uso as questões do Portal de 08/11?"
+    a ÚLTIMA fala do Neo: se o Neo perguntou "uso as questões do sistema de 08/11?"
     e ele disse "faz isso", ele citou o documento por tabela.
     """
     texto = str(user_message or "")
@@ -175,7 +179,7 @@ def resolve_doc_key(
       é o CONTEÚDO daquele id — se o id era do PDF, a cópia é do PDF);
     * mexer no disco dele → o caminho do host.
     """
-    lista = list(events)
+    lista = [e for e in events if _get(e, "action") not in _REFERENCIAS]
     fid = _sid(file_id)
 
     def ultimo(pred) -> str | None:
@@ -196,7 +200,7 @@ def resolve_doc_key(
         # O caminho já conhecido vence: publicar de novo a mesma saída é a mesma
         # versão em andamento. A origem só decide quando a saída é nova.
         ordem = (por_sandbox, por_origem, por_id)
-    elif action in ("attached", "adopted"):
+    elif action == "attached" or action in _REFERENCIAS:
         ordem = (por_id, por_sandbox, por_host)
     elif action in ("staged", "delivered"):
         ordem = (por_id, por_host, por_sandbox)
@@ -222,7 +226,7 @@ def versao_provavel(events: Iterable[Any], *, sandbox_path: str | None, session_
     """
     if not sandbox_path:
         return None
-    lista = list(events)
+    lista = [e for e in events if _get(e, "action") not in _REFERENCIAS]
     if any(_get(e, "sandbox_path") == sandbox_path for e in lista):
         return None  # saída já conhecida: resolve_doc_key acha pelo caminho
     base = sandbox_path.rsplit("/", 1)[-1]
@@ -256,7 +260,7 @@ class HostCopy:
 class DocView:
     key: str
     name: str
-    origin: str  # "host" (veio do disco dele) | "anexo" (anexou no chat) | "sandbox" (gerado pelo Neo)
+    origin: str  # "host" | "anexo" (chat) | "email" | "sandbox"
     origin_path: str | None
     current_where: str  # "host" | "sandbox" | "catalogo"
     current_file_id: str | None
@@ -275,18 +279,21 @@ class DocView:
     #: Conversas em que o documento teve movimento, e se a do turno é uma delas.
     sessions: set[str] = field(default_factory=set)
     in_session: bool = True
-    #: Teve movimento DE VERDADE nesta conversa (não só `adopted`, que nasce de uma
-    #: palavra do nome batendo com a mensagem). É o que libera mandar o arquivo a
-    #: um site (`core/browser_local/pedido.arquivos_do_catalogo`).
+    #: Movimento nesta conversa é o que libera o arquivo para um upload.
+    #: Citação vincula o documento, mas não move nem altera nenhuma cópia.
     worked_in_session: bool = True
+    #: Veio da busca por item: a chave do lote, que junta a lista numa entrada só.
+    busca: str | None = None
     #: Nomes e caminhos que este documento já teve — é por eles que uma mensagem o cita.
     aliases: set[str] = field(default_factory=set)
+    file_origins: dict[str, str | None] = field(default_factory=dict)
+    origin_session: str | None = None
 
 
 def ancorado(view: DocView, texto: str | None) -> bool:
     """A mensagem cita este documento pelo nome ou pelo assunto do nome?
 
-    "usa as questões do Portal" ancora «questoes-portal.txt»; "coloca meu R.A. no
+    "usa as questões do sistema" ancora «questoes-sistema.txt»; "coloca meu R.A. no
     cabeçalho desse arquivo" não ancora nada. Id e palavra genérica não contam.
     """
     if not texto:
@@ -299,6 +306,38 @@ def ancorado(view: DocView, texto: str | None) -> bool:
         base = str(nome or "").rsplit("/", 1)[-1]
         do_doc |= _palavras(base.rsplit(".", 1)[0] if "." in base else base)
     return any(_mesma_palavra(a, b) for a in do_doc for b in do_texto)
+
+
+def _referencias_citadas(views: list[DocView], mensagem: str | None) -> set[str]:
+    """Reconhece cada referência inteira e exige um único documento por grafia."""
+    if not mensagem:
+        return set()
+    texto = _sem_acento(mensagem)
+    caminhos = unicodedata.normalize("NFC", mensagem)
+    donos: dict[tuple[str, str], set[str]] = {}
+    for view in views:
+        for fid in view.file_origins:
+            donos.setdefault(("id", fid.lower()), set()).add(view.key)
+        for alias in {view.name, *view.aliases}:
+            partes = alias.replace("\\", "/").rsplit("/", 1)
+            if alias.startswith(("/", "~/")) or re.match(r"^[a-zA-Z]:[\\/]", alias):
+                caminho = unicodedata.normalize("NFC", alias)
+                donos.setdefault(("caminho", caminho), set()).add(view.key)
+            nome = _sem_acento(partes[-1])
+            radical, ponto, extensao = nome.rpartition(".")
+            if len(nome) >= 6 and radical and ponto and extensao.isalnum():
+                donos.setdefault(("nome", nome), set()).add(view.key)
+
+    citados = set()
+    for (tipo, referencia), chaves in donos.items():
+        corpo = caminhos if tipo == "caminho" else texto
+        if len(chaves) != 1 or referencia not in corpo:
+            continue
+        # A extensão faz parte da citação e uma menção ao mesmo nome dentro
+        # de um caminho diferente não identifica o documento pelo nome.
+        if re.search(r"(?<![\w./\\~+-])" + re.escape(referencia) + r"(?![\w/\\~+-]|\.\w)", corpo):
+            citados.update(chaves)
+    return citados
 
 
 def build_views(events: Iterable[Any], *, session_id: Any = None) -> list[DocView]:
@@ -314,7 +353,7 @@ def build_views(events: Iterable[Any], *, session_id: Any = None) -> list[DocVie
     # de consertar a cópia errada, ela sai do PDF e vai para a conclusão.
     dono_do_caminho: dict[str, str] = {}
     for e in lista:
-        if _get(e, "host_path"):
+        if _get(e, "host_path") and _get(e, "action") not in _REFERENCIAS:
             dono_do_caminho[_get(e, "host_path")] = str(_get(e, "doc_key"))
 
     grupos: dict[str, list[Any]] = {}
@@ -323,30 +362,38 @@ def build_views(events: Iterable[Any], *, session_id: Any = None) -> list[DocVie
 
     views: list[DocView] = []
     for chave, evs in grupos.items():
-        primeiro = evs[0]
+        movimentos = [e for e in evs if _get(e, "action") not in _REFERENCIAS]
+        if not movimentos:
+            # Uma referência sem o movimento original não descreve um arquivo.
+            continue
+        primeiro, ultimo = movimentos[0], movimentos[-1]
         primeira_acao = _get(primeiro, "action")
         if primeira_acao in ("pulled", "read_host", "edited_host"):
             origem = "host"
         elif primeira_acao == "attached":
-            origem = "anexo"
+            origem = "email" if _get(primeiro, "note") == NOTA_ANEXO_EMAIL else "anexo"
         else:
             origem = "sandbox"
         sha_por_id: dict[str, str] = {}
-        for e in evs:
+        for e in movimentos:
             if _get(e, "file_id") and _get(e, "sha256"):
                 sha_por_id[_sid(_get(e, "file_id"))] = _get(e, "sha256")
 
         view = DocView(
             key=chave,
-            name=str(_get(evs[-1], "name") or _get(primeiro, "name") or ""),
+            name=str(_get(ultimo, "name") or _get(primeiro, "name") or ""),
             origin=origem,
             origin_path=_get(primeiro, "host_path") if origem == "host" else _get(primeiro, "sandbox_path"),
             current_where="catalogo",
             current_file_id=None,
             current_sha=None,
             current_at=None,
-            last_at=_get(evs[-1], "created_at"),
+            last_at=_get(ultimo, "created_at"),
+            origin_session=_sid(_get(primeiro, "session_id")),
         )
+        nota = str(_get(primeiro, "note") or "")
+        if nota.startswith(NOTA_DE_BUSCA):
+            view.busca = nota
         copias: dict[str, HostCopy] = {}
         sandbox_sha: str | None = None
 
@@ -357,16 +404,18 @@ def build_views(events: Iterable[Any], *, session_id: Any = None) -> list[DocVie
             sha = _get(e, "sha256") or (sha_por_id.get(fid) if fid else None)
             host = _get(e, "host_path")
             quando = _get(e, "created_at")
-            if _sid(_get(e, "session_id")):
-                view.sessions.add(str(_get(e, "session_id")))
-                if acao != "adopted":
-                    trabalhadas.add(str(_get(e, "session_id")))
+            evento_sessao = _sid(_get(e, "session_id"))
+            if evento_sessao and acao != "adopted":
+                view.sessions.add(evento_sessao)
+                if acao not in _REFERENCIAS:
+                    trabalhadas.add(evento_sessao)
             for apelido in (_get(e, "name"), _get(e, "sandbox_path"), host):
                 if apelido:
                     view.aliases.add(str(apelido))
-            if acao == "adopted":
-                # Só diz "ele citou este documento nesta conversa": não muda conteúdo.
+            if acao in _REFERENCIAS:
                 continue
+            if fid:
+                view.file_origins.setdefault(fid, evento_sessao)
             if _get(e, "name") and acao not in ("delivered", "read_host"):
                 view.name = _get(e, "name")
 
@@ -407,7 +456,7 @@ def build_views(events: Iterable[Any], *, session_id: Any = None) -> list[DocVie
 
             if acao == "staged":
                 view.sandbox_path = _get(e, "sandbox_path") or view.sandbox_path
-                if origem == "anexo" and fid == view.original_file_id and not view.original_sandbox_path:
+                if origem in ("anexo", "email") and fid == view.original_file_id and not view.original_sandbox_path:
                     view.original_sandbox_path = _get(e, "sandbox_path")
                 sandbox_sha = sha
             elif acao == "delivered" and host:
@@ -514,20 +563,61 @@ def _origem_legivel(v: DocView) -> str:
         return f"veio do disco dele ({v.origin_path})" if v.origin_path else "veio do disco dele"
     if v.origin == "anexo":
         return "veio DELE (anexou no chat)"
-    return "gerado por você no sandbox"
+    if v.origin == "email":
+        return "extraído de um e-mail"
+    if v.origin_path or v.sandbox_path:
+        return "gerado por você no sandbox" if v.current_at else "cópia no sandbox"
+    return "está no catálogo, NÃO no sandbox" if v.current_file_id else "cópia no disco"
+
+
+def _linhas_da_busca(i: int, views: list[DocView]) -> list[str]:
+    """As fotos de uma busca por item numa entrada só, com TODOS os ids.
+
+    Uma a uma, 20 fotos passavam do teto do bloco: 8 apareciam e "12 mais antigos omitidos"
+    (session-3cd719f8). Assim a lista inteira ocupa menos do que aquelas 8.
+    """
+    ordem = sorted(views, key=lambda v: v.current_at or datetime.min)
+    fotos = "; ".join(
+        f"{v.name.rsplit('.', 1)[0]}={v.current_file_id}" + (f" (no sandbox: {v.sandbox_path})" if v.sandbox_path else "")
+        for v in ordem
+    )
+    return [
+        f"{i}. {len(views)} fotos da busca por item ({_short(ordem[-1].last_at)}), no catálogo. Juntar numa imagem só: "
+        "`composicao_fotos(ultima_busca=true)`, da skill composicao-imagens. Levar ao sandbox: `file_stage` com todos "
+        "os ids em `file_ids`, numa chamada só.",
+        f"   {fotos}",
+    ]
+
+
+def _entradas(views: list[DocView]) -> list[DocView | list[DocView]]:
+    """Na ordem do registro, com as fotos da mesma busca juntas na posição da primeira."""
+    saida: list[DocView | list[DocView]] = []
+    grupos: dict[str, list[DocView]] = {}
+    for v in views:
+        if not v.busca or v.unpublished or v.host_copies:
+            saida.append(v)
+        elif v.busca in grupos:
+            grupos[v.busca].append(v)
+        else:
+            grupos[v.busca] = [v]
+            saida.append(grupos[v.busca])
+    return [e[0] if isinstance(e, list) and len(e) == 1 else e for e in saida]
 
 
 def _linhas_do_documento(i: int, v: DocView, *, outra: bool = False) -> list[str]:
     linhas: list[str] = []
     origem = _origem_legivel(v)
     if outra:
-        origem += f" · de OUTRA conversa, último movimento {_short(v.last_at)}"
+        conversa = f" {v.origin_session[:8]}" if v.origin_session else ""
+        origem += f" · de OUTRA conversa{conversa}, último movimento {_short(v.last_at)}"
     linhas.append(f"{i}. «{v.name}» — {origem}")
     linhas.extend(_linhas_de_copias(v))
     return linhas
 
 
-def render_block(views: list[DocView], *, anchor_text: str | None = None) -> str:
+def render_block(
+    views: list[DocView], *, anchor_text: str | None = None, citacoes: set[str] | None = None,
+) -> str:
     """Bloco para o ``system_context`` — o classificador e o cérebro leem o mesmo.
 
     Documentos desta conversa (``in_session``) e de outras saem em blocos
@@ -538,7 +628,9 @@ def render_block(views: list[DocView], *, anchor_text: str | None = None) -> str
         return ""
     desta = [v for v in views if v.in_session]
     outras = [v for v in views if not v.in_session]
-    citadas = [v for v in outras if ancorado(v, anchor_text)]
+    citacoes = _referencias_citadas(views, anchor_text) if citacoes is None else citacoes
+    citadas = [v for v in outras if v.key in citacoes or ancorado(v, anchor_text)]
+    citadas.sort(key=lambda v: v.key not in citacoes)
     sem_ancora = False
     if not desta and not citadas and outras:
         citadas, sem_ancora = outras[:_MAX_OUTRAS_SEM_ANCORA], True
@@ -549,13 +641,18 @@ def render_block(views: list[DocView], *, anchor_text: str | None = None) -> str
             "## ARQUIVOS DESTA CONVERSA — onde está cada cópia (registro automático do que "
             "realmente aconteceu; vale mais que a sua memória da conversa)"
         )
-        for i, v in enumerate(desta[:_MAX_DOCS_IN_BLOCK], start=1):
-            linhas.extend(_linhas_do_documento(i, v))
-            if v.origin == "anexo" and v.original_file_id and v.original_file_id != v.current_file_id:
+        entradas = _entradas(desta)
+        for i, v in enumerate(entradas[:_MAX_DOCS_IN_BLOCK], start=1):
+            if isinstance(v, list):
+                linhas.extend(_linhas_da_busca(i, v))
+                continue
+            linhas.extend(_linhas_do_documento(i, v, outra=not v.worked_in_session))
+            if v.origin in ("anexo", "email") and v.original_file_id and v.original_file_id != v.current_file_id:
                 onde = f", cópia no sandbox {v.original_sandbox_path}" if v.original_sandbox_path else ""
-                linhas.append(f"   original (como ele mandou): catálogo file_id={v.original_file_id}{onde}")
-        if len(desta) > _MAX_DOCS_IN_BLOCK:
-            linhas.append(f"(+{len(desta) - _MAX_DOCS_IN_BLOCK} documento(s) mais antigos omitidos)")
+                rotulo = "original do e-mail" if v.origin == "email" else "original (como ele mandou)"
+                linhas.append(f"   {rotulo}: catálogo file_id={v.original_file_id}{onde}")
+        if len(entradas) > _MAX_DOCS_IN_BLOCK:
+            linhas.append(f"(+{len(entradas) - _MAX_DOCS_IN_BLOCK} documento(s) mais antigos omitidos)")
     if citadas:
         if linhas:
             linhas.append("")
@@ -575,7 +672,8 @@ def render_block(views: list[DocView], *, anchor_text: str | None = None) -> str
 def _linhas_de_copias(v: DocView) -> list[str]:
     """Versão atual, cópia no sandbox e cópias no disco dele (o miolo de cada item)."""
     linhas: list[str] = []
-    if v.current_where == "host":
+    atual = None
+    if v.current_where == "host" and v.current_host_path:
         atual = f"versão atual: no disco dele em {v.current_host_path} ({_short(v.current_at)})"
         if v.current_sha:
             atual += f", sha256={v.current_sha[:12]}…"
@@ -584,12 +682,13 @@ def _linhas_de_copias(v: DocView) -> list[str]:
             f"versão atual: só no sandbox em {v.sandbox_path}, NÃO publicada "
             f"({_short(v.current_at)}) — file_save antes de entregar"
         )
-    else:
+    elif v.current_file_id:
         onde = f"sandbox {v.sandbox_path} → " if v.current_where == "sandbox" and v.sandbox_path else ""
         tamanho = f", {_size(v.current_size)}" if v.current_size else ""
         atual = f"versão atual: {onde}catálogo file_id={v.current_file_id}{tamanho} ({_short(v.current_at)})"
-    linhas.append(f"   {atual}")
-    if v.sandbox_path and not (v.current_where == "sandbox" and not v.unpublished):
+    if atual:
+        linhas.append(f"   {atual}")
+    if v.sandbox_path and not (v.current_where == "sandbox" and v.current_file_id):
         estado = {
             "atual": "atual",
             "desatualizada": "⚠ DESATUALIZADA — puxe de volta antes de editar lá",
@@ -635,7 +734,8 @@ class FileLedger:
         try:
             from datetime import timedelta
 
-            from sqlalchemy import and_, or_
+            from sqlalchemy import and_, case, or_
+            from sqlalchemy.orm import aliased
             from sqlmodel import select
 
             from db.models.file_link import FileLink
@@ -648,16 +748,63 @@ class FileLedger:
                     FileLink.user_id == uuid.UUID(str(user_id)),
                     FileLink.created_at >= datetime.utcnow() - timedelta(hours=horizon_hours),
                 ))
+            movimento = aliased(FileLink)
+            tem_movimento = select(movimento.id).where(
+                movimento.doc_key == FileLink.doc_key,
+                movimento.user_id.is_not_distinct_from(FileLink.user_id),
+                movimento.action.not_in(_REFERENCIAS),
+            ).exists()
+            if session_id:
+                citacao = aliased(FileLink)
+                citado_aqui = select(citacao.id).where(
+                    citacao.doc_key == FileLink.doc_key,
+                    citacao.user_id.is_not_distinct_from(FileLink.user_id),
+                    citacao.session_id == uuid.UUID(str(session_id)),
+                    citacao.action == "cited",
+                ).exists()
+                condicoes.append(and_(FileLink.action.not_in(_REFERENCIAS), citado_aqui))
             stmt = (
                 select(FileLink)
                 .where(or_(*condicoes))
-                .order_by(FileLink.created_at.desc())  # type: ignore[attr-defined]
+                # Exclui referências órfãs e dá precedência aos eventos vigentes.
+                .where(or_(FileLink.action.not_in(_REFERENCIAS), tem_movimento))
+                .order_by(case((FileLink.action == "adopted", 1), else_=0), FileLink.created_at.desc())
                 .limit(limit)
             )
             async with self._db.get_session() as s:
                 return list(reversed((await s.execute(stmt)).scalars().all()))
         except Exception as exc:  # noqa: BLE001
             logger.warning("[FileLedger] leitura falhou: %s", exc)
+            return []
+
+    async def attached_ids(self, session_id: Any, *, user_id: Any, limit: int) -> list[str]:
+        """Anexos disponíveis desta conversa, do mais antigo ao mais recente."""
+        try:
+            from sqlalchemy import func
+            from sqlmodel import select
+
+            from db.models.file_link import FileLink
+            from db.models.stored_file import StoredFile
+
+            criado = func.max(FileLink.created_at)
+            stmt = (
+                select(FileLink.file_id)
+                .join(StoredFile, StoredFile.id == FileLink.file_id)
+                .where(
+                    FileLink.session_id == uuid.UUID(str(session_id)),
+                    FileLink.user_id == (uuid.UUID(str(user_id)) if user_id else None),
+                    FileLink.action == "attached",
+                    StoredFile.status == "available",
+                )
+                .group_by(FileLink.file_id)
+                .order_by(criado.desc(), FileLink.file_id)
+                .limit(limit)
+            )
+            async with self._db.get_session() as session:
+                recent = (await session.execute(stmt)).scalars().all()
+            return [str(fid) for fid in reversed(recent)]
+        except Exception as exc:  # A indisponibilidade do registro não derruba o turno.
+            logger.warning("[FileLedger] leitura dos anexos falhou: %s", exc)
             return []
 
     async def record(
@@ -675,27 +822,29 @@ class FileLedger:
         status: str = "ok",
         note: str = "",
         versao_de: str | None = None,
+        doc_key: str | None = None,
     ) -> Any:
         if not session_id:
             return None
         try:
             from db.models.file_link import FileLink
 
-            eventos = await self.events(session_id, user_id=user_id)
-            if action == "saved" and not versao_de:
-                versao_de = versao_provavel(eventos, sandbox_path=sandbox_path, session_id=session_id)
+            if doc_key is None:
+                eventos = await self.events(session_id, user_id=user_id)
+                if action == "saved" and not versao_de:
+                    versao_de = versao_provavel(eventos, sandbox_path=sandbox_path, session_id=session_id)
+                doc_key = resolve_doc_key(
+                    eventos, action=action, host_path=host_path, sandbox_path=sandbox_path, file_id=file_id,
+                    versao_de=versao_de,
+                )
             if versao_de and not note:
                 note = f"versão de {versao_de}"
-            chave = resolve_doc_key(
-                eventos, action=action, host_path=host_path, sandbox_path=sandbox_path, file_id=file_id,
-                versao_de=versao_de,
-            )
             if action == "delivered" and host_path and name and _ext(name) != _ext(host_path):
                 status = "wrong_content"
             link = FileLink(
                 user_id=uuid.UUID(str(user_id)) if user_id else None,
                 session_id=uuid.UUID(str(session_id)),
-                doc_key=chave,
+                doc_key=doc_key,
                 action=action,
                 name=str(name or (host_path or sandbox_path or "").rsplit("/", 1)[-1])[:255],
                 host_path=host_path,
@@ -715,24 +864,44 @@ class FileLedger:
             return None
 
     async def views(self, session_id: Any, user_id: Any = None) -> list[DocView]:
-        return build_views(await self.events(session_id, user_id=user_id), session_id=session_id)
+        views = build_views(await self.events(session_id, user_id=user_id), session_id=session_id)
+        anexos_sem_marca = [v for v in views if v.origin == "anexo" and v.original_file_id]
+        if anexos_sem_marca and self._db is not None:
+            # Movimentos antigos do e-mail foram gravados como "attached" sem nota.
+            from sqlmodel import select
 
-    async def block(self, session_id: Any, user_id: Any = None, anchor_text: str | None = None) -> str:
-        """O bloco do turno. Documento de outra conversa citado por ``anchor_text``
-        é ADOTADO por esta (evento ``adopted``): ele mesmo trouxe o assunto, então o
-        documento passa a ser desta conversa nos turnos seguintes. Neste turno ele
-        ainda aparece no bloco de outras conversas — é aqui que o modelo precisa
-        saber de onde o arquivo veio."""
+            from db.models.stored_file import StoredFile
+
+            ids = {uuid.UUID(v.original_file_id) for v in anexos_sem_marca}
+            stmt = select(StoredFile.id).where(StoredFile.id.in_(ids), StoredFile.origin == "email")
+            try:
+                async with self._db.get_session() as s:
+                    email_ids = {str(fid) for fid in (await s.execute(stmt)).scalars()}
+            except Exception as exc:  # O bloco ainda pode usar os movimentos já lidos.
+                logger.warning("[FileLedger] origem dos anexos antigos indisponível: %s", exc)
+            else:
+                for v in anexos_sem_marca:
+                    if v.original_file_id in email_ids:
+                        v.origin = "email"
+        return views
+
+    async def block(
+        self, session_id: Any, user_id: Any = None, anchor_text: str | None = None,
+        *, mensagem_original: str | None = None,
+    ) -> str:
+        """Inclui referências no turno e só vincula as citações da própria pessoa."""
         views = await self.views(session_id, user_id)
-        if anchor_text and session_id:
-            for v in views:
-                if not v.in_session and ancorado(v, anchor_text):
+        texto = anchor_text if mensagem_original is None else mensagem_original
+        citacoes = _referencias_citadas(views, texto)
+        if session_id and citacoes:
+            for view in views:
+                if not view.in_session and view.key in citacoes:
                     await self.record(
-                        user_id=user_id, session_id=session_id, action="adopted", name=v.name,
-                        file_id=v.current_file_id, sandbox_path=v.sandbox_path,
-                        note="citado pelo nome/assunto na mensagem",
+                        user_id=user_id, session_id=session_id, action="cited", name=view.name,
+                        doc_key=view.key, file_id=view.current_file_id,
+                        note="citado pelo nome completo, caminho ou id",
                     )
-        return render_block(views, anchor_text=anchor_text)
+        return render_block(views, anchor_text=anchor_text, citacoes=citacoes)
 
     async def nota_de_origem(
         self,
@@ -774,8 +943,24 @@ class FileLedger:
             "a ele de qual conversa veio e confirme."
         )
 
+    async def nota_da_entrega(self, session_id: Any, user_id: Any, file_ids: Iterable[Any]) -> str:
+        """Origem do conteúdo que saiu por file_offer ou foi salvo no disco."""
+        ids = {str(fid) for fid in file_ids if fid}
+        if not ids or not session_id:
+            return ""
+        linhas = []
+        for view in await self.views(session_id, user_id):
+            for fid in ids.intersection(view.file_origins):
+                origem = view.file_origins[fid]
+                if origem and origem != str(session_id):
+                    linhas.append(f"«{view.name}» veio da outra conversa {origem[:8]}.")
+        return "\n".join(dict.fromkeys(linhas))
+
     async def knows_host_path(self, session_id: Any, path: str, user_id: Any = None) -> bool:
         """O Neo já pôs, puxou, leu ou editou esta cópia (nesta conversa ou nas recentes)?"""
         if not path:
             return False
-        return any(_get(e, "host_path") == path for e in await self.events(session_id, user_id=user_id))
+        return any(
+            _get(e, "host_path") == path and _get(e, "action") not in _REFERENCIAS
+            for e in await self.events(session_id, user_id=user_id)
+        )

@@ -12,6 +12,13 @@ interface ProviderInfo {
 interface ModelPair {
   provider: string;
   model: string;
+  /** Só nos slots com escolha de raciocínio: desligado | teto | livre. */
+  raciocinio?: string;
+}
+
+interface ReasoningOption {
+  value: string;
+  label: string;
 }
 
 // Classifier endpoint (/api/v1/intent-config) — single role, its own shape.
@@ -40,6 +47,8 @@ interface RoleInfo {
   suggested_models?: Record<string, string[]>;
   /** Seção da aba ("Navegador local (o seu)"). Core antigo não manda: lista solta. */
   group?: string;
+  /** O slot oferece a escolha de raciocínio (o core manda as opções). */
+  reasoning_options?: ReasoningOption[];
 }
 
 /** Os cards agrupados por seção, na ordem em que o core os manda. */
@@ -113,16 +122,23 @@ const RolePicker = ({
   onSave,
   successLabel,
   visionOnly = false,
+  fixedProviderNote,
+  reasoningOptions,
 }: {
   title: string;
   description: string;
   providers: ProviderInfo[];
   current: ModelPair;
-  onSave: (provider: string, model: string) => Promise<ModelPair>;
+  onSave: (provider: string, model: string, raciocinio?: string) => Promise<ModelPair>;
   successLabel: (c: ModelPair) => string;
   /** Só avisa: a lista já vem filtrada de fora (`providers`). */
   visionOnly?: boolean;
+  /** Por que este slot não oferece outros providers (ex.: container com uma chave só). */
+  fixedProviderNote?: string;
+  /** Opções de raciocínio do slot; ausente = o card não mostra o select. */
+  reasoningOptions?: ReasoningOption[];
 }) => {
+  const [raciocinio, setRaciocinio] = useState(current.raciocinio ?? '');
   const [provider, setProvider] = useState(current.provider);
   const [modelChoice, setModelChoice] = useState(''); // a model id or CUSTOM_MODEL
   const [customModel, setCustomModel] = useState('');
@@ -150,10 +166,11 @@ const RolePicker = ({
   // parent refetch) — never mid-edit, so the user's unsaved choice survives.
   useEffect(() => {
     applyPair(current.provider, current.model);
+    setRaciocinio(current.raciocinio ?? '');
     setSuccess(null);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current.provider, current.model]);
+  }, [current.provider, current.model, current.raciocinio]);
 
   const providerInfo = useMemo(
     () => providers.find((p) => p.name === provider),
@@ -178,7 +195,10 @@ const RolePicker = ({
 
   const resolvedModel = modelChoice === CUSTOM_MODEL ? customModel.trim() : modelChoice;
 
-  const isDirty = provider !== current.provider || resolvedModel !== current.model;
+  const isDirty =
+    provider !== current.provider ||
+    resolvedModel !== current.model ||
+    (!!reasoningOptions && raciocinio !== (current.raciocinio ?? ''));
   const canSave = !!provider && !!resolvedModel && !!providerInfo?.available && isDirty && !saving;
 
   const save = async () => {
@@ -190,8 +210,9 @@ const RolePicker = ({
     setError(null);
     setSuccess(null);
     try {
-      const saved = await onSave(provider, resolvedModel);
+      const saved = await onSave(provider, resolvedModel, reasoningOptions ? raciocinio : undefined);
       applyPair(saved.provider, saved.model);
+      setRaciocinio(saved.raciocinio ?? '');
       setSuccess(successLabel(saved));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Falha ao salvar');
@@ -209,6 +230,7 @@ const RolePicker = ({
         <span>Ativo agora:</span>
         <span className="neo-status-value">
           {current.provider} · {current.model}
+          {reasoningOptions && current.raciocinio ? ` · raciocínio ${current.raciocinio}` : ''}
         </span>
       </div>
 
@@ -229,6 +251,12 @@ const RolePicker = ({
           </select>
           <span className="neo-chevron">▼</span>
         </div>
+        {providers.length === 1 && (
+          <div className="neo-note" style={{ marginTop: 8 }}>
+            Provider único: {providers[0].label ?? PROVIDER_LABELS[providers[0].name] ?? providers[0].name}.
+            {fixedProviderNote ? ` ${fixedProviderNote}` : ''}
+          </div>
+        )}
         {providerInfo && !providerInfo.available && (
           <div className="neo-warn is-amber" style={{ marginTop: 10 }}>
             Este provider não tem API key configurada no neo-core. Defina a variável de
@@ -276,6 +304,33 @@ const RolePicker = ({
           </div>
         )}
       </div>
+
+      {reasoningOptions && reasoningOptions.length > 0 && (
+        <div className="neo-field">
+          <label className="neo-field-label">Raciocínio</label>
+          <div className="neo-select-wrap">
+            <select
+              className="neo-select"
+              value={raciocinio}
+              onChange={(e) => {
+                setRaciocinio(e.target.value);
+                setSuccess(null);
+              }}
+            >
+              {reasoningOptions.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <span className="neo-chevron">▼</span>
+          </div>
+          <div className="neo-note" style={{ marginTop: 8 }}>
+            Modelo que não deixa desligar (ex.: GLM 5.3) segue com o teto do neo.toml em vez de
+            falhar.
+          </div>
+        </div>
+      )}
 
       <div className="neo-actions">
         <button className="neo-btn-primary" onClick={save} disabled={!canSave}>
@@ -350,11 +405,13 @@ const ModelosTab = ({ reloadToken }: { reloadToken: number }) => {
   };
 
   // Persist a role change (memory planner / research) and reflect it locally.
-  const saveRole = (roleKey: string) => async (provider: string, model: string): Promise<ModelPair> => {
+  const saveRole =
+    (roleKey: string) =>
+    async (provider: string, model: string, raciocinio?: string): Promise<ModelPair> => {
     const res = await fetch(`/api/v1/model-config/${roleKey}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, model }),
+      body: JSON.stringify(raciocinio ? { provider, model, raciocinio } : { provider, model }),
     });
     const data: ModelConfig = await res.json();
     if (!res.ok) throw new Error((data as { detail?: string })?.detail ?? `HTTP ${res.status}`);
@@ -408,6 +465,12 @@ const ModelosTab = ({ reloadToken }: { reloadToken: number }) => {
                         `${grupo ? `${grupo} — ` : ''}${role.label} agora usa ${c.provider} · ${c.model}`
                       }
                       visionOnly={role.vision}
+                      reasoningOptions={role.reasoning_options}
+                      fixedProviderNote={
+                        role.only_providers?.length === 1
+                          ? 'Este subsistema roda em outro container e só tem a chave dele.'
+                          : undefined
+                      }
                     />
                   ))}
                 </div>

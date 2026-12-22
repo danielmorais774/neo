@@ -74,7 +74,7 @@ def _decide(command, user_message=PEDIDO, history=None, **kw):
 
 def test_dominio_inventado_volta_pro_cerebro():
     d = _decide(
-        'mkdir -p /Users/daniel/Desktop/teste-de-analise/relatorios_anuais && '
+        'mkdir -p /Users/usuario/Desktop/teste-de-analise/relatorios_anuais && '
         'for c in relatorio_charlie echo; do curl -sL "https://relatorios.exemplo.com.br/$c.pdf" '
         '-o "$c.pdf"; done'
     )
@@ -154,7 +154,7 @@ def test_ip_da_rede_local_nao_e_palpite():
 
 def test_comando_sem_rede_nao_e_afetado():
     d = _decide(
-        "ls -la /Users/daniel/Desktop/teste-de-analise",
+        "ls -la /Users/usuario/Desktop/teste-de-analise",
         user_message="o que tem na pasta teste-de-analise",
     )
     assert d.intent is IntentType.CLIENT_TOOL
@@ -186,7 +186,7 @@ JESSICA = 'baixa o vídeo do YouTube "Já acabou, Jéssica?" e me manda aqui no 
 def test_yt_dlp_com_id_inventado_volta_pro_cerebro():
     d = _decide(
         'yt-dlp -f "bv*+ba/b" --merge-output-format mp4 -o '
-        '"/Users/daniel/Downloads/%(title)s.%(ext)s" "https://www.youtube.com/watch?v=VIDEO_ID"',
+        '"/Users/usuario/Downloads/%(title)s.%(ext)s" "https://www.youtube.com/watch?v=VIDEO_ID"',
         user_message=JESSICA,
         needs_plan=True,
     )
@@ -197,7 +197,7 @@ def test_yt_dlp_com_id_inventado_volta_pro_cerebro():
 def test_yt_dlp_com_url_da_conversa_continua_no_mac():
     url = "https://www.youtube.com/watch?v=nRuiacgrY0w"
     d = _decide(
-        f'cd /Users/daniel/Downloads && yt-dlp "{url}"',
+        f'cd /Users/usuario/Downloads && yt-dlp "{url}"',
         user_message="faz para mim pela minha maquina",
         history=[{"role": "assistant", "content": f"O vídeo é {url}, mas o sandbox foi barrado."}],
     )
@@ -209,7 +209,7 @@ def test_yt_dlp_com_busca_cega_volta_pro_cerebro():
     escolhe é o cérebro, com `neo_video_candidatos`."""
     d = _decide(
         "yt-dlp -f 'bestvideo+bestaudio/best' --merge-output-format mp4 -o "
-        "'/Users/daniel/Downloads/%(title)s [%(id)s].%(ext)s' 'ytsearch1:Já acabou, Jéssica?'",
+        "'/Users/usuario/Downloads/%(title)s [%(id)s].%(ext)s' 'ytsearch1:Já acabou, Jéssica?'",
         user_message=JESSICA,
     )
     assert d.intent != IntentType.CLIENT_TOOL

@@ -86,7 +86,7 @@ async def test_search_pks_devolve_as_relacoes():
                      "relations": ["has_exercise -> Elevação Lateral"], "score": 1.0, "matched_by": "nome"}]
 
     ex = PKSSearchExecutor(_PKS())
-    ex.set_context("5a998544-c3f3-423f-bebb-1cc42fca6063")
+    ex.set_context("00000000-0000-4000-8000-000000000001")
     out = await ex.execute("search_pks", {"query": "treino de quinta"})
     assert out["results"][0]["relations"] == ["has_exercise -> Elevação Lateral"]
 

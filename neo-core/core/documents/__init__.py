@@ -1,6 +1,6 @@
 """Leitura delegada de documentos (``deep_read``) — docs/deep-read-plan.md.
 
-Puro como ``core/research``: o pipeline recebe sandbox, LLM e progresso por
+Puro: o pipeline recebe sandbox, LLM e progresso por
 protocolo. Quem monta as dependências é ``core/jobs/runner_deep_read.py``.
 """
 

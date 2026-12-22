@@ -1,0 +1,41 @@
+{
+  "caminho": "inline",
+  "pedido": "P1",
+  "rodada": 2,
+  "sessao": "41e3a2b1-6159-4157-b975-5255d734d2c0",
+  "conta": "teste",
+  "inicio": "2026-12-01T01:56:07.183422+00:00",
+  "duracao_s": 6.2,
+  "resposta": "Kafka leva vantagem quando você precisa processar **muito volume de eventos**, manter histórico e reprocessar dados.\n\n- **Retém mensagens** por tempo ou tamanho, mesmo depois de consumidas. Um consumidor pode voltar a um ponto anterior e reler o fluxo.\n- **Escala bem em streaming**: divide os dados em partições e distribui o trabalho entre consumidores.\n- **Vários sistemas podem consumir os mesmos eventos** de forma independente, cada um no seu ritmo.\n- **É bom para pipelines de dados**, analytics, logs e eventos de domínio.\n\nRabbitMQ costuma ser melhor para **filas de tarefas e roteamento flexível**, com confirmação de entrega e controle fino de mensagens individuais.\n\nEm resumo: Kafka é um log distribuído para fluxos contínuos e reprocessáveis; RabbitMQ é um broker de filas mais tradicional.",
+  "erro": null,
+  "vistos": [],
+  "tools": [],
+  "chamadas_llm": 1,
+  "modelos": [
+    "cx/gpt-6-luna"
+  ],
+  "tokens": null,
+  "fontes_citadas": 0,
+  "hosts_citados": [],
+  "links": {
+    "citados": 0,
+    "no_diario": 0,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 0,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": true,
+    "P1.c3": true,
+    "P1.c4": false,
+    "P1.c5": false
+  },
+  "palavras": 125
+}

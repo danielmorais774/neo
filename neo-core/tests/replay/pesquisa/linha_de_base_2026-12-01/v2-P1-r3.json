@@ -1,0 +1,84 @@
+{
+  "caminho": "v2",
+  "pedido": "P1",
+  "rodada": 3,
+  "conta": "-",
+  "inicio": "2026-12-01T02:09:41.770773+00:00",
+  "modelos": [
+    "deepseek/deepseek-v4-flash@baidu",
+    "deepseek/deepseek-v4-flash@baidu"
+  ],
+  "resposta": "# Vantagens do Kafka sobre o RabbitMQ: Uma Análise Comparativa\n\n## Fontes\n\n[1] Kafka versus RabbitMQ — https://arxiv.org/abs/1709.00333v1 (2017-09-01)\n[2] Franz Kafka — Wikipédia — https://fr.wikipedia.org/wiki/Franz_Kafka\n[3] Apache Kafka — Wikipédia — https://fr.wikipedia.org/wiki/Apache_Kafka\n[4] a diferença entre rabbitmq-e-kafka — https://aws.amazon.com/pt/compare/the-difference-between-rabbitmq-and-kafka/\n",
+  "erro": "relatório sem corpo (0 palavras fora de títulos e fontes)",
+  "stats": {
+    "queries": 4,
+    "searches": 4,
+    "fetches": 6,
+    "sources_used": 4,
+    "llm_calls": 17,
+    "duration_s": 123.2,
+    "rounds": 1,
+    "evidence_count": 4,
+    "revisions": 0,
+    "writer_model": "",
+    "empty_retries": 5,
+    "sources_with_evidence": 1
+  },
+  "duracao_s": 123.2,
+  "vistos": [
+    "http://arxiv.org/abs/1709.00333v1",
+    "https://aws.amazon.com/compare/the-difference-between-rabbitmq-and-kafka/",
+    "https://aws.amazon.com/fr/what-is/apache-kafka/",
+    "https://factorhouse.io/resources/kafka/brokers/",
+    "https://fr.wikipedia.org/wiki/Apache_Kafka",
+    "https://fr.wikipedia.org/wiki/Franz_Kafka",
+    "https://graftcode.com/blog/kafka-vs-rabbitmq",
+    "https://ijrar.org/viewfull.php?p_id=IJRAR25A3599",
+    "https://kafka.apache.org/",
+    "https://medium.com/@niteshthakur498/event-driven-architecture-with-spring-boot-kafka-vs-rabbitmq-75e1f2add1f5",
+    "https://medium.com/@taycode/rabbitmq-vs-kafka-a-practical-guide-61b82c096cf7",
+    "https://stackoverflow.com/questions/42151544/when-to-use-rabbitmq-over-kafka",
+    "https://theamericanjournals.com/index.php/tajet/article/view/6559/6018",
+    "https://www.cloudamqp.com/blog/when-to-use-rabbitmq-or-apache-kafka/",
+    "https://www.conduktor.io/glossary/kafka-vs-rabbitmq",
+    "https://www.kai-waehner.de/blog/2026/07/17/when-to-use-amqp-jms-kafka-or-mqtt-trade-offs-not-a-winner/",
+    "https://www.ncbi.nlm.nih.gov/pubmed/43112575",
+    "https://www.ncbi.nlm.nih.gov/pubmed/43112576",
+    "https://www.rabbitmq.com/docs/compare/kafka"
+  ],
+  "tools": [],
+  "chamadas_llm": 11,
+  "tokens": {
+    "entrada": 27772,
+    "saida": 43511
+  },
+  "fontes_citadas": 4,
+  "hosts_citados": [
+    "arxiv.org",
+    "aws.amazon.com",
+    "fr.wikipedia.org"
+  ],
+  "links": {
+    "citados": 4,
+    "no_diario": 3,
+    "fora": [
+      "https://aws.amazon.com/pt/compare/the-difference-between-rabbitmq-and-kafka/"
+    ]
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 4,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": false,
+    "P1.c3": false,
+    "P1.c4": false,
+    "P1.c5": false
+  },
+  "palavras": 40
+}

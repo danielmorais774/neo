@@ -1,0 +1,75 @@
+{
+  "caminho": "gptr",
+  "pedido": "P1",
+  "rodada": 3,
+  "conta": "teste",
+  "job": "a8921a36-a990-42f0-a657-45c791522c79",
+  "inicio": "2026-12-01T03:30:10.018160+00:00",
+  "pedido_servico": {
+    "id": "a8921a36-a990-42f0-a657-45c791522c79",
+    "prompt_relatorio": "Responda em português do Brasil à pergunta: \"Qual a vantagem de usar Kafka no lugar do RabbitMQ?\"\nUse SOMENTE o contexto abaixo: trechos de páginas lidas, cada um com a URL de origem. Agora é 01/12/2026 00:30 (horário de Brasília, UTC-3).\nTamanho: no máximo 400 palavras. Comece pela resposta direta; depois, os pontos que a sustentam.\nCite a fonte de toda afirmação factual com link Markdown no formato [Nome do site](URL), usando apenas URLs que aparecem no contexto. Nunca invente URL nem cite fonte que não está no contexto.\nQuando o contexto trouxer documentação oficial ou fonte primária, prefira-a às demais.\nIsto é um relatório entregue depois, não uma conversa: nunca peça informação, confirmação ou lista ao usuário. Faça o melhor com o contexto e diga o que faltou.\nSe o contexto não cobre parte da pergunta, termine com a seção '## O que não encontrei', dizendo o que faltou.\nNão escreva seção de referências nem bibliografia no fim: as fontes já estão nos links.",
+    "tipo": "research_report",
+    "palavras": 400,
+    "subconsultas": 3,
+    "resultados_por_subconsulta": 3,
+    "prazo_s": 300.0,
+    "modo": "web",
+    "recorte": "geral",
+    "idioma": "portuguese"
+  },
+  "duracao_s": 42.3,
+  "status_servico": "concluida",
+  "resposta": "A principal vantagem do **Kafka** é lidar com fluxos contínuos de eventos em grande escala, mantendo um histórico que pode ser lido novamente. Ele é especialmente útil para plataformas de dados, monitoramento e análises em tempo real; não é, porém, a melhor escolha para toda necessidade de mensageria. [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/)\n\n- **Vazão e escala:** o Kafka é voltado a altas taxas de processamento e pode escalar horizontalmente para distribuir a carga entre nós. [LinkedIn](https://pt.linkedin.com/pulse/rabbitmq-vs-kafka-choosing-right-messaging-solution-kishor-pant-uwj1c?tl=pt)\n- **Retenção e reprocessamento:** eventos podem ser retidos por um período configurado, e os consumidores usam *offsets* para acompanhar seu progresso e reprocessar mensagens. Isso favorece o uso do mesmo fluxo por diferentes consumidores, como em pipelines de dados. [DEV Community](https://dev.to/mathsena/kafka-x-rabbitmq-escolha-entre-processamento-de-fluxo-e-filas-de-mensagens-5e5o)\n- **Ressalva sobre replay:** o recurso **RabbitMQ Streams** também oferece capacidades de replay e processamento de eventos; portanto, reprocessamento não é exclusivo do Kafka. [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/)\n- **Quando RabbitMQ pode ser melhor:** para filas de tarefas, roteamento flexível e baixa latência, ele pode ser mais adequado e ter menor complexidade operacional. O Kafka pode acrescentar complexidade sem benefício suficiente em aplicações pequenas ou com filas simples. [DigitoRack](https://digitorack.com.br/apps-e-software/kafka-vs-rabbitmq-qual-message-broker-usar/) [Mind Consulting](https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/)\n\n## O que não encontrei\n\nOs trechos não detalham as garantias de ordenação de cada ferramenta nem apresentam comparações reproduzíveis de latência e vazão sob condições equivalentes.",
+  "erro": null,
+  "custo_estimado_sdk_usd": 0.072125,
+  "vistos": [
+    "https://conceitos.tech/ciencia-de-dados/engenharia-de-dados/engenharia-de-dados-em-tempo-real/",
+    "https://dev.to/mathsena/kafka-x-rabbitmq-escolha-entre-processamento-de-fluxo-e-filas-de-mensagens-5e5o",
+    "https://digitorack.com.br/apps-e-software/kafka-vs-rabbitmq-qual-message-broker-usar/",
+    "https://hackernoon.com/lang/pt/kafka-vs-rabbitmq-encontre-o-melhor-ajuste-para-seu-projeto",
+    "https://horadecodar.com.br/processamento-dados-n8n-kafka-tempo-real/",
+    "https://mindconsulting.com.br/2026/07/arquitetura-event-driven-kafka-rabbitmq-sqs-2026/",
+    "https://pt.linkedin.com/pulse/kafka-vs-rabbitmq-pergunta-errada-que-todo-mundo-faz-é-souza-vieira-u8adf",
+    "https://pt.linkedin.com/pulse/rabbitmq-vs-kafka-choosing-right-messaging-solution-kishor-pant-uwj1c?tl=pt",
+    "https://www.horadecodar.com.br/processamento-dados-n8n-kafka-tempo-real/"
+  ],
+  "tools": [],
+  "chamadas_llm": 3,
+  "tokens": {
+    "entrada": 11893,
+    "saida": 844
+  },
+  "retentativas_vazio": 0,
+  "modelos": [
+    "openai/gpt-6.1-terra"
+  ],
+  "fontes_lidas": 8,
+  "fontes_citadas": 4,
+  "hosts_citados": [
+    "dev.to",
+    "digitorack.com.br",
+    "mindconsulting.com.br",
+    "pt.linkedin.com"
+  ],
+  "links": {
+    "citados": 4,
+    "no_diario": 4,
+    "fora": []
+  },
+  "numeros": {
+    "total": 0,
+    "conferidos": 0,
+    "nao_conferidos": [],
+    "sem_texto": 0,
+    "taxa": null
+  },
+  "fontes_relidas": 4,
+  "criterios": {
+    "P1.c1": null,
+    "P1.c2": true,
+    "P1.c3": true,
+    "P1.c4": true,
+    "P1.c5": false
+  },
+  "palavras": 211
+}

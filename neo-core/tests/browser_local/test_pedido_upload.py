@@ -18,7 +18,7 @@ PEDIDO_GEEKHUNTER = (
     "# Atualizar perfil GeekHunter com base no currículo\n\nQuero que você atualize meu "
     "perfil profissional no GeekHunter utilizando meu currículo anexado como fonte "
     "principal.\n\n**Site:** https://www.geekhunter.com/candidates/preview\n\n**Foto de "
-    "perfil:** `/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png`\n\n"
+    "perfil:** `/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png`\n\n"
     "- Não altere configurações de privacidade ou preferências profissionais sem "
     "autorização.\n- Se alguma informação importante estiver ausente ou exigir "
     "confirmação, pergunte antes de preencher.\n"
@@ -87,7 +87,7 @@ def test_nao_recusa_leitura_pedida_nem_tarefa_inteira(tarefa, pedido):
 
 def test_caminho_com_espaco_e_acento_entre_crases():
     assert caminhos_citados(PEDIDO_GEEKHUNTER) == [
-        "/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png"
+        "/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png"
     ]
 
 
@@ -97,10 +97,10 @@ def test_caminho_solto_com_til_e_sem_url():
 
 
 def test_caminho_autorizado_pelo_caminho_ou_pelo_nome_unico():
-    lista = ["/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png"]
+    lista = ["/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png"]
     assert caminho_autorizado(lista[0], lista) == lista[0]
     assert caminho_autorizado("Retrato Masculino em Estúdio Cinza.png", lista) == lista[0]
-    assert caminho_autorizado("/Users/daniel/.ssh/id_ed25519", lista) is None
+    assert caminho_autorizado("/Users/usuario/.ssh/id_ed25519", lista) is None
     # NFD (como o macOS devolve) e NFC são o mesmo caminho
     import unicodedata
 
@@ -199,11 +199,11 @@ def _driver(arquivos):
 
 
 def test_upload_so_de_arquivo_citado():
-    lista = ["/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png"]
+    lista = ["/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png"]
     d = _driver(lista)
     assert d._validar_upload({"arquivo": lista[0], "ref": "15"}) == {"arquivo": lista[0], "ref": 15}
     with pytest.raises(ValueError, match="não é um arquivo que eu possa enviar"):
-        d._validar_upload({"arquivo": "/Users/daniel/.ssh/id_ed25519"})
+        d._validar_upload({"arquivo": "/Users/usuario/.ssh/id_ed25519"})
     with pytest.raises(ValueError, match="não citou nenhum arquivo"):
         _driver([])._validar_upload({"arquivo": lista[0]})
 
@@ -224,7 +224,7 @@ def test_upload_esta_no_vocabulario_e_no_prompt():
 
 # ── driver de ponta a ponta (fakes do test_conversa) ───────────────────────
 
-FOTO = "/Users/daniel/Downloads/Retrato Masculino em Estúdio Cinza.png"
+FOTO = "/Users/usuario/Downloads/Retrato Masculino em Estúdio Cinza.png"
 
 
 class _DevicePerfil:
@@ -313,25 +313,25 @@ def test_catalogo_autorizado_pelo_nome_id_ou_caminho_inventado():
     ]
     assert catalogo_autorizado("retrato_quadrado.png", cat)["file_id"] == QUADRADO
     # o cérebro inventou a pasta no disco dele (d7ad32a0): vale pelo nome
-    assert catalogo_autorizado("/Users/daniel/Downloads/retrato_quadrado.png", cat)["file_id"] == QUADRADO
+    assert catalogo_autorizado("/Users/usuario/Downloads/retrato_quadrado.png", cat)["file_id"] == QUADRADO
     assert catalogo_autorizado(f"file:{QUADRADO}", cat)["nome"] == "retrato_quadrado.png"
     assert catalogo_autorizado("outro.png", cat) is None
     assert catalogo_autorizado("00000000-0000-0000-0000-000000000000", cat) is None
 
 
 def test_upload_do_catalogo_quando_o_disco_nao_tem():
-    d = _driver(["/Users/daniel/Downloads/retrato.png"])
+    d = _driver(["/Users/usuario/Downloads/retrato.png"])
     d._catalogo = [{"file_id": QUADRADO, "nome": "retrato_quadrado.png", "nomes": []}]
     d._ler_catalogo = object()
     # o do disco continua indo pelo caminho
-    assert d._validar_upload({"arquivo": "/Users/daniel/Downloads/retrato.png"}) == {
-        "arquivo": "/Users/daniel/Downloads/retrato.png"
+    assert d._validar_upload({"arquivo": "/Users/usuario/Downloads/retrato.png"}) == {
+        "arquivo": "/Users/usuario/Downloads/retrato.png"
     }
-    assert d._validar_upload({"arquivo": "/Users/daniel/Downloads/retrato_quadrado.png", "ref": 9}) == {
+    assert d._validar_upload({"arquivo": "/Users/usuario/Downloads/retrato_quadrado.png", "ref": 9}) == {
         "arquivo": "retrato_quadrado.png", "file_id": QUADRADO, "ref": 9,
     }
     with pytest.raises(ValueError, match="retrato_quadrado.png» \\(do Neo\\)"):
-        d._validar_upload({"arquivo": "/Users/daniel/.ssh/id_ed25519"})
+        d._validar_upload({"arquivo": "/Users/usuario/.ssh/id_ed25519"})
 
 
 @pytest.mark.asyncio
@@ -349,11 +349,11 @@ async def test_upload_do_catalogo_manda_o_conteudo_ao_desktop():
     device = _DevicePerfil()
     driver, ctx = _driver_falso(
         [
-            {"action": "upload", "args": {"ref": 15, "arquivo": "/Users/daniel/Downloads/retrato_quadrado.png"}},
+            {"action": "upload", "args": {"ref": 15, "arquivo": "/Users/usuario/Downloads/retrato_quadrado.png"}},
             {"action": "done", "args": {"answer": "foto trocada"}},
         ],
         device,
-        arquivos=["/Users/daniel/Downloads/retrato.png"],
+        arquivos=["/Users/usuario/Downloads/retrato.png"],
         arquivo_max_bytes=25 * 1024 * 1024,
         catalogo=[{"file_id": QUADRADO, "nome": "retrato_quadrado.png", "nomes": [], "bytes": 167936,
                    "origem": "sandbox"}],
@@ -410,7 +410,8 @@ async def test_executor_le_o_catalogo_da_conversa_pelo_registro(monkeypatch):
 # ── 98c8bac7: adotado não vai a site; conferência mostra o texto inteiro ──
 
 
-def test_documento_so_adotado_nao_entra_no_catalogo_do_upload():
+@pytest.mark.parametrize("acao", ["adopted", "cited"])
+def test_documento_so_referenciado_nao_entra_no_catalogo_do_upload(acao):
     from datetime import datetime, timedelta
 
     from core.browser_local.pedido import arquivos_do_catalogo
@@ -428,11 +429,13 @@ def test_documento_so_adotado_nao_entra_no_catalogo_do_upload():
 
     eventos = [
         ev(0, "foto", "attached", outra, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
-        ev(1, "foto", "adopted", aqui, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
+        ev(1, "foto", acao, aqui, "Imagem JPEG.jpeg", "38660435-7fd5-4989-a4e9-2c005776e5ef"),
         ev(2, "cv", "attached", aqui, "curriculo.docx", "f1c004a4-d0a0-446d-9e3b-79c9bac4342f"),
     ]
     views = build_views(eventos, session_id=aqui)
-    assert all(v.in_session for v in views)  # o bloco do prompt continua igual
+    foto = next(v for v in views if v.key == "foto")
+    assert foto.in_session == (acao == "cited")
+    assert not foto.worked_in_session
     assert [c["nome"] for c in arquivos_do_catalogo(views)] == ["curriculo.docx"]
 
 

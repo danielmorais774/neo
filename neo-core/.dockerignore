@@ -10,12 +10,12 @@ htmlcov
 dist
 build
 *.log
-.env
+.env*
 .env.example
 .DS_Store
 *.md
 !README.md
+!skills/**/*.md
 tests
-alembic/versions
 logs
 *.sqlite

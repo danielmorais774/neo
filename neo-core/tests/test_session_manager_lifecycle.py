@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 
 from core.session.session_manager import PersistentSessionManager
+from core.session.tool_note import TOOL_NOTE_HEADER
 from db.models.conversation import ConversationMessage, ConversationSession
 
 
@@ -134,7 +135,8 @@ async def test_expired_live_session_creates_new_backend_session():
 
 
 @pytest.mark.asyncio
-async def test_chat_session_survives_a_gap_that_would_expire_live():
+@pytest.mark.parametrize("service", ["neo-desktop", "neo-mobile"])
+async def test_chat_session_survives_a_gap_that_would_expire_live(service):
     """A regressão que motivou o mode: 2h de pausa NÃO podem cortar um chat.
 
     Era assim que "converte o preço da ponte que eu tinha pedido" chegava numa
@@ -147,7 +149,7 @@ async def test_chat_session_survives_a_gap_that_would_expire_live():
     session = await _manager(db).get_or_create_session(
         session_id=old_id,
         user_id=None,
-        service="neo-desktop",
+        service=service,
         mode="agent",
     )
 
@@ -496,14 +498,16 @@ async def test_get_history_enriches_last_assistant_turn_with_tool_trace():
     history = await _manager(db).get_history(session_id, current_embedding=None)
 
     assert history[0]["content"] == "gera um zip do portfolio"
-    # O texto salvo/exibido continua intacto — a nota vem DEPOIS, anexada.
-    assert history[1]["content"].startswith(
+    # A fala do assistente fica limpa; a nota vai em campo à parte (sessão
+    # 0a115557: colada no content, o modelo a imitava na resposta).
+    assert history[1]["content"] == (
         "Três arquivos prontos. Agora vou zipar tudo e já te mando o arquivo."
     )
-    assert "/workspace/index.html (1811 bytes)" in history[1]["content"]
-    assert "/workspace/style.css (761 bytes)" in history[1]["content"]
-    assert "/workspace/script.js (1175 bytes)" in history[1]["content"]
-    assert "não repita isso ao usuário" in history[1]["content"]
+    note = history[1]["tool_note"]
+    assert "/workspace/index.html (1811 bytes)" in note
+    assert "/workspace/style.css (761 bytes)" in note
+    assert "/workspace/script.js (1175 bytes)" in note
+    assert note.startswith(TOOL_NOTE_HEADER)
 
 
 @pytest.mark.asyncio

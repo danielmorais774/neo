@@ -4,6 +4,7 @@ description: >
   Cria um cadastro novo (tabela + tela no painel) quando o usuário quer guardar
   um tipo de registro que ainda não existe — produtos, clientes, pedidos — ou
   acrescenta campo a um cadastro existente.
+instead: 'pks_remember guarda fato solto, não cria tabela.'
 keywords: [criar cadastro, novo cadastro, cadastro de, cadastrar tipo, criar tabela, quero guardar, preciso registrar, campo novo, acrescentar campo, adicionar campo]
 kind: tool_backed
 discovery: keyword

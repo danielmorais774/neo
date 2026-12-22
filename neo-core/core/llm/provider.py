@@ -32,6 +32,10 @@ class CompletionResponse(ABC):
         """
         return None
 
+    def cost_usd(self) -> float | None:
+        """Custo da resposta informado pelo gateway, se disponível."""
+        return None
+
 
 class LLMProvider(ABC):
     """Interface base para providers de LLM."""

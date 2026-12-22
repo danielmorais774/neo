@@ -90,7 +90,7 @@ def test_run_command_no_mac_fica_quando_so_a_maquina_foi_citada():
         _decision(
             IntentType.CLIENT_TOOL,
             tool_name="run_command",
-            raw_command='cd /Users/daniel/Downloads && yt-dlp "https://www.youtube.com/watch?v=nRuiacgrY0w"',
+            raw_command='cd /Users/usuario/Downloads && yt-dlp "https://www.youtube.com/watch?v=nRuiacgrY0w"',
             onde="maquina",
         ),
         "faz para mim pela minha maquina",

@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Column, String, Text, Uuid as SAUuid
+from sqlalchemy import BigInteger, Column, DateTime, String, Text, Uuid as SAUuid
 from sqlmodel import Field, SQLModel
 
 #: pulled: host→catálogo · staged: catálogo→sandbox · saved: sandbox→catálogo
@@ -25,7 +25,7 @@ from sqlmodel import Field, SQLModel
 #: written_host / edited_host / read_host / deleted_host: direto no disco dele
 FILE_LINK_ACTIONS = (
     "pulled", "staged", "saved", "edited_sandbox", "delivered",
-    "written_host", "edited_host", "read_host", "deleted_host",
+    "written_host", "edited_host", "read_host", "deleted_host", "cited",
 )
 
 
@@ -55,5 +55,5 @@ class FileLink(SQLModel, table=True):
     status: str = Field(default="ok", sa_column=Column("status", String(24), nullable=False, server_default="ok"))
     note: str = Field(default="", sa_column=Column("note", Text, nullable=False, server_default=""))
     created_at: datetime = Field(
-        default_factory=datetime.utcnow, sa_column=Column("created_at", nullable=False, index=True)
+        default_factory=datetime.utcnow, sa_column=Column("created_at", DateTime, nullable=False, index=True)
     )

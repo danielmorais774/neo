@@ -67,7 +67,7 @@ def _desktop_metadata(**extra: str) -> dict[str, str]:
     return {
         "client": "neo-desktop-tauri",
         "os_platform": "darwin",
-        "home_dir": "/Users/daniel",
+        "home_dir": "/Users/usuario",
         **extra,
     }
 

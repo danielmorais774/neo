@@ -3,6 +3,7 @@ name: nota-fiscal
 description: >
   Ler a FOTO de uma nota fiscal ou cupom (mercado, loja), conferir as contas e
   montar planilha. Use para OCR de notinha/cupom e para dizer total ou itens dela.
+instead: 'file_olhar só descreve a foto, não confere as contas.'
 keywords: [notinha, nota fiscal, notas fiscais, cupom fiscal, nfce, nfc-e, danfe, nota do mercado, notinha do mercado, nota de supermercado, nota do supermercado, comprovante de compra]
 kind: tool_backed
 register: oficina

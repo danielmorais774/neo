@@ -126,6 +126,11 @@ fn wake_test_mode() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct WakeStatus {
     pub running: bool,
+    pub ready: bool,
+    pub error: Option<String>,
+    pub trigger: &'static str,
+    pub pilot: bool,
+    pub speaker_verification: bool,
     pub python: String,
     pub script: String,
     pub refs_dir: String,
@@ -135,7 +140,10 @@ pub struct WakeStatus {
 
 #[derive(Clone)]
 struct WakeConfig {
+    livekit: bool,
+    pilot: bool,
     python: String,
+    stop_python: Option<String>,
     script: String,
     /// Pasta com os `<slug>_ref.json` das frases cadastradas (few-shot).
     refs_dir: String,
@@ -149,19 +157,75 @@ struct WakeConfig {
     stop_cooldown_ms: u64,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct WakePolicy {
+    threshold: f64,
+    cooldown_ms: u64,
+}
+
+impl WakePolicy {
+    const DEFAULT: Self = Self { threshold: 0.5, cooldown_ms: 3000 };
+
+    fn valid(&self) -> bool {
+        (0.01..=1.0).contains(&self.threshold) && (250..=60000).contains(&self.cooldown_ms)
+    }
+
+    fn cached() -> Self {
+        std::fs::read(base_dir().join("livekit-policy.json"))
+            .ok()
+            .and_then(|contents| serde_json::from_slice::<Self>(&contents).ok())
+            .filter(Self::valid)
+            .unwrap_or(Self::DEFAULT)
+    }
+
+    async fn refresh() -> Option<Self> {
+        crate::device_token()?;
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(1)).build().ok()?;
+        let url = format!("{}/api/v1/devices/wake-word-config", crate::commands::neo_core_http_url());
+        let policy = crate::with_device_token(client.get(url))
+            .send().await.ok()?.error_for_status().ok()?.json::<Self>().await.ok()?;
+        if !policy.valid() {
+            return None;
+        }
+        let dir = base_dir();
+        let tmp = dir.join("livekit-policy.tmp");
+        let result = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(&tmp, serde_json::to_vec(&policy)?))
+            .and_then(|_| std::fs::rename(tmp, dir.join("livekit-policy.json")));
+        if let Err(err) = result {
+            warn!("[Wake] falha ao guardar politica LiveKit local: {err}");
+        }
+        Some(policy)
+    }
+}
+
 impl WakeConfig {
     /// Le a config do ambiente com defaults sensatos. Os caminhos default
     /// assumem o layout do repo com CWD = `src-tauri` (como no `tauri dev`);
     /// prefira caminhos absolutos via env num setup real.
     fn from_env() -> Self {
-        let python = std::env::var("NEO_WAKE_PYTHON")
+        let livekit = std::env::var("NEO_WAKE_ENGINE").as_deref() == Ok("livekit");
+        let pilot = livekit && std::env::var("NEO_WAKE_LIVEKIT_ACTIVATE").as_deref() != Ok("1");
+        let (python_key, script_key, python_default, script_default) = if livekit {
+            ("NEO_WAKE_LIVEKIT_PYTHON", "NEO_WAKE_LIVEKIT_SCRIPT", "../sidecar/wake/.venv-livekit/bin/python", "../sidecar/wake/neo_wake_livekit.py")
+        } else {
+            ("NEO_WAKE_PYTHON", "NEO_WAKE_SCRIPT", "../sidecar/wake/.venv-eff/bin/python", "../sidecar/wake/neo_wake_oww.py")
+        };
+        let python = std::env::var(python_key)
             .ok()
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "../sidecar/wake/.venv-eff/bin/python".to_string());
-        let script = std::env::var("NEO_WAKE_SCRIPT")
+            .unwrap_or_else(|| python_default.to_string());
+        let stop_python = livekit.then(|| {
+            ["NEO_WAKE_STOP_PYTHON", "NEO_WAKE_PYTHON"]
+                .into_iter()
+                .filter_map(|name| std::env::var(name).ok())
+                .find(|path| !path.is_empty())
+                .unwrap_or_else(|| "../sidecar/wake/.venv-eff/bin/python".to_string())
+        });
+        let script = std::env::var(script_key)
             .ok()
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "../sidecar/wake/neo_wake_oww.py".to_string());
+            .unwrap_or_else(|| script_default.to_string());
         let refs_dir = std::env::var("NEO_WAKE_REFS_DIR")
             .ok()
             .filter(|v| !v.is_empty())
@@ -189,15 +253,31 @@ impl WakeConfig {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(800);
-        Self {
+        let mut cfg = Self {
+            livekit,
+            pilot,
             python,
+            stop_python,
             script,
             refs_dir,
             threshold,
             stop_threshold,
             cooldown_ms,
             stop_cooldown_ms,
+        };
+        if livekit {
+            cfg.apply_policy(WakePolicy::cached());
         }
+        cfg
+    }
+
+    fn apply_policy(&mut self, policy: WakePolicy) {
+        self.threshold = std::env::var("NEO_WAKE_LIVEKIT_THRESHOLD").ok()
+            .and_then(|v| v.parse().ok()).filter(|v| (0.01..=1.0).contains(v))
+            .unwrap_or(policy.threshold);
+        self.cooldown_ms = std::env::var("NEO_WAKE_LIVEKIT_COOLDOWN_MS").ok()
+            .and_then(|v| v.parse().ok()).filter(|v| (250..=60000).contains(v))
+            .unwrap_or(policy.cooldown_ms);
     }
 }
 
@@ -269,7 +349,7 @@ fn pcm_level(pcm: &[i16]) -> (f32, f32) {
 fn base_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("neo-desktop")
+        .join(crate::profile::STORAGE_DIR)
         .join("wake")
 }
 
@@ -407,6 +487,8 @@ pub struct SampleAudit {
 
 struct WakeState {
     running: bool,
+    ready: bool,
+    error: Option<String>,
     /// Incrementado a cada start/stop; identifica a sessao ativa.
     epoch: u64,
     /// Sinaliza `true` para o supervisor da sessao atual encerrar.
@@ -418,6 +500,7 @@ struct WakeState {
 pub struct WakeManager {
     state: Arc<Mutex<WakeState>>,
     cfg: Arc<Mutex<WakeConfig>>,
+    process: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for WakeManager {
@@ -431,10 +514,13 @@ impl WakeManager {
         Self {
             state: Arc::new(Mutex::new(WakeState {
                 running: false,
+                ready: false,
+                error: None,
                 epoch: 0,
                 stop_tx: None,
             })),
             cfg: Arc::new(Mutex::new(WakeConfig::from_env())),
+            process: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -447,10 +533,15 @@ impl WakeManager {
     }
 
     pub fn status(&self) -> WakeStatus {
-        let running = self.state.lock().expect("wake state lock").running;
+        let state = self.state.lock().expect("wake state lock");
         let cfg = self.cfg.lock().expect("wake cfg lock").clone();
         WakeStatus {
-            running,
+            running: state.running,
+            ready: state.ready,
+            error: state.error.clone(),
+            trigger: if cfg.livekit { "Axios" } else { "Ei Neo" },
+            pilot: cfg.pilot,
+            speaker_verification: cfg.livekit && std::env::var("NEO_WAKE_SPEAKER_ENABLED").as_deref() == Ok("1"),
             python: cfg.python,
             script: cfg.script,
             refs_dir: cfg.refs_dir,
@@ -462,13 +553,15 @@ impl WakeManager {
     /// Inicia o supervisor (idempotente). Recarrega a config do env a cada start,
     /// para o toggle da UI refletir mudancas sem reiniciar o app.
     pub fn start(&self, app: AppHandle) {
-        let cfg = WakeConfig::from_env();
+        let mut cfg = WakeConfig::from_env();
         let (rx, my_epoch) = {
             let mut st = self.state.lock().expect("wake state lock");
             if st.running {
                 return; // ja rodando
             }
             st.running = true;
+            st.ready = false;
+            st.error = None;
             st.epoch += 1;
             let (tx, rx) = watch::channel(false);
             st.stop_tx = Some(tx);
@@ -482,8 +575,23 @@ impl WakeManager {
         );
 
         let state = self.state.clone();
+        let current_cfg = self.cfg.clone();
+        let process = self.process.clone();
         tauri::async_runtime::spawn(async move {
-            let stopped_by_request = supervise(app, cfg, rx).await;
+            let _process = process.lock().await;
+            if *rx.borrow() {
+                return;
+            }
+            if cfg.livekit {
+                if let Some(policy) = WakePolicy::refresh().await {
+                    cfg.apply_policy(policy);
+                    let active = state.lock().expect("wake state lock");
+                    if active.epoch == my_epoch {
+                        *current_cfg.lock().expect("wake cfg lock") = cfg.clone();
+                    }
+                }
+            }
+            let stopped_by_request = supervise(app, cfg, rx, &state, my_epoch).await;
             // Se o supervisor saiu sozinho (falha fatal, nao um stop()), libera o
             // `running` para o usuario poder religar -- mas so se esta ainda for a
             // sessao corrente (epoch), senao clobbamos um start() mais novo.
@@ -491,6 +599,7 @@ impl WakeManager {
                 if let Ok(mut st) = state.lock() {
                     if st.epoch == my_epoch {
                         st.running = false;
+                        st.ready = false;
                         st.stop_tx = None;
                     }
                 }
@@ -501,10 +610,12 @@ impl WakeManager {
     /// Para o supervisor e mata o sidecar.
     pub fn stop(&self) {
         let mut st = self.state.lock().expect("wake state lock");
+        st.error = None;
         if !st.running {
             return;
         }
         st.running = false;
+        st.ready = false;
         st.epoch += 1; // invalida a sessao que esta saindo
         if let Some(tx) = st.stop_tx.take() {
             let _ = tx.send(true);
@@ -644,8 +755,9 @@ impl WakeManager {
 
         let cfg = WakeConfig::from_env();
         let enroll_script = enroll_script_path(&cfg.script);
+        let python = cfg.stop_python.as_deref().unwrap_or(&cfg.python);
 
-        let output = Command::new(&cfg.python)
+        let output = Command::new(python)
             .arg(&enroll_script)
             .env("NEO_WAKE_ENROLL_SAMPLES", &samples)
             .env("NEO_WAKE_ENROLL_OUT", &refs)
@@ -653,7 +765,7 @@ impl WakeManager {
             .env("PYTHONUNBUFFERED", "1")
             .output()
             .await
-            .map_err(|e| format!("falha ao rodar o enroll ({}): {}", cfg.python, e))?;
+            .map_err(|e| format!("falha ao rodar o enroll ({}): {}", python, e))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         // Procura a linha JSON de evento (o EfficientWord-Net imprime barras de progresso).
@@ -697,7 +809,22 @@ fn enroll_script_path(detect_script: &str) -> PathBuf {
 
 /// Loop de supervisao. Retorna `true` se encerrou por pedido (stop), `false` se
 /// foi uma falha fatal (ex.: sidecar nao pode ser iniciado).
-async fn supervise(app: AppHandle, cfg: WakeConfig, mut rx: watch::Receiver<bool>) -> bool {
+fn runtime_state(state: &Mutex<WakeState>, epoch: u64, ready: bool, error: Option<String>) {
+    let mut state = state.lock().expect("wake state lock");
+    if state.epoch == epoch {
+        state.ready = ready;
+        state.error = error;
+    }
+}
+
+async fn supervise(
+    app: AppHandle,
+    cfg: WakeConfig,
+    mut rx: watch::Receiver<bool>,
+    state: &Mutex<WakeState>,
+    epoch: u64,
+) -> bool {
+    let mut failures = 0;
     loop {
         if *rx.borrow() {
             return true;
@@ -707,15 +834,13 @@ async fn supervise(app: AppHandle, cfg: WakeConfig, mut rx: watch::Receiver<bool
             Ok(c) => c,
             Err(e) => {
                 error!("[Wake] falha ao iniciar o sidecar ({}): {}", cfg.python, e);
-                emit_status(
-                    &app,
-                    "error",
-                    &format!(
-                        "nao foi possivel iniciar o sidecar ({}): {}. Confira NEO_WAKE_PYTHON/SCRIPT e o venv.",
-                        cfg.python, e
-                    ),
+                let message = format!(
+                    "Não foi possível iniciar o detector ({}): {}. Confira o ambiente Python do sidecar.",
+                    cfg.python, e
                 );
-                return false; // desiste: provavel config errada; a UI religa apos corrigir.
+                emit_status(&app, "error", &message);
+                runtime_state(state, epoch, false, Some(message));
+                return false;
             }
         };
 
@@ -731,7 +856,7 @@ async fn supervise(app: AppHandle, cfg: WakeConfig, mut rx: watch::Receiver<bool
 
         // Empurra o estado de TTS ao sidecar (stdin): escreve o valor atual na hora
         // e a cada mudanca, para ele rodar so o grupo de detectores relevante.
-        if let Some(mut stdin) = child.stdin.take() {
+        let tts_task = child.stdin.take().map(|mut stdin| {
             let mut rx = tts_state_tx().subscribe();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -749,48 +874,94 @@ async fn supervise(app: AppHandle, cfg: WakeConfig, mut rx: watch::Receiver<bool
                         break; // sender global nunca dropa; guard defensivo
                     }
                 }
-            });
-        }
+            })
+        });
 
         let stdout = match child.stdout.take() {
             Some(s) => s,
             None => {
                 error!("[Wake] sidecar sem stdout");
+                if let Some(task) = tts_task { task.abort(); }
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 return false;
             }
         };
         let mut lines = BufReader::new(stdout).lines();
+        let started = Instant::now();
+        let mut ready = false;
+        let mut armed_since = None;
+        let deadline = tokio::time::sleep(Duration::from_secs(20));
+        tokio::pin!(deadline);
 
-        // Le linhas ate EOF (sidecar morreu) ou ate stop().
-        loop {
+        let (stopped, fatal) = loop {
             tokio::select! {
+                biased;
                 changed = rx.changed() => {
-                    // `watch` retem o ultimo valor: nada de wakeup perdido.
-                    // Err = sender dropado (app encerrando) -> tratamos como stop.
                     if changed.is_err() || *rx.borrow() {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                        return true;
+                        break (true, None);
                     }
+                }
+                _ = &mut deadline, if !ready => {
+                    break (false, Some("O detector não confirmou a abertura do microfone.".to_string()));
                 }
                 next = lines.next_line() => {
                     match next {
-                        Ok(Some(line)) => handle_line(&app, &line),
-                        Ok(None) => break,            // EOF -> sidecar saiu
-                        Err(e) => { warn!("[Wake] erro lendo stdout: {}", e); break; }
+                        Ok(Some(line)) => {
+                            let event: serde_json::Value = match serde_json::from_str(&line) {
+                                Ok(event) => event,
+                                Err(_) => { warn!("[Wake/py] {}", line.trim()); continue; }
+                            };
+                            if *rx.borrow() { break (true, None); }
+                            match event["event"].as_str() {
+                                Some("ready") => {
+                                    ready = true;
+                                    armed_since.get_or_insert_with(Instant::now);
+                                    runtime_state(state, epoch, true, None);
+                                }
+                                Some("error") => {
+                                    let message = event["message"].as_str().unwrap_or("Falha no detector.");
+                                    if !ready || event["retryable"].as_bool() == Some(false) {
+                                        break (false, Some(message.to_string()));
+                                    }
+                                    runtime_state(state, epoch, false, Some(message.to_string()));
+                                }
+                                _ => {}
+                            }
+                            if ready || matches!(event["event"].as_str(), Some("log" | "error")) {
+                                handle_event(&app, &event, cfg.pilot);
+                            }
+                        }
+                        Ok(None) => break (false, (!ready).then(|| "O detector encerrou antes de abrir o microfone.".to_string())),
+                        Err(e) => { warn!("[Wake] erro lendo stdout: {}", e); break (false, None); }
                     }
                 }
             }
-        }
+        };
 
-        // Sidecar caiu (apos ter iniciado): reap e reinicia com backoff de 2s.
+        if let Some(task) = tts_task {
+            task.abort();
+        }
+        let _ = child.start_kill();
         let _ = child.wait().await;
-        if *rx.borrow() {
+        if let Some(armed_since) = armed_since {
+            info!("[Wake] escuta encerrada depois de {:.1}s", armed_since.elapsed().as_secs_f64());
+        }
+        if stopped || *rx.borrow() {
             return true;
         }
-        warn!("[Wake] sidecar encerrou; reiniciando em 2s");
+        if started.elapsed() >= Duration::from_secs(30) {
+            failures = 0;
+        }
+        failures += 1;
+        if let Some(message) = fatal.or_else(|| (failures >= 3).then(|| "O detector falhou três vezes e foi desativado.".to_string())) {
+            error!("[Wake] {message}");
+            emit_status(&app, "error", &message);
+            runtime_state(state, epoch, false, Some(message));
+            return false;
+        }
+        runtime_state(state, epoch, false, Some("Reconectando o detector…".to_string()));
+        warn!("[Wake] sidecar encerrou; reiniciando em 2s ({failures}/3)");
         tokio::select! {
             changed = rx.changed() => {
                 if changed.is_err() || *rx.borrow() {
@@ -826,6 +997,9 @@ fn wake_input_device() -> Option<String> {
 
 fn spawn_sidecar(cfg: &WakeConfig) -> std::io::Result<Child> {
     let mut cmd = Command::new(&cfg.python);
+    if let Some(python) = &cfg.stop_python {
+        cmd.env("NEO_WAKE_STOP_PYTHON", python);
+    }
     if let Some(device) = wake_input_device() {
         cmd.env("NEO_WAKE_INPUT_DEVICE", device);
     }
@@ -847,33 +1021,21 @@ fn spawn_sidecar(cfg: &WakeConfig) -> std::io::Result<Child> {
 }
 
 /// Converte uma linha JSON do sidecar em evento Tauri / log.
-fn handle_line(app: &AppHandle, line: &str) {
-    let line = line.trim();
-    if line.is_empty() {
-        return;
-    }
-    let val: serde_json::Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(_) => {
-            warn!("[Wake/py] {}", line); // nao-JSON: trata como log
-            return;
-        }
-    };
+fn handle_event(app: &AppHandle, val: &serde_json::Value, pilot: bool) {
     match val.get("event").and_then(|v| v.as_str()) {
-        Some("wake") => {
+        Some(kind @ ("wake" | "candidate")) => {
             let model = val.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let score = val.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            if wake_test_mode() {
-                // Modo teste: mostra o disparo na tela, mas NAO aciona o Live.
-                info!("[Wake] disparo (TESTE, sem acionar): model={} score={:.3}", model, score);
-                let _ = app.emit("wake-test-fire", WakeDetected { model, score });
-                return;
-            }
             if wake_suppressed() {
                 info!(
                     "[Wake] disparo SUPRIMIDO (Neo falando): model={} score={:.3}",
                     model, score
                 );
+                return;
+            }
+            if pilot || kind == "candidate" || wake_test_mode() {
+                info!("[Wake] disparo (TESTE, sem acionar): model={} score={:.3}", model, score);
+                let _ = app.emit("wake-test-fire", WakeDetected { model, score });
                 return;
             }
             info!("[Wake] disparo: model={} score={:.3}", model, score);
@@ -906,7 +1068,7 @@ fn handle_line(app: &AppHandle, line: &str) {
             "[Wake/py] {}",
             val.get("message").and_then(|v| v.as_str()).unwrap_or("")
         ),
-        _ => warn!("[Wake/py] evento desconhecido: {}", line),
+        _ => warn!("[Wake/py] evento desconhecido: {}", val),
     }
 }
 

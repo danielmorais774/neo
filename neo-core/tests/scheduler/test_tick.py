@@ -15,6 +15,7 @@ import pytest
 from core.scheduler import ScheduleService, SchedulerTick
 from core.scheduler.timing import utcnow
 from db.models.agent_job import AgentJob
+from db.models.conversation import ConversationSession
 from db.models.scheduled_task import ScheduledTask
 
 
@@ -24,6 +25,17 @@ class FakeDB:
     def __init__(self) -> None:
         self.tasks: dict[uuid.UUID, ScheduledTask] = {}
         self.jobs: dict[uuid.UUID, AgentJob] = {}
+        self.sessions: dict[uuid.UUID, ConversationSession] = {}
+
+    # ConversationSession (a conversa de cada tarefa)
+    async def get_conversation_session(self, session_id):
+        return self.sessions.get(session_id)
+
+    async def create_conversation_session(self, session_id=None, user_id=None, service="neo-desktop", metadata=None):
+        sessao = ConversationSession(id=session_id or uuid.uuid4(), user_id=user_id, service=service,
+                                     extra_metadata=metadata)
+        self.sessions[sessao.id] = sessao
+        return sessao
 
     # ScheduledTask
     async def get_scheduled_task(self, task_id):

@@ -26,6 +26,11 @@ from typing import Any
 
 from browser_use import Agent, Browser, BrowserProfile
 
+import diario
+import assentar
+import conclusao
+from formato import ModeloIncompativel
+from perfil import destravar_perfil
 import shots
 from policy import POLICY
 
@@ -48,6 +53,8 @@ class ManagedSession:
     last_task: str | None = None
     last_result: str | None = None
     current_url: str | None = None
+    #: O agente da tarefa em curso (para o diário ao vivo); None fora dela.
+    agent: Any = None
 
     @property
     def warm(self) -> bool:
@@ -93,7 +100,7 @@ def _partial_diagnosis(agent: Any) -> str:
     muda entre versões. Falhar aqui devolve "" e o chamador segue com o texto
     curto de sempre.
     """
-    hist = getattr(getattr(agent, "state", None), "history", None)
+    hist = diario.historico_de(agent)
     if hist is None:
         return ""
     partes: list[str] = []
@@ -205,6 +212,7 @@ class SessionManager:
 
     def _ensure_browser(self, session: ManagedSession) -> Any:
         if session.browser is None:
+            destravar_perfil(session.profile_dir)
             profile = BrowserProfile(
                 user_data_dir=str(session.profile_dir),
                 keep_alive=True,
@@ -216,10 +224,12 @@ class SessionManager:
             logger.info("[%s] browser novo (perfil %s)", session.sid, session.profile_dir)
         return session.browser
 
-    def _handoff_prefix(self, session: ManagedSession, context: str | None) -> str:
+    def _handoff_prefix(
+        self, session: ManagedSession, context: str | None, *, carry_over: bool = True
+    ) -> str:
         """Estado da TAREFA anterior (o browser quente já preserva o da página)."""
         parts = []
-        if session.last_task:
+        if session.last_task and carry_over:
             note = f'Última tarefa nesta sessão: "{session.last_task[:200]}"'
             if session.last_result:
                 note += f" — resultado: {session.last_result[:300]}"
@@ -245,6 +255,14 @@ class SessionManager:
         max_steps: int = 40,
         screenshots: str = shots.DEFAULT_MODE,
         max_screenshots: int = shots.DEFAULT_MAX_SHOTS,
+        carry_over: bool = True,
+        espera: assentar.Config | None = None,
+        formato_stats: dict | None = None,
+        conclusao_cfg: conclusao.Config | None = None,
+        read_only: bool = False,
+        delivery_contract: dict | None = None,
+        delivery_config: dict | None = None,
+        operation_id: str = "",
     ) -> dict:
         session = self._get(sid)
         if session.waiting >= self.max_queue:
@@ -268,9 +286,14 @@ class SessionManager:
                         max_steps=max_steps,
                         screenshots=screenshots,
                         max_screenshots=max_screenshots,
+                        carry_over=carry_over,
+                        espera=espera, formato_stats=formato_stats,
+                        conclusao_cfg=conclusao_cfg, read_only=read_only,
+                        delivery_contract=delivery_contract, delivery_config=delivery_config, operation_id=operation_id,
                     )
                 finally:
                     session.running = False
+                    session.agent = None
                     session.last_used = time.monotonic()
         finally:
             # Cancelado ainda na ESPERA do lock: desfaz o incremento da fila.
@@ -323,10 +346,18 @@ class SessionManager:
         max_steps: int,
         screenshots: str = shots.DEFAULT_MODE,
         max_screenshots: int = shots.DEFAULT_MAX_SHOTS,
+        carry_over: bool = True,
+        espera: assentar.Config | None = None,
+        formato_stats: dict | None = None,
+        conclusao_cfg: conclusao.Config | None = None,
+        read_only: bool = False,
+        delivery_contract: dict | None = None,
+        delivery_config: dict | None = None,
+        operation_id: str = "",
     ) -> dict:
         await self._evict_lru_if_needed(session.sid)
         browser = self._ensure_browser(session)
-        full_task = self._handoff_prefix(session, context) + task
+        full_task = self._handoff_prefix(session, context, carry_over=carry_over) + task
         started = time.monotonic()
 
         # `max_steps` e o prazo de parede têm que caber um no outro.
@@ -349,19 +380,71 @@ class SessionManager:
             )
             max_steps = cabe_no_prazo
 
+        delivery = None
+        if delivery_contract and delivery_contract.get("tipo", "livre") != "livre":
+            from entrega.server import ServerDelivery, DeliveryOutput
+
+            delivery = ServerDelivery(delivery_contract, delivery_config, operation_id)
         agent = Agent(
             task=full_task,
             llm=llm,
             browser=browser,
             sensitive_data=sensitive_data or None,
-            extend_system_message=POLICY,
+            extend_system_message=POLICY + ("\n" + delivery.instructions() if delivery else "") + (
+                "\nESCOPO SOMENTE LEITURA: autenticar no site é permitido, mas não envie, "
+                "altere, compre ou submeta conteúdo. Continue somente consultas."
+                if read_only else ""
+            ),
             generate_gif=False,
+            calculate_cost=True,
+            **({"output_model_schema": DeliveryOutput, "tools": delivery.register_tools()} if delivery else {}),
         )
+        agent._neo_delivery = delivery
+        session.agent = agent
+        controle = assentar.Controle(espera or assentar.Config(), prazo=started + self.task_timeout_s, max_steps=max_steps)
+        agent._neo_controle = controle
+
+        async def ao_fim(a):
+            if (formato_stats or {}).get("modelo_incompativel"):
+                raise ModeloIncompativel("o modelo escolhido para o navegador não garante a resposta em JSON; troque no painel")
+            await controle.fim(a)
+            if delivery is not None:
+                delivery.end(a)
+
+        async def ao_inicio(a):
+            await controle.inicio(a)
+            if delivery is not None:
+                await delivery.start(a)
+
         try:
-            history = await asyncio.wait_for(
-                agent.run(max_steps=max_steps), timeout=self.task_timeout_s
+            history, conclusao_invalidada = await conclusao.executar(
+                agent, cfg=conclusao_cfg or conclusao.Config(), prazo=started+self.task_timeout_s,
+                max_steps=max_steps, reserva_final=controle.cfg.reserva_final_s,
+                read_only=read_only, on_step_start=ao_inicio, on_step_end=ao_fim,
             )
-        except asyncio.TimeoutError:
+        except ModeloIncompativel as e:
+            return {"ok": False, "error": str(e), "error_class": "modelo_incompativel", **self._colhido(agent)}
+        except asyncio.TimeoutError as e:
+            # Um TimeoutError de DENTRO da lib (o navegador que não abre em 30 s)
+            # não é o prazo da tarefa: rotulado assim, o Neo oferecia "mais
+            # tempo" para um navegador que nunca ia abrir (15dbf5e6).
+            if time.monotonic() - started < self.task_timeout_s * 0.9:
+                logger.exception("[%s] erro interno com cara de timeout", session.sid)
+                captured = await self._capture_failure(
+                    session, agent, mode=screenshots, max_shots=max_screenshots,
+                    caption="tela no momento do erro",
+                )
+                diagnostico = _partial_diagnosis(agent)
+                colhido = self._colhido(agent)
+                await self._kill_browser(session)
+                return {
+                    "ok": False,
+                    "error": f"o navegador do servidor falhou por dentro (não foi o prazo): {str(e)[:300]}",
+                    "diagnosis": diagnostico,
+                    "current_url": session.current_url,
+                    "screenshots": captured,
+                    **colhido,
+                }
             # Agente pendurado no meio de um passo: browser vai junto (o perfil
             # persiste; a próxima task reabre fria, mas logada).
             captured = await self._capture_failure(
@@ -371,6 +454,7 @@ class SessionManager:
             )
             # Colhe ANTES do kill: depois não há mais agente para perguntar.
             diagnostico = _partial_diagnosis(agent)
+            colhido = self._colhido(agent)
             await self._kill_browser(session)
             return {
                 "ok": False,
@@ -378,6 +462,7 @@ class SessionManager:
                 "diagnosis": diagnostico,
                 "current_url": session.current_url,
                 "screenshots": captured,
+                **colhido,
             }
         except Exception as e:  # noqa: BLE001
             logger.exception("[%s] task crashou", session.sid)
@@ -387,6 +472,7 @@ class SessionManager:
                 caption="tela no momento do erro",
             )
             diagnostico = _partial_diagnosis(agent)
+            colhido = self._colhido(agent)
             # Browser em estado desconhecido (ex.: Chromium morreu) — recicla.
             await self._kill_browser(session)
             return {
@@ -395,10 +481,15 @@ class SessionManager:
                 "diagnosis": diagnostico,
                 "current_url": session.current_url,
                 "screenshots": captured,
+                **colhido,
             }
 
         final = (_history_get(history, "final_result") or "").strip() or None
         success = _history_get(history, "is_successful")
+        if conclusao_invalidada:
+            if success is not False:
+                final = "Não foi possível validar a conclusão. Relato não validado do agente:\n\n" + (final or "Sem resultado textual.")
+            success = False
         actions = _history_get(history, "action_names", default=[]) or []
         errors = [e for e in (_history_get(history, "errors", default=[]) or []) if e]
         urls = [u for u in (_history_get(history, "urls", default=[]) or []) if u]
@@ -446,7 +537,45 @@ class SessionManager:
             "duration_s": round(time.monotonic() - started, 1),
             "handoff_note": self._handoff_prefix(session, None).strip() or None,
             "screenshots": captured,
+            # Sem `done`, o que o agente sabia e gravou não pode sumir.
+            "diagnosis": None if final else (_partial_diagnosis(agent) or None),
+            **self._colhido(agent),
         }
+
+    @staticmethod
+    def _colhido(agent: Any) -> dict:
+        """Passos e arquivos do agente para o retorno (nunca levanta)."""
+        try:
+            hist = diario.historico_de(agent)
+            items = getattr(hist, "history", []) or []
+            resultados = getattr(items[-1], "result", []) if items else []
+            juiz = getattr(resultados[-1], "judgement", None) if resultados else None
+            uso = getattr(hist, "usage", None)
+            controle = getattr(agent, "_neo_controle", None)
+            delivery = getattr(agent, "_neo_delivery", None)
+            return {
+                **({"delivery_result": delivery.finish(getattr(agent, "_neo_delivery_termination", "error"),
+                                                        judge=getattr(juiz, "verdict", None))} if delivery else {}),
+                "diario": diario.passos(agent), "arquivos": diario.arquivos(agent),
+                **(controle.dados() if controle else {}),
+                "conclusao": getattr(agent, "_neo_conclusao", None),
+                "juiz": ({k: getattr(juiz, k, None) for k in ("verdict", "impossible_task", "reached_captcha")}
+                         | {"failure_reason": str(getattr(juiz, "failure_reason", "") or "")[:300]}) if juiz else None,
+                "uso": {**uso.model_dump(mode="json"), "custo_fonte": "estimativa_browser_use"} if uso is not None else None,
+            }
+        except Exception:  # noqa: BLE001
+            return {"diario": [], "arquivos": {}}
+
+    def steps(self, sid: str, *, since: int = 0) -> dict:
+        """Os passos da tarefa em curso a partir de ``since``. Sem tarefa, lista vazia."""
+        session = self._sessions.get(sid)
+        agent = getattr(session, "agent", None) if session else None
+        if agent is None:
+            return {"running": False, "passos": []}
+        try:
+            return {"running": True, "passos": diario.passos(agent, since)}
+        except Exception:  # noqa: BLE001
+            return {"running": True, "passos": []}
 
     async def screenshot(self, sid: str) -> dict:
         """Print da tela AGORA, sem rodar task ("me mostra o que tá aí").

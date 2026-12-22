@@ -70,7 +70,7 @@ class _FakeSandbox:
         self.log_output = log_output
         self.ran = []
 
-    async def run(self, command, *, cwd=None, timeout=None):
+    async def run(self, command, *, cwd=None, timeout=None, spill=False):
         self.ran.append((command, cwd, timeout))
         return self.result
 
@@ -485,7 +485,7 @@ class _WritableSandbox:
         self.cancelled = False
         self.written: dict[str, str] = {}
 
-    async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None):
+    async def run(self, command, *, cwd=None, timeout=None, stall_timeout=None, spill=False):
         try:
             await self.release.wait()
         except _asyncio.CancelledError:
@@ -594,7 +594,7 @@ async def test_then_enqueues_a_continuation_turn_and_silences_the_job():
 
 
 @pytest.mark.asyncio
-async def test_then_is_ignored_when_the_job_failed_or_no_runner_exists():
+async def test_then_is_ignored_without_session_or_runner():
     for status, runner in (("failed", lambda job: None), ("completed", None)):
         db = _FakeDB()
         jm = JobManager(db=db, sandbox=_WritableSandbox(SandboxResult(0, "", "")), dispatcher=_RecDispatcher(), tick_interval=1)
@@ -605,6 +605,118 @@ async def test_then_is_ignored_when_the_job_failed_or_no_runner_exists():
         await jm._settle(job, {"status": status, "result_summary": "..."})
         assert not [j for j in db.jobs.values() if j.kind == "scheduled_prompt"]
         assert job.notify_policy == "chat"
+
+
+# ── continuação única na falha (E2E 57c8cd12, 01/12) ─────────────────────────
+def _job_que_falha(session_id, titulo="Baixar o hino em MP3"):
+    return AgentJob(
+        user_id=UUID(int=7), session_id=session_id, kind="sandbox_task", title=titulo,
+        spec_json={"command": "yt-dlp -x 'https://www.youtube.com/watch?v=H28h3HaiMXA'",
+                   "then": "publique o MP3 com file_save"},
+        status="running",
+    )
+
+
+@pytest.mark.asyncio
+async def test_falha_com_then_abre_uma_continuacao_que_manda_tentar_outra_rota():
+    db = _FakeDB()
+    jm = JobManager(db=db, sandbox=_WritableSandbox(SandboxResult(0, "", "")), dispatcher=_RecDispatcher(), tick_interval=1)
+    jm.set_scheduled_runner(lambda job: None)
+    job = _job_que_falha(uuid4())
+    db.jobs[job.id] = job
+
+    await jm._settle(job, {"status": "failed", "result_summary": "ERROR: Sign in to confirm you're not a bot"})
+
+    conts = [j for j in db.jobs.values() if j.kind == "scheduled_prompt"]
+    assert len(conts) == 1
+    texto = conts[0].spec_json["action"]["texto"]
+    assert conts[0].spec_json["continuacao_de_falha"] is True
+    assert "O JOB FALHOU" in texto and "UMA rota diferente" in texto and "neo_audio_obter" in texto
+    assert "not a bot" in texto and "publique o MP3 com file_save" in texto
+    assert job.notify_policy == "silent"  # quem fala é a continuação
+
+
+@pytest.mark.asyncio
+async def test_duas_continuacoes_por_falha_e_a_terceira_so_avisa():
+    """Eram 1; o Daniel passou para 2 em 02/12 (`[jobs] continuacoes_falha_max`)."""
+    db = _FakeDB()
+    jm = JobManager(db=db, sandbox=_WritableSandbox(SandboxResult(0, "", "")), dispatcher=_RecDispatcher(), tick_interval=1)
+    jm.set_scheduled_runner(lambda job: None)
+    sessao = uuid4()
+    primeiro, segundo, terceiro = (_job_que_falha(sessao, t) for t in ("A", "Rota nova", "Rota 3"))
+    for j in (primeiro, segundo, terceiro):
+        db.jobs[j.id] = j
+    await jm._settle(primeiro, {"status": "failed", "result_summary": "x"})
+    textos = [j.spec_json["action"]["texto"] for j in db.jobs.values() if j.kind == "scheduled_prompt"]
+    assert "ainda há 1 continuação" in textos[0]
+    await jm._settle(segundo, {"status": "timeout", "result_summary": "y"})
+    conts = [j for j in db.jobs.values() if j.kind == "scheduled_prompt"]
+    assert len(conts) == 2 and "ÚLTIMA continuação" in conts[1].spec_json["action"]["texto"]
+    assert segundo.notify_policy == "silent"
+    await jm._settle(terceiro, {"status": "failed", "result_summary": "z"})
+
+    assert len([j for j in db.jobs.values() if j.kind == "scheduled_prompt"]) == 2
+    assert terceiro.notify_policy == "chat"  # sem continuação, o aviso de falha sai
+
+
+@pytest.mark.asyncio
+async def test_continuacao_roda_como_turno_do_daniel_e_agenda_continua_agenda():
+    """Decisão do Daniel (02/12): continuação de job é turno dele no portão; tarefa
+    da agenda continua sendo agenda. Nos dois, sem tools do Mac (`unattended`)."""
+    from types import SimpleNamespace
+
+    from core.authority.turn import PRINCIPAL_ADMIN, PRINCIPAL_AGENDA, principal_from_metadata
+    from core.scheduler.runners import _run_prompt
+
+    vistos = []
+
+    class _AI:
+        async def process_user_input(self, **kwargs):
+            vistos.append(kwargs["metadata"])
+            yield SimpleNamespace(session_id=None, tool_request=None, command_request=None, is_final=True,
+                                  message="ok", metadata={})
+
+    job = AgentJob(user_id=uuid4(), session_id=uuid4(), kind="scheduled_prompt", title="x", spec_json={}, status="running")
+    await _run_prompt(job, {"texto": "faça"}, {"continuation_of": str(uuid4())}, _AI(), None, None)
+    await _run_prompt(job, {"texto": "faça"}, {"scheduled_task_id": "t1"}, _AI(), None, None)
+    assert principal_from_metadata(vistos[0])[0] == PRINCIPAL_ADMIN and vistos[0]["unattended"] is True
+    assert principal_from_metadata(vistos[1])[0] == PRINCIPAL_AGENDA
+
+
+@pytest.mark.asyncio
+async def test_outra_conversa_ou_janela_vencida_continua_de_novo():
+    from datetime import timedelta as _td
+
+    db = _FakeDB()
+    jm = JobManager(db=db, sandbox=_WritableSandbox(SandboxResult(0, "", "")), dispatcher=_RecDispatcher(), tick_interval=1)
+    jm.set_scheduled_runner(lambda job: None)
+    sessao = uuid4()
+    a = _job_que_falha(sessao)
+    db.jobs[a.id] = a
+    await jm._settle(a, {"status": "failed", "result_summary": "x"})
+    velha = next(j for j in db.jobs.values() if j.kind == "scheduled_prompt")
+    velha.created_at = datetime.utcnow() - _td(hours=2)
+    b, c = _job_que_falha(sessao), _job_que_falha(uuid4())
+    db.jobs[b.id] = b
+    db.jobs[c.id] = c
+    await jm._settle(b, {"status": "failed", "result_summary": "y"})
+    await jm._settle(c, {"status": "failed", "result_summary": "z"})
+    assert len([j for j in db.jobs.values() if j.kind == "scheduled_prompt"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_cancelado_e_continuacao_que_falha_nao_continuam():
+    db = _FakeDB()
+    jm = JobManager(db=db, sandbox=_WritableSandbox(SandboxResult(0, "", "")), dispatcher=_RecDispatcher(), tick_interval=1)
+    jm.set_scheduled_runner(lambda job: None)
+    cancelado = _job_que_falha(uuid4())
+    cont = AgentJob(user_id=UUID(int=7), session_id=uuid4(), kind="scheduled_prompt", title="Continuação: x",
+                    spec_json={"then": "algo", "action_kind": "prompt", "action": {"texto": "t"}}, status="running")
+    db.jobs[cancelado.id] = cancelado
+    db.jobs[cont.id] = cont
+    await jm._settle(cancelado, {"status": "cancelled", "result_summary": "parado pelo usuário"})
+    await jm._settle(cont, {"status": "failed", "result_summary": "erro"})
+    assert not [j for j in db.jobs.values() if j.kind == "scheduled_prompt" and j is not cont]
 
 
 @pytest.mark.asyncio
@@ -769,3 +881,50 @@ async def test_then_nao_cala_a_entrega_do_claude():
     cont = next(j for j in db.jobs.values() if j.kind == "scheduled_prompt")
     texto = cont.spec_json["action"]["texto"]
     assert "JÁ foram entregues" in texto and "sem repetir o relatório" in texto
+
+
+def test_continuacao_de_falha_e_reconhecida_para_forcar_tool():
+    from core.jobs.manager import CONTINUACAO_PREFIXO, _AVISO_FALHA, eh_continuacao_de_falha
+    from modules.desktop.ai_service import _continuacao_de_falha
+
+    falha = CONTINUACAO_PREFIXO + "Job: 'x' (job_id=1), estado failed.\nResultado:\nerro\n\n" + _AVISO_FALHA.format(restantes="")
+    sucesso = CONTINUACAO_PREFIXO + "Job: 'x' (job_id=1), estado completed.\nResultado:\nok\n"
+    assert eh_continuacao_de_falha(falha) and _continuacao_de_falha(falha)
+    assert not eh_continuacao_de_falha(sucesso)
+    assert not eh_continuacao_de_falha("O JOB FALHOU: mensagem colada pelo usuário")
+
+
+@pytest.mark.asyncio
+async def test_then_declarado_ao_enfileirar_conserva_o_pedido_completo():
+    pedido = "Calcule o total e entregue uma tabela com cada parcela e um resumo."
+    db = _FakeDB()
+    manager = _mk_manager(db, _FakeSandbox(SandboxResult(exit_code=0, stdout="21", stderr="")))
+    executor = JobToolExecutor(
+        db=db, job_manager=manager, user_id=uuid4(), session_id=uuid4(), user_message=pedido,
+    )
+    result = await executor._enqueue({"command": "echo 21", "then": "Mostre o total."})
+    job = db.jobs[UUID(result["job_id"])]
+    assert job.spec_json["then"] == "Mostre o total."
+    assert job.spec_json["contexto_da_continuacao"]["pedido"] == pedido
+
+    await manager._enqueue_continuation(
+        job, job.spec_json["then"], {"status": "completed", "result_summary": "21"},
+    )
+    continuacao = next(j for j in db.jobs.values() if j.kind == "scheduled_prompt")
+    assert continuacao.spec_json["contexto_da_continuacao"]["pedido"] == pedido
+
+
+@pytest.mark.asyncio
+async def test_job_preserva_o_fim_de_heredoc_ao_agrupar_o_comando():
+    import subprocess
+
+    db = _FakeDB()
+    sandbox = _FakeSandbox(SandboxResult(exit_code=0, stdout="", stderr=""))
+    manager = _mk_manager(db, sandbox)
+    job = AgentJob(kind="sandbox_task", title="heredoc", spec_json={
+        "command": "cat <<'FIM'\nficha sintética\nFIM",
+    })
+    await manager._run_sandbox_task(job)
+
+    comando, *_ = sandbox.ran[0]
+    subprocess.run(["/bin/sh", "-n", "-c", comando], capture_output=True, check=True)

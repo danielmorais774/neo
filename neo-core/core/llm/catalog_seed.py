@@ -49,6 +49,14 @@ MODEL_TO_PROVIDER: dict[str, str] = {
     "deepseek-chat": "deepseek",
     "deepseek-reasoner": "deepseek",
     # Gemini
+    "gemini-3.8-flash": "gemini",
+    "gemini-3.5-flash-lite": "gemini",
+    "gemini-3.1-flash-lite": "gemini",
+    "gemini-4-hydrogen": "gemini",
+    "gemini-4-neon": "gemini",
+    "gemini-4-argon": "gemini",
+    "gemini-4-carbon": "gemini",
+    # IDs antigos continuam resolvendo configs salvas, mas saem do seletor.
     "gemini-2.5-pro-preview-03-25": "gemini",
     "gemini-2.0-flash": "gemini",
     "gemini-2.0-flash-lite": "gemini",
@@ -79,6 +87,7 @@ MODEL_TO_PROVIDER: dict[str, str] = {
     "x-ai/grok-4.5": "openrouter",
     "x-ai/grok-4.20": "openrouter",
     "google/gemini-3.1-flash-lite": "openrouter",
+    "google/gemini-2.5-flash-lite": "openrouter",
     "google/gemini-2.0-flash-001": "openrouter",
     "anthropic/claude-3.5-sonnet": "openrouter",
     "meta-llama/llama-3.3-70b-instruct": "openrouter",
@@ -162,6 +171,13 @@ VISION_MODELS: frozenset[str] = frozenset(
         "claude-3-sonnet-20240229",
         "claude-3-haiku-20240307",
         # Gemini
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-argon",
+        "gemini-4-carbon",
         "gemini-2.5-pro-preview-03-25",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
@@ -169,6 +185,7 @@ VISION_MODELS: frozenset[str] = frozenset(
         "gemini-1.5-flash",
         # OpenRouter
         "google/gemini-3.1-flash-lite",
+        "google/gemini-2.5-flash-lite",
         "google/gemini-2.0-flash-001",
         "anthropic/claude-3.5-sonnet",
         "qwen/qwen3.5-flash-02-23",
@@ -195,10 +212,10 @@ DEFAULT_MODEL_BY_PROVIDER: dict[str, str] = {
     "anthropic": "claude-3-opus-20240229",
     "ollama": "gemma4:e2b",
     "deepseek": "deepseek-flash",
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-3.8-flash",
     "grok": "grok-3-mini",
     "groq": "llama-3.3-70b-versatile",
-    "openrouter": "google/gemini-3.1-flash-lite",
+    "openrouter": "google/gemini-2.5-flash-lite",
 }
 
 
@@ -253,9 +270,15 @@ SELECTOR: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("claude-3-haiku-20240307", "Claude 3 Haiku", "Rápido"),
     ),
     "gemini": (
-        ("gemini-2.5-pro-preview-03-25", "Gemini 2.5 Pro", "Avançado"),
-        ("gemini-2.0-flash", "Gemini 2.0 Flash", "Rápido"),
-        ("gemini-2.0-flash-lite", "Gemini Flash Lite", "Leve"),
+        # IDs e visão conferidos na documentação oficial em 2026-11-29.
+        # Cota gratuita depende do projeto Google; assinatura Pro não é cota API.
+        ("gemini-3.8-flash", "Gemini 3.8 Flash", "Rápido, tarefas com ferramentas"),
+        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Leve e econômico"),
+        ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "Econômico"),
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Uso geral e ferramentas"),
+        ("gemini-4-neon", "Gemini 4 Neon", "Avançado — API paga"),
+        ("gemini-4-argon", "Gemini 4 Argon", "Raciocínio — API paga"),
+        ("gemini-4-carbon", "Gemini 4 Carbon", "Mais capaz — API paga"),
     ),
     "ollama": (
         ("gemma4:e2b", "Gemma4 2B (Local)", "Ultra-leve"),
@@ -266,6 +289,7 @@ SELECTOR: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("x-ai/grok-4.5", "Grok 4.5", "Mais capaz (raciocínio)"),
         ("x-ai/grok-4.20", "Grok 4.20", "Equilíbrio, 2M contexto"),
         ("google/gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "Econômico"),
+        ("google/gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "Econômico"),
         # As DUAS entradas do V4.1 Flash existem de propósito, e a escolha é preço
         # x latência — ver o comentário do pin em MODEL_TO_PROVIDER.
         (

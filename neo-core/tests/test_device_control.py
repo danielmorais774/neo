@@ -113,6 +113,24 @@ async def test_request_casa_resposta_com_pedido():
 
 
 @pytest.mark.asyncio
+async def test_resposta_de_outro_device_nao_resolve_comando():
+    broker = DeviceControlBroadcaster()
+    received = asyncio.Queue()
+    device = asyncio.create_task(_fake_device_loop(broker, "dev-a", received.put_nowait))
+    try:
+        await asyncio.sleep(0)
+        request = asyncio.create_task(broker.request("dev-a", "get_status", timeout=1))
+        command = await asyncio.wait_for(received.get(), 1)
+        await broker.resolve("dev-b", {"id": command["id"], "ok": True, "result": "outro"})
+        assert not request.done()
+        await broker.resolve("dev-a", {"id": command["id"], "ok": True, "result": "certo"})
+        assert (await request)["result"] == "certo"
+    finally:
+        device.cancel()
+        await asyncio.gather(device, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_request_em_device_sem_canal_levanta_offline():
     b = DeviceControlBroadcaster()
     with pytest.raises(DeviceOffline):

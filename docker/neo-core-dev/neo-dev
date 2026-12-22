@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+  echo "Uso: neo-dev start|stop|restart|status" >&2
+  exit 2
+fi
+
+case "$1" in
+  start) command='up -d --no-deps neo-core-dev' ;;
+  stop) command='stop neo-core-dev' ;;
+  restart) command='restart neo-core-dev' ;;
+  status) command='ps --all neo-core-dev' ;;
+  *) echo "Uso: neo-dev start|stop|restart|status" >&2; exit 2 ;;
+esac
+
+exec ssh -o BatchMode=yes "${NEO_DEV_SSH_HOST:-contabo-neo}" \
+  "cd \"\$HOME/.config/neo/core-dev\" && docker compose $command"

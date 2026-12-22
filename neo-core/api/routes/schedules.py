@@ -251,7 +251,19 @@ async def disparos(task_id: str, limit: int = Query(default=20, ge=1, le=100)) -
     if _db is None:
         return {"disparos": []}
     jobs = await _db.list_jobs_of_scheduled_task(tarefa.id, limit=limit)
+    # O estado que a próxima execução vai receber (agenda F2): é o que explica por que
+    # ela calou ou avisou.
+    from core.scheduler.memory import MemoryStore
+
+    guardada = await MemoryStore(_db).load(tarefa.id)
+    efetiva = _require_service().to_dict(tarefa, with_preview=False)
     return {
+        "memoria": {
+            "ligada": efetiva["memory_effective"],
+            "motivo": efetiva["memory_reason"],
+            "estado": guardada.state if guardada else "",
+            "estado_em": guardada.state_at.isoformat() if guardada and guardada.state_at else None,
+        },
         "disparos": [
             {
                 "job_id": str(j.id),
@@ -260,6 +272,9 @@ async def disparos(task_id: str, limit: int = Query(default=20, ge=1, le=100)) -
                 "resultado": (j.result_summary or "")[:4000],
                 "texto_entregue": (j.extra_metadata or {}).get("texto_literal"),
                 "motivo": (j.extra_metadata or {}).get("reason"),
+                "run_seq": (j.extra_metadata or {}).get("run_seq"),
+                "calado": (j.extra_metadata or {}).get("silenced"),
+                "sem_estado": bool((j.extra_metadata or {}).get("state_missing")),
                 "criado_em": j.created_at.isoformat() if j.created_at else None,
                 "terminou_em": j.finished_at.isoformat() if j.finished_at else None,
                 "entregue": bool(j.notified_at),

@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="335" height="373" viewBox="0 0 335 373" fill="none" xmlns="http://www.w3.org/2000/svg">
+<ellipse id="Luz ambiente" cx="167.5" cy="186.5" rx="167.5" ry="186.5" fill="url(#paint0_radial_0_13)"/>
+<defs>
+<radialGradient id="paint0_radial_0_13" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(167.5 186.5) scale(167.5 186.5)">
+<stop stop-color="#DFE0F0" stop-opacity="0.180392"/>
+<stop offset="0.47" stop-color="#D4D4E6" stop-opacity="0.0862745"/>
+<stop offset="1" stop-color="#CECEE3" stop-opacity="0"/>
+</radialGradient>
+</defs>
+</svg>

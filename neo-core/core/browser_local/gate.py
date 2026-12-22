@@ -275,6 +275,8 @@ _SEM_JANELA_RE = re.compile(
     rf"\b{_VERBO_DO_PEDIDO}\b(?:\s+\S+){{0,4}}?\s+(?:sem\s+janela|(?:em\s+|no\s+modo\s+)?headless)\b"
     # "sem janela dessa vez" / "headless, por favor" abrindo a mensagem
     r"|^(?:sem\s+janela|headless)\b"
+    # Qualificador intercalado: "no meu navegador, sem janela, veja…".
+    r"|[,;:]\s*(?:mas\s+)?sem\s+janela\b"
     # "sem abrir o navegador", "sem me mostrar a aba"
     r"|\bsem\s+(?:me\s+)?(?:abrir|mostrar)\s+(?:(?:o|a|meu|minha|nenhum|nenhuma)\s+){0,2}"
     r"(?:navegador|aba|janela|browser|chrome|edge|brave)\b"
@@ -364,10 +366,39 @@ def _has_browser_word(haystack: str) -> bool:
     return False
 
 
+_SERVER_BROWSER = re.compile(
+    r"\b(?:(?:seu|teu)\s+(?:navegador|browser)(?:\s+interno)?"
+    r"|(?:navegador|browser)\s+(?:interno|d[oa]\s+(?:servidor|vps|neo)))\b"
+)
+_NEGATED_BROWSER = re.compile(
+    r"\b(?:nao|nunca|sem)\s+(?:(?:quero|usar|use|usa|abrir|abra|acesse|acessar)\s+){0,3}"
+    r"(?:(?:n[oa]|pel[oa]|[oa])\s+)?$"
+)
+
+
+def server_browser_requested(user_message: str) -> bool:
+    """Escolha explícita da máquina do Neo; não significa headless no Mac.
+
+    Só lê a fala do usuário, nunca a tarefa ou o contexto escritos pelo modelo.
+    O site e o tipo de consulta não participam desta decisão.
+    """
+    text = _normalize(user_message)
+    for match in _SERVER_BROWSER.finditer(text):
+        prefixo = text[max(0, match.start()-50):match.start()]
+        if _NEGATED_BROWSER.search(prefixo):
+            continue
+        if match.group() in ("navegador interno", "browser interno") and re.search(r"\bmeu\s+$", prefixo):
+            continue
+        return True
+    return False
+
+
 def local_browser_requested(user_message: str) -> bool:
     """O usuário pediu o navegador DELE, com todas as letras, neste turno?"""
     text = _normalize(user_message)
     if not text:
+        return False
+    if server_browser_requested(user_message):
         return False
     if any(phrase in text for phrase in _EXPLICIT):
         return True

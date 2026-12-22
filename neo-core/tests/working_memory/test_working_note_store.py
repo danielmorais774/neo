@@ -370,19 +370,19 @@ async def test_progresso_ao_vivo_e_uma_entrada_reescrita_e_o_resultado_toma_o_lu
     mesmo id e não pode sumir junto.
     """
     marcador = "(acompanhamento ao vivo do job J1)"
-    await store.append_auto(user_id=USER, session_id=SESSION, entry="abri o job 'Portal' (job J1)")
+    await store.append_auto(user_id=USER, session_id=SESSION, entry="abri o job 'Sistema' (job J1)")
     for n in (1, 2, 3):
         await store.append_auto(
             user_id=USER, session_id=SESSION,
             entry=f"Em andamento\nProgresso — Questão: {n} de 10 respondidas\n{marcador}",
-            summary=f"[em andamento] Portal: {n} respondidas",
+            summary=f"[em andamento] Sistema: {n} respondidas",
             replace_marker=marcador,
         )
     nota = store.rows[(USER, f"sessao-{str(SESSION)[:8]}")]
     assert nota.body.count(marcador) == 1
     assert "3 de 10 respondidas" in nota.body and "1 de 10 respondidas" not in nota.body
     assert nota.entry_count == 2
-    assert nota.summary == "[em andamento] Portal: 3 respondidas"
+    assert nota.summary == "[em andamento] Sistema: 3 respondidas"
 
     await store.append_auto(
         user_id=USER, session_id=SESSION,
@@ -391,6 +391,6 @@ async def test_progresso_ao_vivo_e_uma_entrada_reescrita_e_o_resultado_toma_o_lu
     )
     nota = store.rows[(USER, f"sessao-{str(SESSION)[:8]}")]
     assert marcador not in nota.body
-    assert "abri o job 'Portal' (job J1)" in nota.body
+    assert "abri o job 'Sistema' (job J1)" in nota.body
     assert nota.body.rstrip().endswith("10 de 10 respondidas")
     assert nota.entry_count == 2

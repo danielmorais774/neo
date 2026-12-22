@@ -20,6 +20,8 @@ import asyncio
 import logging
 from typing import Any
 
+from core.credentials.login import e_documento, usuario_de
+
 from shared import ToolCall, ToolParameter, ToolResult, ToolSchema
 
 logger = logging.getLogger(__name__)
@@ -122,6 +124,11 @@ class VaultToolExecutor:
                 "description": info.description,
                 # Campos NÃO secretos: usuário do login, endereço da caixa, domínio.
                 **{k: v for k, v in (info.fields or {}).items()},
+                **(
+                    {"username": f"(documento — não aparece; entra com «cofre:{info.label}»)"}
+                    if e_documento(usuario_de(info))
+                    else {}
+                ),
             }
             for info in achadas
         ]

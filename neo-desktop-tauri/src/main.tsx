@@ -7,7 +7,11 @@ import { WindowService } from './lib'
 import { registerViewerShortcuts } from './lib/viewerShortcuts'
 import { ThemeProvider } from './themes/ThemeProvider'
 import './index.css'
+import './styles/themes.css'
 import './electronAPI-init'
+import { iniciarPausaVisual } from './lib/pausaVisual'
+
+iniciarPausaVisual()
 
 const mode = new URLSearchParams(window.location.search).get('mode')
 
@@ -22,20 +26,7 @@ const mode = new URLSearchParams(window.location.search).get('mode')
 const isNotebookWindow = mode === 'working-memory'
 /** Janela própria das tarefas em background (`open_jobs_window`), mesmo desvio. */
 const isJobsWindow = mode === 'jobs'
-
-// Fundo SÓLIDO, ao contrário das outras janelas: esta tem decoração nativa e
-// `transparent: false`, e o `--modal-bg` do tema é translúcido — sobre janela
-// opaca ele mostraria o cinza do sistema em vez do vidro. `--sessions-bg` é o
-// token opaco que os quatro temas já definem.
-//
-// Fora de qualquer componente de propósito: é preparo da PÁGINA, feito uma vez
-// antes do React montar. Dentro do render seria efeito colateral em cada
-// renderização (e a regra `react-hooks/immutability` reprova, com razão).
-if (isNotebookWindow || isJobsWindow) {
-  const solid = 'var(--sessions-bg, #0b101c)'
-  document.documentElement.style.background = solid
-  document.body.style.background = solid
-}
+const themeSurface = isNotebookWindow || isJobsWindow ? 'viewer' : mode === 'quick-help' ? 'overlay' : 'main'
 
 // ⌘⇧M abre o caderno e ⌘⇧J as tarefas. Registrado AQUI e não em cada janela:
 // as três (chat, caderno, tarefas) carregam este mesmo `index.html`, então um
@@ -44,7 +35,7 @@ registerViewerShortcuts()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ThemeProvider>
+    <ThemeProvider surface={themeSurface}>
       {isNotebookWindow ? (
         <WorkingMemoryViewer standalone onClose={() => WindowService.close()} />
       ) : isJobsWindow ? (

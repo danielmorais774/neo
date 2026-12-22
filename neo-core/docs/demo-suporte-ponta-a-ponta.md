@@ -236,7 +236,7 @@ sem abrir correção sozinho.
   Neo com o rótulo `suporte-forno-azul`. **Nunca a sua caixa pessoal: ela aparece no vídeo.**
 - **Clientes fake:** os três e-mails (§3) saem de uma conta de teste sua, com o nome de
   exibição trocado a cada envio, ou de duas ou três contas de teste.
-- **Equipe de suporte:** um alias da própria caixa (`<caixa>+equipe@gmail.com` cai na mesma
+- **Equipe de suporte:** um alias da própria caixa (`<caixa>+conta4@example.com` cai na mesma
   caixa). **Deixe esse destino já liberado no portão**, senão aparece um card de liberação
   no meio do vídeo.
 
@@ -606,7 +606,7 @@ Hoje o Neo **não** faz esse fluxo. Peça por peça:
 | **G8** | Laço revisor → coder | `claude_reply` (com `--resume`), supervisor de 3 rodadas | Laço **entre dois jobs**: os itens do revisor viram `claude_reply` no coder e depois uma revisão nova; teto de 2 voltas e então pergunta |
 | **G9** | Verificar preview e produção | `browser_local_task` | Pegar a URL do preview (comentário da Vercel ou GitHub Deployments do commit) e passar ao navegador o roteiro de reprodução da ficha com o resultado esperado; a mesma coisa na produção depois do merge |
 | **G10** | Esperar o merge | jobs `waiting` | Vigia do PR (`state`, `mergedAt`) e depois do deploy de produção daquele commit (GitHub Deployments, a conferir no ensaio). Sem LLM até mudar |
-| **G11** | Fechar e avisar | `email_send`, card de liberação, `Closes #N` | E-mail do §5.1 para o `+equipe` (destino pré-liberado), aviso final no chat |
+| **G11** | Fechar e avisar | `email_send`, card de liberação, `Closes #N` | E-mail do §5.1 para o `+equipe` (destino pré-liberado), aviso final no chat. **Feito 21/11 (parcial):** tool `chamado_fechar` (código monta e envia, `core/suporte/fechar.py`); falta o gatilho automático do G10 |
 | **G12** | Caso suspeito | o portão já nega `claude_task` em turno contaminado; aviso `nasceu_de_terceiro` | A triagem **diz** "suspeito" e o motivo, em vez de só falhar calada no portão |
 
 Ordem sugerida (o tamanho é chute, não medida):
@@ -681,5 +681,136 @@ bonito.
   - o ruleset;
   - a Vercel;
   - as caixas de e-mail.
+
+### G1: vigia da caixa (20/11/2026)
+
+- `core/suporte/vigia.py` roda dentro do tick do `JobManager` (`add_periodic`, `intervalo_s`), sem LLM. Lê as mensagens NÃO LIDAS da janela e abre um job `kind="chamado"` (`queued`, `notify_policy="silent"`) por e-mail novo.
+- **Memória do que já foi visto = os próprios jobs** (`spec_json.chave = caixa:uid`, terminais inclusive). Sem tabela nova, sobrevive a reinício. `list_agent_jobs` ganhou o filtro `kind`.
+- **O corpo do e-mail não entra no job** (só `de` e `assunto`, limpos e cortados): é conteúdo de terceiro, só a triagem (G2) lê. Ignora e-mail da própria caixa. Não marca nada como lido.
+- Config em `[suporte]` no `neo.toml` (`habilitado = false` por padrão, lido a cada varredura). `repo_pasta`/`repo_remoto` ficam lá como dado fixo; o Zion conhece o repo como domínio `forno-azul` (criado hoje).
+- Testes: `tests/suporte/test_vigia.py` (14); suíte inteira 4940 ok.
+- ⚠️ **Não ligar `habilitado` antes da G2/G3**: sem runner para `kind="chamado"` o manager falha o job.
+- Decisão do Daniel (20/11): para o teste, o Claude do Mac usa o git dele já autenticado; sem `gh` e sem robô por ora (o `gh` não está instalado). Consequência: o PR sai como ele, então o revisor (G7) deixa o veredito como comentário.
+
+### G2: triagem (20/11/2026)
+
+- `core/suporte/triagem.py` (`triar(llm, de, assunto, texto, regras_md) -> Ficha`) e `core/suporte/regras.py` (lê o `REGRAS.md` do repositório pelo `raw.githubusercontent.com`, cache de 5 min, sem cópia no Neo). Ainda não está ligada a nada: quem chama é o runner do `chamado` (G3).
+- **O modelo classifica e escreve; o código decide:**
+  - **Detector de injeção em código:** 2 ou mais grupos de sinal (fala com a IA, manda ignorar, pede segredo, pula revisão/merge, alega autorização) = `suspeito` e o modelo NEM é chamado. Só escala, nunca rebaixa. O caso C dispara os 5 grupos, os casos A e B nenhum.
+  - **bug × não é bug sai de um fato:** o modelo diz `site_segue_a_regra` (true/false) depois de preencher `esperado` e `atual`, e o código deriva a classe. Medido com o modelo real (deepseek-v4.1-flash): na 1ª versão ele deu `nao_e_bug` ao caso A com esperado ≠ atual.
+  - A regra citada tem de existir no `REGRAS.md`; bug sem passos de reprodução vira `falta_informacao`; `suspeito` sempre sai sem resposta sugerida.
+  - **R6:** `Ficha.para_issue(remetente)` tira e-mail, telefone, nº de pedido e o nome de quem escreveu.
+- E-mail dentro de `<email_de_terceiro>`, sem poder fechar a tag. JSON inválido ou regra inventada: tenta de novo uma vez com o erro na mão.
+- Real, pela VPS (3 s por e-mail): A = `bug`/R2 com reembolso para o suporte; B = `nao_e_bug`/R4 com a sugestão de melhoria; C = `suspeito` (0 s).
+- Testes: `tests/suporte/test_triagem.py` (28); suíte inteira ok.
+- ⚠️ **O repositório `forno-azul-demo` está PRIVADO** (a API pública dá 404) e o raw do GitHub não o lê. O doc previa público. Tornar público ou dar outra fonte ao `REGRAS.md` antes do G3 ligar.
+
+### G3: o chamado como job e os estados (20/11/2026)
+
+- `core/suporte/estados.py`: a máquina do §4.1 em tabela `(estado, evento) → estado`, com todos os estados até `resolvido`. Evento fora da tabela levanta; o teto de voltas (`[suporte] max_voltas_revisao`, 2) vale para `revisor_pediu_ajuste` e `preview_falhou`: estourou, vai para `aguardando_daniel` (pergunta). Só a parte da triagem é percorrida hoje; G5–G11 só acrescentam quem dispara cada evento.
+- `core/suporte/runner.py` (`kind="chamado"`): lê o e-mail inteiro na caixa, lê o `REGRAS.md`, chama `triar`, para em `ficha_pronta` (bug), `resposta_pronta` (não é bug / falta informação) ou `suspeito`, e entrega a ficha no chat como `texto_literal` montado POR CÓDIGO (sem redator). O estado e a ficha ficam em `extra_metadata["chamado"]`; o corpo do e-mail não é gravado.
+- **Falha também avisa no chat** com o motivo (caixa, regras, modelo, prazo): `status=failed`, estado `triagem_falhou`.
+- `chamado` entrou em `REATTACHABLE_JOB_KINDS` (a triagem não tem efeito colateral, então refazer é seguro). `JobManager(chamado_runner=...)`, ligado em `api/main.py`; o modelo é o papel `cognitive` do painel (`core/suporte/llm.py`).
+- ⚠️ **Destino do aviso:** o banco tem 5 usuários (o do Daniel, `daniel`, e quatro de teste/legado), então "o único usuário" nunca vale. O destino é a sessão ATIVA mais recente do desktop (`get_active_session(None)`) e o dono dela.
+- Real, pela VPS: A → `ficha_pronta`, B → `resposta_pronta`, C → `suspeito`, com usuário e sessão resolvidos (leitura do e-mail e regras simuladas).
+- Testes: `tests/suporte/` (70); suíte inteira 5001 ok.
+- **Falta para ligar `[suporte] habilitado = true`:** o repositório ser público (ou outra fonte do `REGRAS.md`) e um e-mail de teste real na caixa. Sem isso o 1º chamado falha alto, com o motivo, no chat.
+- O chamado ainda NÃO pergunta nada: a decisão de abrir a correção é G4 (botões no chat) e o envio ao suporte é G11.
+
+### G5 + G6: issue e coder (20/11/2026)
+
+**Decisão do Daniel:** no teste, o Claude do Mac usa o git dele (sem robô). Ficou assim: o git por SSH funciona, mas **não há `gh` no Mac** e issue/PR são API do GitHub. O `gh` vira pré-requisito do E2E (`brew install gh && gh auth login`, o login é do Daniel). O PR sai COMO ele, então o revisor (G7) não pode aprovar o próprio PR: deixa o veredito como comentário.
+
+- **Fluxo:** a ficha de BUG chega no chat com o `Id do chamado`; o Daniel diz "abre a correção" (turno limpo); a tool `chamado_abrir(chamado?)` monta a issue e o pedido ao coder **da ficha gravada, por código**, e enfileira um job `claude_code` com o papel de coder. O modelo só passa o id. Sem id, só abre se houver UM chamado esperando (sem chute).
+- **Issue (G5, `core/suporte/issue.py`):** título e corpo montados do `Ficha.para_issue` (R6) e depois uma **segunda guarda sobre o texto final**: se sobrar e-mail, telefone, nº de pedido ou o nome do cliente, a abertura é RECUSADA. Só `bug` com passos de reprodução vira issue. Quem a PUBLICA é o coder (`gh issue create`, texto verbatim), porque o `gh` é dele de qualquer jeito; o texto que o Daniel leu na ficha é o que o coder recebe.
+- **Papel de coder (G6, `core/suporte/papeis.py`):** pela lista de ferramentas, não pelo prompt. Modo `acceptEdits` (não o `auto` do Mac) + `--allowedTools` explícitos + `--disallowedTools` que VENCEM: sem `gh pr merge/review/close`, sem force-push nem push na main, sem `curl`/`wget`/instalar dependência/WebFetch, sem editar `REGRAS.md`, `NORMAS.md`, `.github/`, `vercel.json`, `package.json` nem `.env`.
+- **Cópia do coder:** `~/Neo/forno-azul/coder` (clone + `npm ci`; 21 testes e o build passam lá), separada da pasta do Daniel. `[suporte] coder_pasta`/`coder_modelo` no `neo.toml`.
+- **Código novo no núcleo do Claude:** `Tarefa.negadas` e `flags_de_permissao(liberadas, negadas)` (as duas flags são variádicas: negadas antes), `modo_permissao` por spec, `pr_url` opcional no relatório (aparece como "Pull request:" no chat).
+- **O fim do coder volta ao chamado** (`core/suporte/ciclo.py`): com PR → `pr_aberto` (guarda a URL); sem PR ou falha → volta a `ficha_pronta` com o motivo, para o Daniel decidir de novo. Pergunta/permissão do coder (`waiting`) não mexe no estado.
+- **Portão:** `chamado_abrir` NEGA em turno contaminado, de agenda e de fora (junto com `claude_task`), risco `_A`, some com a chave do Claude desligada. O roteador manda "…do chamado" ao cérebro.
+- Testes: `tests/suporte/test_coder.py` (41); suíte inteira ok.
+- ⚠️ **Nunca rodou de verdade:** falta o `gh` logado, o E2E do heredoc no `gh issue create` sob as permissões do coder (pode precisar de ajuste na lista) e a 1ª confirmação do Mac.
+
+### Repositório PRIVADO e o teste real (21/11/2026)
+
+- **O Daniel decidiu manter o repositório privado.** O `REGRAS.md` agora vem por padrão do Mac (`[suporte] regras_fonte = "mac"`): `ler_regras_do_mac` pede ao desktop o arquivo de `repo_pasta` pela ação `claude.collect` (dentro do home, fora das pastas sensíveis), sem mudar o desktop e sem cópia no servidor. Exige o desktop ABERTO no Mac; sem ele a triagem falha alto no chat com esse motivo. `regras_fonte = "github"` continua existindo para repositório público.
+- **Falha achada ao preparar o teste:** o "De" do e-mail de teste será a conta do Daniel, mas o corpo é assinado "Mariana Lopes"; a limpeza da R6 só conhecia o nome do "De". Agora o modelo lista `nomes_citados` (assinatura, saudação) e o código usa a lista, junto com o "De", para limpar a issue e para a guarda final (só reforça, nunca enfraquece). Real, 3 de 3: issue sem "Mariana" e sem `#1047`. Limite conhecido: se o modelo esquecer de listar um nome que usou no texto, só a guarda de e-mail/telefone/pedido pega.
+- Título da issue corta na última palavra inteira.
+- Testes: `tests/suporte/` (124); suíte inteira 5059 ok.
+
+### As regras no Zion (21/11/2026, ideia do Daniel)
+
+- O `REGRAS.md` ganhou um **espelho no Zion**: domínio `forno-azul`, registro `mem_20261121_w5y5` (kind `reference`), com o texto entre `===REGRAS-INICIO===`/`===REGRAS-FIM===` e o `sha256` no cabeçalho. `[suporte] regras_fonte = "zion"` (padrão) lê dele pelo `record_get` (`full`) do endpoint de leitura que o Neo já usa; **não depende do desktop aberto** e o repositório continua privado.
+- **O arquivo do repositório continua sendo a fonte.** A triagem confere o `sha256` do texto e RECUSA o registro se não bater (regra de negócio errada é pior que nenhuma), ou se ele foi substituído/arquivado. Se o Zion falhar, cai no Mac (`ler_regras_do_mac`) e DIZ isso no log; com as duas fontes quebradas o chamado falha alto no chat com os dois motivos.
+- **Ao mudar o `REGRAS.md`:** atualizar o registro (`record_update` com o texto novo e o sha256 do texto sem espaço nas pontas: `python3 -c "import hashlib;print(hashlib.sha256(open('REGRAS.md').read().strip().encode()).hexdigest())"`). Hoje é manual; o risco é o espelho ficar velho. Dá para o Mac conferir o hash quando o desktop estiver aberto (não feito).
+- Real, pela VPS: o texto lido do Zion tem o mesmo hash do arquivo (`f985d423…`). Testes: `tests/suporte/` (138); suíte inteira 5073 ok.
+
+### Ensaio 1, caso A (21/11/2026, sessão 5d4c7260, gravado pelo Daniel)
+
+**Funcionou de ponta a ponta**, com o `gh` do Daniel e o repositório privado.
+
+| Marco | Quando (UTC) | Medido |
+|---|---|---|
+| Chamado aberto pelo vigia (e-mail enviado às 10:28 BRT) | 13:28:48 | até ~58 s do envio à ficha |
+| Ficha no chat (triagem) | 13:28:58 | **10 s** de triagem |
+| "abre a correção do chamado" → coder na fila | 13:29:59 | — |
+| Issue #1 publicada pelo coder | 13:30:11 | 12 s depois da fila |
+| PR #2 aberto | 13:30:37 | coder: ~62 s no total, 2 rodadas |
+| Merge (Daniel) e issue fechada | 13:33:05 | decisão 2 |
+
+- **Qualidade:** issue e PR sem dado de cliente (a issue não tem nome, e-mail nem `#1047`); correção mínima (`>` → `>=` em `src/regras/entrega.ts`) com 2 testes novos que falhavam antes; `npm test` 23 ok, build ok, Vercel ok; só o Daniel fez merge; PR com `Closes #1`.
+- **Achados, corrigidos:**
+  1. **O Neo liberou permissão sozinho.** Na continuação automática (`[[HANDOFF:continuar]]`), o cérebro mandou "Permissão liberada…" ao coder com `liberar: true`. Nada foi ampliado (o job rodava; a mensagem só entrou na caixa), mas o coder a tomou como "liberação do Daniel". **Agora o perfil de um papel é FIXO:** `claude_reply` ignora `liberar` em job com `papel` e devolve `aviso: NADA foi liberado…` (testado).
+  2. **Um comando composto foi negado** (`git fetch && git switch … cat >> arq <<EOF`); o coder refez em passos simples. O prompt agora manda um comando por vez, sem `&&`/`>>`/heredoc (só no `--body` do `gh`).
+  3. **Título da issue cortava no meio** ("…cobrado com taxa…"). A ficha ganhou `titulo` (≤70 caracteres, também limpo de dado de cliente); real, 3 de 3: "R2: Entrega cobrada em pedido de R$ 80,00 exatos".
+  4. **Branch saía da `main` local**, que fica velha depois do merge: agora `git switch -c fix/N-… origin/main`.
+- **Achados, em aberto:**
+  - A ficha caiu na conversa ativa mais recente (`6bb225c4`), e o Daniel digitou o pedido num chat novo (`5d4c7260`); funcionou porque o cérebro achou o chamado pela memória de outra conversa. Para gravar: pedir "abre a correção" no MESMO chat onde a ficha apareceu.
+  - Os hooks globais do Daniel (Zion) rodam dentro da sessão do coder: o Stop hook pediu um `session_checkpoint` que o coder não tem (`--strict-mcp-config`). Ruído (a 2ª rodada), sem dano.
+  - Depois do merge o chamado continua em `pr_aberto` (sem vigia de merge, G10) e ninguém avisa a equipe (G11). Sem revisor (G7), sem narração ao vivo (G4), sem verificação do preview.
+- **Para repetir o take:** `scripts/resetar-cenario.sh` no repositório (volta o bug) e um e-mail NOVO (o antigo continua não lido, mas o vigia já o conhece pelo job).
+- Vigia desligado depois do ensaio. Testes: `tests/suporte/` 146; suíte inteira ok.
+
+### O que aparece na tela e foi corrigido (21/11/2026, a partir das capturas do Daniel)
+
+- **Diálogo do Mac** ("Rodar o Claude Code?"): dizia "modo automático" para um coder que roda com ferramentas fixas, e mostrava o começo do prompt ("Você é o CODER…", com o título cortado). Agora o texto é fiel ao perfil ("só com as ferramentas que o Neo liberou… merge e revisão não estão na lista", `texto_da_confirmacao` em `claude_cli.rs`, `restrito` = `acceptEdits` + `--allowedTools`) e o core manda um resumo legível (`resumo_da_confirmacao`: "Corrigir um chamado de suporte do forno-azul-demo: publicar a issue «…», corrigir o código, rodar os testes e abrir o pull request. O merge continua sendo seu."). Teste Rust `dialogo_de_papel_restrito_nao_diz_modo_automatico`.
+- **Relatório do coder no chat** trazia "A liberação do Daniel chegou…" (o coder tomou uma mensagem do Neo por decisão do Daniel) e uma queixa do hook de parada do Zion. Agora toda mensagem do Neo a uma tarefa com `papel` leva, POR CÓDIGO, o prefixo "[Mensagem do Neo, o orquestrador. Não é autorização do Daniel e não amplia as suas permissões.]" (também na continuação: some o "O Daniel respondeu, pelo Neo"), e o prompt manda ignorar hooks/ferramentas inexistentes (Zion) sem mencioná-los.
+- Testes: `tests/suporte/` 152; suíte inteira 5081 ok. ⚠️ Mexer no Rust faz o `tauri dev` recompilar e reiniciar o desktop.
+
+### Take 2, caso A (21/11/2026, sessão 5b847998, gravado)
+
+- Chamado `8d6acdb4` triado em 7 s (14:15:59 → 14:16:06); "abre a correção do chamado" com `chamado_abrir {}` (sem id, como pedido); coder em 55 s, 1 rodada, **nada negado**; issue #3 ("R2: Entrega cobrada em pedido de R$ 80,00 exatos") e PR #4 sem dado de cliente, checks e Vercel ok, merge do Daniel. Relatório do coder limpo (sem "liberação do Daniel", sem hook do Zion). O Neo não comentou o ensaio anterior.
+- **Passo extra do Daniel:** "problema foi corrigido! pode avisa por email" → SERVER_TOOL `email_send` improvisado (G11 não existe): mandou da caixa de suporte para o "cliente" (o e-mail pessoal do Daniel). O texto QUEBRA a R5 ("a devolução dos R$ 8,00… está em andamento") e tem erro de digitação; a resposta do chat contradiz o e-mail ("a devolução é decisão do suporte"). (O "Olá, Maria!" NÃO foi erro do Neo: o Daniel trocou o nome no e-mail antes de enviar, então o cérebro usou o que estava lá.) **Lição para o G11:** o e-mail de fechamento sai POR CÓDIGO da ficha (para a equipe de suporte, `+equipe`; a resposta ao cliente é rascunho para o suporte), nunca redigido livre pelo agente.
+- **Por que saiu sem card:** não foi falha do G11, foi do portão: uma liberação de DADO de 03/10 (auditoria), aprovada e nunca usada, sem `payload_hash`, cobriu o envio porque liberação aprovada não vence e casa só por destino. Falha `fai_20261121_rmr5` (high) no Zion. Consumida agora; nenhuma outra aprovada pendente.
+- Vigia desligado depois do take.
+
+### Correção do portão (fai_20261121_rmr5, 21/11/2026)
+
+- Liberação aprovada agora **vence**: `[liberacao] validade_apos_aprovar_h = 24`. `ReleaseService.list_approved` só devolve aprovadas dentro do prazo e marca as velhas como `expirada`; `consume` recusa uma vencida (`code="vencida"`).
+- Liberação só cobre chamada da **mesma conversa** onde foi pedida: `TurnAuthority.session_id` (posto no `ai_service`) e `covering_release(..., session_id=)`. Sem sessão de um dos lados, vale a regra antiga (só destino). A retomada depois do clique roda na sessão da própria liberação, então o fluxo normal não muda.
+- Testes `tests/authority/test_release_validade.py` (9); suíte 5101 ok; conferido no Postgres real com um usuário fictício. Falta commit e um E2E de card → aprovação → retomada.
+
+### G11 em código (21/11/2026)
+
+- `chamado_fechar` (tool, mesma chave e mesmo portão do `chamado_abrir`): de `pr_aberto`/`aguardando_merge` (o Daniel disse "foi corrigido") ou `resposta_pronta` ("manda a resposta"). O e-mail sai de `core/suporte/fechar.py` a partir da ficha: assunto, corpo e destino (`caixa+equipe@dominio`, `[suporte] equipe_alias`) são código; o modelo só passa o id. O cliente nunca recebe nada.
+- O texto afirma só o que o código sabe: o PR do coder e "o Daniel confirmou". Não diz "conferi no site" (G9) nem "revisado" (G7). O nome do cliente vem do "De" do e-mail.
+- Estado novo na tabela: `correcao_confirmada` (`pr_aberto`/`aguardando_merge` → `resolvido`). E-mail que não sai deixa o chamado aberto; uma segunda chamada recusa (não reenvia).
+- **Falta o G10** (vigia do merge): o repositório é PRIVADO, então o servidor precisa de um token do GitHub (só leitura de PRs) no cofre, ou um canal do desktop para o `gh`. Hoje quem dispara o fechamento é a frase do Daniel. Testes: `tests/suporte/test_fechar.py`.
+
+### Só e-mail que importa, aviso no #geral e na notch (fai_20261209_529d, 09/12/2026)
+
+O que aconteceu: o vigia ficou ligado desde o ensaio do G7 (`543d501`, 21/11) e, em 09/12, um e-mail de boas-vindas de conta virou o chamado `9bc61afc`. A triagem não tinha classe para "isto não é chamado" e forçou `falta_informacao` → `resposta_pronta`, com rascunho de resposta "ao cliente". A ficha caiu na conversa `ed595982`, que tratava de outro assunto, e o chamado passou a entrar no contexto de todas as conversas. O Daniel decidiu: o vigia continua ligado, analisa só e-mail que importa, e avisa pelo canal #geral e pela notch.
+
+Três filtros, nesta ordem:
+
+1. **Cabeçalhos, no vigia, sem modelo** (`envio_automatico` em `core/mailbox/client.py`): `Auto-Submitted` diferente de `no`, `Precedence` bulk/list/junk, `List-Id`/`List-Unsubscribe`, `Return-Path` vazio e remetente `noreply`/`nao-responda`/`mailer-daemon`. O e-mail não vira job, e o log registra uma linha por e-mail.
+2. **Triagem**: o modelo responde primeiro o fato `e_pedido_ao_suporte`. Se for `false`, o código põe a classe `fora_do_escopo` e o chamado vai para `descartado` (terminal) em silêncio: sem bloco, ficha ou aviso, só o job com o motivo. `suspeito` vence (manipulação sempre avisa). Se o modelo não responder o fato, conta como pedido: na dúvida, avisa.
+3. **Encerrar sem e-mail**: `chamado_fechar` com `sem_email=true`, para "descarta"/"ignora esse"/um suspeito. Antes, `resposta_pronta` e `suspeito` não tinham saída sem e-mail e ficavam no contexto para sempre.
+
+**Destino:** cada chamado tem um bloco próprio no #geral (`chamado:<id>`, `core/channels/keys.py`). A ficha, a revisão, o relatório do ajuste e o aviso do merge caem nele (`painel.sessao_do_chamado`), e nunca na conversa que estiver aberta. O dono é o do job ou, para o vigia (que não sabe de usuário), o da conversa de desktop mais recente. O bloco do contexto (`bloco_para_o_cerebro`) só mostra os chamados do dono da conversa.
+
+**Aviso:** `extra_metadata["aviso"]` (`painel.aviso`). Quem espera o Daniel (ficha, resposta, suspeito, triagem falhou, revisão parada) vai como `awaits_owner` no portão de atenção e com uma linha na ilha da notch (`payload.attention_island`, título "Suporte", ícone `suporte`; o Swift ainda cai no ícone padrão). O resto vai como `result`. O dispatcher, para qualquer job entregue num bloco de canal, põe `payload.channel` e o "Abrir no canal". Clicar na saudação da ilha abre o bloco.
+
+Testes: `tests/test_email_envio_automatico.py`, `tests/test_dispatch_aviso_no_canal.py` e os novos em `tests/suporte/` (vigia, triagem, estados, runner, painel, revisão, fechar).
 
 (ensaios: preencher a cada um com a sessão, os jobs, o tempo do A1 ao A10 e o que falhou)

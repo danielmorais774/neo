@@ -361,3 +361,30 @@ def test_meta_skill_criar_cadastro_declara_data_define():
     # `keyword` é o que impede a meta-skill de custar catálogo em toda mensagem.
     assert meta["discovery"] == "keyword"
     assert len(" ".join(str(meta["description"]).split())) <= 200
+
+
+# ── Campo json: ida e volta (achado em resumos_noticias.itens, 22/11) ────────
+
+
+def test_campo_json_vai_ao_banco_como_texto_e_volta_como_objeto():
+    import json as _json
+
+    from core.datasets.schema import parse_fields, serialize_value
+    from core.datasets.schema import DatasetSchema
+    from core.datasets.service import DatasetService
+
+    schema = DatasetSchema.model_validate({"fields": [
+        {"name": "itens", "type": "json", "label": "Itens"},
+        {"name": "nome", "type": "texto", "label": "Nome"},
+    ]})
+    service = DatasetService.__new__(DatasetService)
+    valor = [{"fonte": "Folha", "titulo": "Ação"}]
+    prepared = service._prepare(schema, {"itens": valor, "nome": "x"}, partial=False)
+    # O asyncpg recusa list/dict numa coluna JSONB sem codec: precisa ser texto.
+    assert isinstance(prepared["itens"], str)
+    assert _json.loads(prepared["itens"]) == valor
+    assert prepared["nome"] == "x"
+    # E a leitura devolve o objeto, não o texto cru.
+    campo = schema.field("itens")
+    assert serialize_value(campo, prepared["itens"]) == valor
+    assert serialize_value(campo, valor) == valor

@@ -7,14 +7,22 @@
 !/.gitleaks.toml
 !/README.md
 !/README.en.md
+!/AGENTS.md
+!/CLAUDE.md
 !/LICENSE
 !/.env.example
 !/docker-compose.yml
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/neo-core-production.yml
 !/proto/
 !/docker/
 !/evals/
 !/assets/
 !/neo-core/
+!/neo-bot/
 !/neo-desktop-tauri/
 !/neo-panel/
 !/neo-whatsapp/
@@ -68,3 +76,6 @@ models/
 
 # Notas de trabalho da organização do repositório (fica só no disco).
 /neo-core/docs/plano-monorepo-e-readme.md
+
+# Instruções e anotações locais, em qualquer pasta
+CLAUDE.local.md

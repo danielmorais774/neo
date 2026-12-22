@@ -1,0 +1,10 @@
+provider = "claude"
+driver = "acp"
+command = ["claude-agent-acp"]
+package = "@agentclientprotocol/claude-agent-acp@0.117.1"
+profile_env = "CLAUDE_CONFIG_DIR"
+auth = "claude.ai"
+capabilities_measured = "F0"
+version_check = ["claude", "--version"]
+login_check = ["claude", "auth", "status", "--json"]
+login_field = "loggedIn"

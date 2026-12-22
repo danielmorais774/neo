@@ -19,7 +19,7 @@ from shared.types import IntentType, RoutingDecision
 CONC = "conclusao-custos-regulacao-metas.md"
 A = "414166c4-a33e-4cb8-8f9d-68dbc7bf4862"
 L = "6b22eab5-fe16-4a4d-a65f-1131e7c65ef7"
-TESTE_DIR = "/Users/daniel/Desktop/teste-de-analise"
+TESTE_DIR = "/Users/usuario/Desktop/teste-de-analise"
 
 
 class _Ledger:
@@ -53,7 +53,7 @@ class _Ledger:
     async def views(self, session_id, user_id=None):
         return build_views(await self.events(session_id, user_id), session_id=session_id)
 
-    async def block(self, session_id, user_id=None, anchor_text=None):
+    async def block(self, session_id, user_id=None, anchor_text=None, *, mensagem_original=None):
         return render_block(await self.views(session_id, user_id), anchor_text=anchor_text)
 
 
@@ -85,6 +85,19 @@ def _svc(ledger=None, store=None):
     ])
     svc._file_ledger_obj = ledger or _Ledger()
     svc._session_seen_files = {}
+
+    # Os outros blocos do contexto do sistema (fai_20261207_8x4r) saem vazios: aqui
+    # só o dos arquivos da conversa interessa.
+    async def _vazio(*a, **kw):
+        return None
+
+    async def _sem_artefatos(*a, **kw):
+        return None, {}
+
+    svc._neo_identity_block = _vazio
+    svc._build_attachments_manifest = _vazio
+    svc._build_recent_missions_context = _vazio
+    svc._recent_artifacts = _sem_artefatos
     return svc
 
 
@@ -98,12 +111,12 @@ async def _passos_ate_o_pdf_puxado(svc):
         user_id=USUARIO, session_id=SESSAO,
     )
     await svc._record_file_link(
-        {"tool": "save_generated_file", "ok": True, "path": f"/Users/daniel/Desktop/{CONC}", "file_id": A},
+        {"tool": "save_generated_file", "ok": True, "path": f"/Users/usuario/Desktop/{CONC}", "file_id": A},
         user_id=USUARIO, session_id=SESSAO,
     )
     await svc._record_file_link(
         {"tool": "request_user_file", "ok": True, "name": "Relatorio_Charlie.pdf", "file_id": L, "sha256": "lll",
-         "host_path": "/Users/daniel/Documents/analises/relatorios-anuais-2026/Relatorio_Charlie.pdf",
+         "host_path": "/Users/usuario/Documents/analises/relatorios-anuais-2026/Relatorio_Charlie.pdf",
          "path": "/workspace/files/Relatorio_Charlie.pdf"},
         user_id=USUARIO, session_id=SESSAO,
     )
@@ -137,11 +150,11 @@ async def test_rm_so_registra_caminho_conhecido():
     svc = _svc()
     await _passos_ate_o_pdf_puxado(svc)
     await svc._record_file_link(
-        {"tool": "run_command", "ok": True, "command": f'rm -f "/Users/daniel/Desktop/{CONC}" /tmp/lixo.txt'},
+        {"tool": "run_command", "ok": True, "command": f'rm -f "/Users/usuario/Desktop/{CONC}" /tmp/lixo.txt'},
         user_id=USUARIO, session_id=SESSAO,
     )
     apagados = [r for r in svc._file_ledger_obj.rows if r.action == "deleted_host"]
-    assert [r.host_path for r in apagados] == [f"/Users/daniel/Desktop/{CONC}"]
+    assert [r.host_path for r in apagados] == [f"/Users/usuario/Desktop/{CONC}"]
 
 
 @pytest.mark.asyncio
@@ -170,7 +183,7 @@ async def test_classificador_entrega_o_arquivo_certo_na_pasta_pedida():
         tool_arguments={"file_id": L, "file_name": CONC, "destination": TESTE_DIR},
     )
     respostas = [r async for r in svc._handle_client_tool(
-        session_id=SESSAO, user_message="coloque nesse diretorio /Users/daniel/Desktop/teste-de-analise", decision=decision,
+        session_id=SESSAO, user_message="coloque nesse diretorio /Users/usuario/Desktop/teste-de-analise", decision=decision,
     )]
     import json
 
@@ -206,8 +219,8 @@ async def test_sobrescrever_copia_propria_vale_mesmo_depois_de_reload():
     svc = _svc()
     await _passos_ate_o_pdf_puxado(svc)
     svc._session_seen_files = {}  # o reload do core zerou a RAM
-    assert await svc._may_overwrite(SESSAO, f"/Users/daniel/Desktop/{CONC}", {})
-    assert not await svc._may_overwrite(SESSAO, "/Users/daniel/Desktop/outro.md", {})
+    assert await svc._may_overwrite(SESSAO, f"/Users/usuario/Desktop/{CONC}", {})
+    assert not await svc._may_overwrite(SESSAO, "/Users/usuario/Desktop/outro.md", {})
 
 
 @pytest.mark.asyncio
@@ -229,7 +242,7 @@ def _rota(tool, args=None, raw=None, speech="imperative"):
 def test_adiciona_e_entrega_vai_para_o_cerebro():
     d = IntentRouter._reject_classifier_file_authoring(
         _rota("save_generated_file", {"file_id": L, "file_name": CONC, "destination": TESTE_DIR}),
-        "adiciona ao arquivo final e coloque nesse diretorio /Users/daniel/Desktop/teste-de-analise",
+        "adiciona ao arquivo final e coloque nesse diretorio /Users/usuario/Desktop/teste-de-analise",
     )
     assert d.intent is IntentType.DIRECT_RESPONSE
 
@@ -245,7 +258,7 @@ def test_entrega_simples_continua_com_o_classificador():
 def test_heredoc_que_inventa_markdown_no_mac_vai_para_o_cerebro():
     comando = (
         "python3 << 'EOF'\ntexto = '''# Conclusão: Aumento Tributário'''\n"
-        "open('/Users/daniel/Desktop/teste-de-analise/x.md','w').write(texto)\nEOF"
+        "open('/Users/usuario/Desktop/teste-de-analise/x.md','w').write(texto)\nEOF"
     )
     d = IntentRouter._reject_classifier_file_authoring(_rota("run_command", raw=comando), "baixe ele para mim e coloque lá")
     assert d.intent is IntentType.DIRECT_RESPONSE
@@ -265,7 +278,7 @@ def test_botao_de_download_vai_para_o_cerebro():
 
 def test_comando_de_leitura_nao_e_afetado():
     d = IntentRouter._reject_classifier_file_authoring(
-        _rota("run_command", raw='ls -la "/Users/daniel/Documents/x" 2>&1 | head -60'), "lista a pasta"
+        _rota("run_command", raw='ls -la "/Users/usuario/Documents/x" 2>&1 | head -60'), "lista a pasta"
     )
     assert d.intent is IntentType.CLIENT_TOOL
 
@@ -285,3 +298,48 @@ async def test_file_offer_devolve_o_arquivo_existente_sem_publicar_de_novo():
     ok = await ex.execute("file_offer", {"file_id": A})
     assert ok["offered"] is True and ok["file_id"] == A and ok["name"] == CONC
     assert (await ex.execute("file_offer", {"file_id": L}))["error"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_classificador_que_larga_a_pasta_citada_desvia_para_o_cerebro():
+    """fai_20261206_s4ui: "pasta X da minha área de trabalho" virou /Users/<eu>/X."""
+    svc = _svc()
+    await _passos_ate_o_pdf_puxado(svc)
+    capturado = {}
+
+    async def _cerebro(session_id, user_message, history, decision, trace, sys_context, **kw):
+        capturado["decision"] = decision
+        yield AIServiceResponse(intent=IntentType.DIRECT_RESPONSE, session_id=session_id, message="ok", is_final=True)
+
+    svc._handle_direct_response = _cerebro
+    svc._build_system_context = lambda md: "base"
+    decision = RoutingDecision(
+        intent=IntentType.CLIENT_TOOL, tool_name="save_generated_file", needs_plan=False,
+        tool_arguments={"file_id": A, "file_name": CONC, "destination": "/Users/usuario/teste-de-analise"},
+    )
+    md = {"home_dir": "/Users/usuario", "desktop_dir": "/Users/usuario/Desktop"}
+    respostas = [r async for r in svc._handle_client_tool(
+        session_id=SESSAO, user_message="salva na pasta teste-de-analise da minha área de trabalho",
+        decision=decision, metadata=md,
+    )]
+    assert all(r.tool_request is None for r in respostas)
+    assert "desktop/teste-de-analise" in capturado["decision"].explanation
+
+
+@pytest.mark.asyncio
+async def test_classificador_com_atalho_e_subpasta_entrega_no_caminho_absoluto():
+    svc = _svc()
+    await _passos_ate_o_pdf_puxado(svc)
+    svc.settings = SimpleNamespace(neo_file_actuation_enabled=False)
+    decision = RoutingDecision(
+        intent=IntentType.CLIENT_TOOL, tool_name="save_generated_file", needs_plan=False,
+        tool_arguments={"file_id": A, "file_name": CONC, "destination": "desktop/teste-de-analise"},
+    )
+    md = {"home_dir": "/Users/usuario", "desktop_dir": "/Users/usuario/Desktop"}
+    respostas = [r async for r in svc._handle_client_tool(
+        session_id=SESSAO, user_message="salva na pasta teste-de-analise da minha área de trabalho",
+        decision=decision, metadata=md,
+    )]
+    import json
+    argumentos = json.loads(next(r.tool_request for r in respostas if r.tool_request)["arguments"])
+    assert argumentos["destination"] == TESTE_DIR

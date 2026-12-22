@@ -1,6 +1,8 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from '../types';
 import MessageBubble from './MessageBubble';
+import NeoMark from './NeoMark';
+import { groupTrail } from '../lib/trail';
 import { ESTIMATED_SLOT_HEIGHT, MessageVirtualizer } from '../lib/messageVirtualizer';
 
 // Lista virtualizada do chat — o mecanismo está em lib/messageVirtualizer.ts.
@@ -24,6 +26,8 @@ interface MessageSlotProps {
   startMounted: boolean;
   onPermissionResponse: PermissionHandler;
   onMissionResponse: MissionHandler;
+  /** Só a bolha da falha que dá para repetir recebe (as outras não re-renderizam). */
+  onRetry?: () => void;
 }
 
 interface SlotView {
@@ -41,6 +45,7 @@ const MessageSlot = memo(function MessageSlot({
   startMounted,
   onPermissionResponse,
   onMissionResponse,
+  onRetry,
 }: MessageSlotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<SlotView>(() => ({
@@ -74,6 +79,7 @@ const MessageSlot = memo(function MessageSlot({
           message={message}
           onPermissionResponse={onPermissionResponse}
           onMissionResponse={onMissionResponse}
+          onRetry={onRetry}
         />
       )}
     </div>
@@ -85,11 +91,23 @@ interface MessageListProps {
   showTyping: boolean;
   onPermissionResponse: PermissionHandler;
   onMissionResponse: MissionHandler;
+  retryMessageId?: string;
+  onRetry?: () => void;
 }
 
-function MessageList({ messages, showTyping, onPermissionResponse, onMissionResponse }: MessageListProps) {
+function MessageList({
+  messages: allMessages,
+  showTyping,
+  onPermissionResponse,
+  onMissionResponse,
+  retryMessageId,
+  onRetry,
+}: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [virtualizer] = useState(() => new MessageVirtualizer());
+  // O andamento cuja entrega já chegou sai da linha do tempo e vai para o ⓘ da
+  // entrega (lib/trail.ts). Antes da virtualização: o que não aparece não ocupa slot.
+  const messages = useMemo(() => groupTrail(allMessages), [allMessages]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -132,18 +150,12 @@ function MessageList({ messages, showTyping, onPermissionResponse, onMissionResp
           startMounted={index >= tailStart}
           onPermissionResponse={onPermissionResponse}
           onMissionResponse={onMissionResponse}
+          onRetry={message.id === retryMessageId ? onRetry : undefined}
         />
       ))}
       {showTyping && (
         <div className="message assistant">
-          <div className="message-avatar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="11" width="18" height="10" rx="2" />
-              <circle cx="9" cy="16" r="1" fill="currentColor" />
-              <circle cx="15" cy="16" r="1" fill="currentColor" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-            </svg>
-          </div>
+          <NeoMark className="message-neo-mark" size={32} />
           <div className="message-body">
             <div className="message-content">
               <div className="message-text">

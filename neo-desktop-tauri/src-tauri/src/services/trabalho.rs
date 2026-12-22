@@ -25,6 +25,12 @@ pub async fn execute(action: &str, args: &Value) -> Result<Value, String> {
         "trabalho.contexto" => tauri::async_runtime::spawn_blocking(move || contexto(&a))
             .await
             .map_err(|e| format!("falha interna: {}", e))?,
+        // A volta ao Mac (presence-attention §20.5): o que mudou nas sessões de agente.
+        "trabalho.retomada" => {
+            tauri::async_runtime::spawn_blocking(move || crate::services::retomada::retomada(&a))
+                .await
+                .map_err(|e| format!("falha interna: {}", e))?
+        }
         _ => Err(format!("ação desconhecida: {}", action)),
     }
 }

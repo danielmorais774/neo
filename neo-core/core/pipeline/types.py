@@ -91,6 +91,14 @@ def order_is_near_repeat(text: str, earlier: list[str]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class ContextoDaContinuacao:
+    """Contexto interno que o runner recupera do trabalho persistido."""
+
+    pedido: str
+    feito: str | None = None
+
+
 @dataclass
 class Handoff:
     """A runtime request to run another pipeline next (Phase 2).
@@ -137,6 +145,13 @@ class PipelineStep:
     # A ordem anterior que este passo estava repetindo, para a instrução poder
     # dizer ao cérebro ONDE a resposta já está em vez de só recusar.
     covered_by: str | None = None
+    # Assigned once by the seeded plan. A model handoff/correction cannot mint
+    # a fresh operation and bypass browser idempotency by changing its wording.
+    operation_slot: str = "main"
+    # Decisão do classificador de que este passo descende. Só a continuação do próprio
+    # cérebro a carrega: o passo entregue a uma skill roda isolado. Quem a transforma em
+    # decisão do passo é ``core.pipeline.decisao``.
+    raiz: "object | None" = None
 
     def key(self) -> tuple[str, str]:
         """Stable identity for anti-loop detection (Phase 3)."""
@@ -164,6 +179,8 @@ class PipelineStep:
             # A self-continuation inherits the accumulated note; a skill handoff
             # must stay isolated (the skill never sees this conversation).
             context_note=context_note if handoff.is_self else None,
+            operation_slot=parent.operation_slot,
+            raiz=(parent.decision or parent.raiz) if handoff.is_self else None,
         )
 
     @classmethod
@@ -203,6 +220,8 @@ class PipelineStep:
             context_note=context_note,
             correction=kind,
             covered_by=covered_by,
+            operation_slot=parent.operation_slot,
+            raiz=parent.decision or parent.raiz,
         )
 
 

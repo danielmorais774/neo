@@ -48,8 +48,10 @@ def test_fallback_routes_conditional_to_direct_response(message):
     assert decision.needs_memory is True
 
 
-def test_imperative_still_reaches_home_assistant_in_fallback():
-    """The guard must not steal plain commands from the skill path."""
+def test_imperative_vai_ao_cerebro_no_fallback():
+    """Sem classificador, nem o imperativo vai direto à skill com efeito: o cérebro
+    aciona a casa por `[[HANDOFF:home_assistant]]` (fai_20261209_4khj)."""
     router = object.__new__(IntentRouter)
     decision = router._fallback_classify("desliga o ar do quarto")
-    assert decision.intent == IntentType.HOME_ASSISTANT
+    assert decision.intent == IntentType.DIRECT_RESPONSE
+    assert decision.skill_name is None

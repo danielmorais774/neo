@@ -407,3 +407,130 @@
     animation: none;
   }
 }
+
+/* ── Agenda: marca de novo e grupo Encerradas (agenda F3) ─────────────── */
+
+.bg-new {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast, #fff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.bg-group {
+  flex: none;
+  padding: 10px 4px 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.bg-card-finished .bg-card-icon {
+  background: var(--control-bg);
+  color: var(--text-secondary);
+}
+
+.bg-card-finished .bg-card-title {
+  color: var(--text-secondary);
+}
+
+
+/* ── Pendências de liberação (F2): o pedido que espera a decisão dele ─────────── */
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+
+.release-section {
+  margin: 2px 2px 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fcd34d;
+}
+
+.release-card {
+  border-color: rgba(245, 158, 11, 0.45);
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.release-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.release-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.release-eta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.release-warn {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.08);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #fca5a5;
+}
+
+.release-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.release-facts > div {
+  display: flex;
+  gap: 8px;
+}
+
+.release-facts dt {
+  flex: none;
+  width: 52px;
+  color: var(--text-secondary);
+}
+
+.release-facts dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.release-kind {
+  color: var(--text-secondary);
+}
+
+.release-yes {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fcd34d;
+}

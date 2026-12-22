@@ -81,22 +81,22 @@ def _plano_da_interacao_9() -> ExecutionPlan:
     passos = [
         PlanStep(
             index=0, description="Listar a pasta", tool_name="run_command",
-            tool_arguments={"command": "ls -la /Users/daniel/Desktop/teste-de-analise"},
+            tool_arguments={"command": "ls -la /Users/usuario/Desktop/teste-de-analise"},
             status="completed",
         ),
         PlanStep(
             index=1, description="Procurar PDFs", tool_name="run_command",
-            tool_arguments={"command": "find /Users/daniel/Documents -name '*plano*.pdf'"},
+            tool_arguments={"command": "find /Users/usuario/Documents -name '*plano*.pdf'"},
             status="completed",
         ),
         PlanStep(
             index=2, description="Criar a pasta relatorios-anuais", tool_name="run_command",
-            tool_arguments={"command": "mkdir /Users/daniel/Desktop/teste-de-analise/relatorios-anuais"},
+            tool_arguments={"command": "mkdir /Users/usuario/Desktop/teste-de-analise/relatorios-anuais"},
             status="running",
         ),
         PlanStep(
             index=3, description="Mover os PDFs para a pasta", tool_name="run_command",
-            tool_arguments={"command": "mv /Users/daniel/Documents/*.pdf /Users/daniel/Desktop/teste-de-analise/relatorios-anuais/"},
+            tool_arguments={"command": "mv /Users/usuario/Documents/*.pdf /Users/usuario/Desktop/teste-de-analise/relatorios-anuais/"},
             requires_approval=True,
             status="pending",
         ),
@@ -129,8 +129,8 @@ async def _falhar_passo_3(svc: AIService):
             success=False,
             error="[exit 1]",
             user_message="tenta de novo",
-            command="mkdir /Users/daniel/Desktop/teste-de-analise/relatorios-anuais",
-            tool_arguments={"command": "mkdir /Users/daniel/Desktop/teste-de-analise/relatorios-anuais"},
+            command="mkdir /Users/usuario/Desktop/teste-de-analise/relatorios-anuais",
+            tool_arguments={"command": "mkdir /Users/usuario/Desktop/teste-de-analise/relatorios-anuais"},
             _has_plan=True,
         )
     ]

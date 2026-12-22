@@ -519,7 +519,7 @@ fn corta(texto: &str, max: usize) -> String {
     curto
 }
 
-/// `/Users/daniel/x` → `~/x`.
+/// `/Users/usuario/x` → `~/x`.
 pub fn abreviar(caminho: &str, home: &Path) -> String {
     let home = home.display().to_string();
     match caminho.strip_prefix(&home) {
@@ -705,6 +705,128 @@ pub fn situacao(args: &Value) -> Result<Value, String> {
         "status_desde_ms": reg.as_ref().and_then(|r| r.status_updated_at),
         "resposta": resposta.map(|r| corta_mantendo(&r, max)),
         "respostas": n,
+    }))
+}
+
+// ── a última resposta final (progresso-na-retomada, F3) ──────────────────
+
+/// A última resposta FINAL de uma sessão e o pedido a que ela respondeu.
+#[derive(Debug, Default, PartialEq)]
+pub struct Final {
+    pub resposta: Option<String>,
+    pub horario_ms: Option<i64>,
+    /// O último pedido do Daniel antes dela.
+    pub pedido: Option<String>,
+    /// Pedido do Daniel DEPOIS da última resposta final: ainda sem resposta
+    /// (rodando, interrompido ou a janela fechou no meio).
+    pub pedido_sem_resposta: Option<String>,
+}
+
+/// A mensagem do assistente que encerra o turno vem com `stop_reason` de fim
+/// (`end_turn`, ou `max_tokens` quando o texto foi cortado); as do meio, entre
+/// uma ferramenta e outra, vêm com `tool_use`. Cada bloco da mensagem é uma
+/// linha com o mesmo `message.id` (medido na 2.1.31x).
+fn fim_de_turno(d: &Value) -> bool {
+    let motivo = d.get("message").and_then(|m| m.get("stop_reason")).and_then(Value::as_str);
+    matches!(motivo, Some(m) if m != "tool_use" && m != "pause_turn")
+}
+
+/// Uma janela do fim da transcrição, na ordem do arquivo.
+fn final_no_trecho(arquivo: &Path, inicio: u64, tamanho: u64) -> Final {
+    let mut ultimo_pedido: Option<String> = None;
+    let mut f = Final::default();
+    let mut id_da_final: Option<String> = None;
+    let mut partes: Vec<String> = Vec::new();
+    cada_linha(arquivo, inicio, tamanho - inicio, tamanho, |linha| {
+        let comeco = String::from_utf8_lossy(&linha[..linha.len().min(TIPO_ATE)]);
+        let conteudo = || String::from_utf8_lossy(&linha[..linha.len().min(CONTEUDO_ATE)]);
+        match primeiro_tipo(&comeco) {
+            Some("user") if !conteudo().contains("\"tool_use_id\"") => {}
+            Some("message")
+                if comeco.contains("\"role\":\"assistant\"") && conteudo().contains("\"type\":\"text\"") => {}
+            _ => return,
+        }
+        let Ok(d) = serde_json::from_slice::<Value>(linha) else { return };
+        if d.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        match d.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                if let Some(p) = pedido_do_usuario(&d) {
+                    f.pedido_sem_resposta = Some(p.clone());
+                    ultimo_pedido = Some(p);
+                }
+            }
+            Some("assistant") if fim_de_turno(&d) => {
+                let Some(texto) = texto_do_assistente(&d) else { return };
+                let id = d.get("message").and_then(|m| m.get("id")).and_then(Value::as_str).map(String::from);
+                if id.is_none() || id != id_da_final {
+                    partes.clear();
+                    f.pedido = ultimo_pedido.clone();
+                }
+                partes.push(texto);
+                id_da_final = id;
+                f.resposta = Some(partes.join("\n\n"));
+                f.horario_ms = ms_do_horario(&d);
+                f.pedido_sem_resposta = None;
+            }
+            _ => {}
+        }
+    });
+    f
+}
+
+/// A janela do fim cresce ×4 até ter a resposta final E o pedido dela, ou
+/// chegar ao começo: entre um e outro pode haver megabytes de ferramenta.
+pub fn final_da_transcricao(arquivo: &Path) -> Final {
+    final_da_transcricao_com(arquivo, CAUDA_INICIAL)
+}
+
+fn final_da_transcricao_com(arquivo: &Path, cauda_inicial: u64) -> Final {
+    let tamanho = arquivo.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut janela = cauda_inicial;
+    loop {
+        let inicio = tamanho.saturating_sub(janela);
+        let f = final_no_trecho(arquivo, inicio, tamanho);
+        if (f.resposta.is_some() && f.pedido.is_some()) || inicio == 0 {
+            return f;
+        }
+        janela *= 4;
+    }
+}
+
+/// `sessoes.resposta` do Claude: a última resposta final da sessão, inteira até
+/// `resposta_max`, com o pedido dela e o que ficou sem resposta depois.
+pub fn resposta_final(args: &Value) -> Result<Value, String> {
+    let sessao = args.get("sessionId").and_then(Value::as_str).unwrap_or("").trim();
+    if sessao.is_empty() || !sessao.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err(format!("sessão inválida: {:?}", sessao));
+    }
+    let max = args.get("resposta_max").and_then(Value::as_u64).unwrap_or(12_000) as usize;
+    let pedido_max = args.get("pedido_max").and_then(Value::as_u64).unwrap_or(300) as usize;
+    let raiz = Raiz::do_usuario().ok_or("sem home")?;
+    let reg = registros_vivos(&raiz).into_iter().find(|r| r.session_id.as_deref() == Some(sessao));
+    let arquivo = arquivo_da_sessao(&raiz.projetos, reg.as_ref().and_then(|r| r.cwd.as_deref()), sessao)
+        .ok_or("essa sessão do Claude Code não está neste Mac")?;
+    let leitura = ler_transcricao(&arquivo, 1);
+    let f = final_da_transcricao(&arquivo);
+    let agora = agora_ms();
+    let mexida = arquivo.metadata().ok().and_then(|m| m.modified().ok()).map(ms_de).unwrap_or(agora);
+    let estado = reg.as_ref().and_then(|r| r.status.clone()).unwrap_or_else(|| "fechada".into());
+    Ok(json!({
+        "provedor": "claude",
+        "sessionId": sessao,
+        "titulo": leitura.titulo_proprio.or(leitura.titulo),
+        "pasta": leitura.pasta.or_else(|| reg.as_ref().and_then(|r| r.cwd.clone())).map(|p| abreviar(&p, &raiz.home)),
+        "origem": reg.as_ref().and_then(|r| r.entrypoint.clone()).or(leitura.origem),
+        "estado": estado,
+        "turno_aberto": estado == "busy",
+        "ultimo_registro_min": ((agora - mexida) / 60_000).max(0),
+        "resposta": f.resposta.as_deref().map(|r| corta_mantendo(r, max)),
+        "resposta_chars": f.resposta.as_deref().map(|r| r.chars().count()),
+        "respondida_em_ms": f.horario_ms,
+        "pedido": f.pedido.as_deref().map(|p| corta(p, pedido_max)),
+        "pedido_sem_resposta": f.pedido_sem_resposta.as_deref().map(|p| corta(p, pedido_max)),
     }))
 }
 
@@ -959,6 +1081,83 @@ mod tests {
         let (nada, zero) = respostas_desde(&arquivo, entrega + 3_600_000);
         assert_eq!((nada, zero), (None, 0));
         assert_eq!(corta_mantendo("linha 1\nlinha 2", 9), "linha 1\n…");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// Uma linha do assistente como o Claude Code grava: cada bloco numa linha,
+    /// com o `id` e o `stop_reason` da mensagem.
+    fn bloco(id: &str, motivo: &str, bloco: Value, horario: &str) -> String {
+        format!(
+            "{{\"parentUuid\":\"p\",\"isSidechain\":false,\"message\":{{\"model\":\"m\",\"id\":\"{id}\",\
+             \"type\":\"message\",\"role\":\"assistant\",\"content\":[{bloco}],\"stop_reason\":\"{motivo}\"}},\
+             \"type\":\"assistant\",\"timestamp\":\"{horario}\"}}\n"
+        )
+    }
+
+    fn texto_em(id: &str, motivo: &str, texto: &str) -> String {
+        bloco(id, motivo, json!({"type": "text", "text": texto}), "2026-12-08T12:14:45.467Z")
+    }
+
+    fn resultado_de_ferramenta(tamanho: usize) -> String {
+        linha_do_usuario(json!([{"type": "tool_result", "tool_use_id": "t",
+            "content": [{"type": "text", "text": "z".repeat(tamanho)}]}]))
+    }
+
+    #[test]
+    fn resposta_final_e_a_do_fim_do_turno_nao_o_comentario() {
+        let home = pasta_de_teste("final");
+        let arquivo = home.join("s.jsonl");
+        let conteudo = [
+            pedido("primeiro pedido"),
+            texto_em("m1", "end_turn", "Resposta do primeiro."),
+            pedido("segundo pedido"),
+            texto_em("m2", "tool_use", "Vou ler o arquivo."),
+            bloco("m2", "tool_use", json!({"type": "tool_use", "id": "t", "name": "Read", "input": {}}), "2026-12-08T12:14:46.000Z"),
+            resultado_de_ferramenta(500),
+            bloco("m3", "end_turn", json!({"type": "thinking", "thinking": "x"}), "2026-12-08T12:14:47.000Z"),
+            texto_em("m3", "end_turn", "**Pronto.**\n\n- a\n- b"),
+            linha(json!({"type": "system", "subtype": "stop_hook_summary"})),
+            // subagente não responde pela sessão
+            linha(json!({"type": "assistant", "isSidechain": true, "message": {"role": "assistant", "id": "s",
+                "stop_reason": "end_turn", "content": [{"type": "text", "text": "do subagente"}]}})),
+        ]
+        .concat();
+        fs::write(&arquivo, &conteudo).unwrap();
+        let f = final_da_transcricao(&arquivo);
+        assert_eq!(f.resposta.as_deref(), Some("**Pronto.**\n\n- a\n- b"), "as linhas ficam");
+        assert_eq!(f.pedido.as_deref(), Some("segundo pedido"));
+        assert_eq!(f.pedido_sem_resposta, None);
+        assert!(f.horario_ms.is_some());
+
+        // Um pedido novo, só com comentário até agora: a resposta é a anterior.
+        let aberta = format!("{conteudo}{}{}", pedido("terceiro"), texto_em("m4", "tool_use", "Vou ver."));
+        fs::write(&arquivo, aberta).unwrap();
+        let f = final_da_transcricao(&arquivo);
+        assert_eq!(f.resposta.as_deref(), Some("**Pronto.**\n\n- a\n- b"));
+        assert_eq!(f.pedido.as_deref(), Some("segundo pedido"));
+        assert_eq!(f.pedido_sem_resposta.as_deref(), Some("terceiro"));
+
+        // Sessão sem resposta final nenhuma.
+        fs::write(&arquivo, [pedido("só comecei"), texto_em("m1", "tool_use", "Vou ver.")].concat()).unwrap();
+        let f = final_da_transcricao(&arquivo);
+        assert_eq!((f.resposta, f.pedido), (None, None));
+        assert_eq!(f.pedido_sem_resposta.as_deref(), Some("só comecei"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn pedido_longe_da_resposta_final() {
+        let home = pasta_de_teste("final-longe");
+        let arquivo = home.join("s.jsonl");
+        let mut conteudo = vec![pedido("o pedido certo")];
+        for _ in 0..60 {
+            conteudo.push(resultado_de_ferramenta(20_000));
+        }
+        conteudo.push(texto_em("m9", "end_turn", "A resposta."));
+        fs::write(&arquivo, conteudo.concat()).unwrap();
+        let f = final_da_transcricao_com(&arquivo, 2_000);
+        assert_eq!(f.resposta.as_deref(), Some("A resposta."));
+        assert_eq!(f.pedido.as_deref(), Some("o pedido certo"));
         let _ = fs::remove_dir_all(&home);
     }
 

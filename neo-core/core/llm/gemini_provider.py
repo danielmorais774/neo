@@ -6,18 +6,16 @@ Google exposes Gemini via an OpenAI-compatible REST API:
 
 No extra dependency needed — uses the same `openai` package as the other providers.
 
-Available models:
-  - gemini-2.5-pro-preview-03-25  → most capable, best reasoning
-  - gemini-2.0-flash               → fast, multimodal, good quality
-  - gemini-2.0-flash-lite          → very fast, lightweight
-  - gemini-1.5-pro                 → capable, large context
-  - gemini-1.5-flash               → fast
+Modelos e capacidades vêm do catálogo editável (``core.llm.catalog``).
+Lista oficial: https://ai.google.dev/gemini-api/docs/models
+Chave: painel → Configurações → Providers → Gemini → Chave de API.
 """
 
 from typing import Any
 
 from openai import AsyncOpenAI
 
+from core.llm.catalog_seed import DEFAULT_MODEL_BY_PROVIDER
 from core.llm.openai_provider import OpenAIProvider
 from core.llm.provider import LLMProvider
 from shared import LLMProviderError, Message, StreamChunk, StreamEventType, ToolSchema
@@ -26,7 +24,7 @@ from shared import LLMProviderError, Message, StreamChunk, StreamEventType, Tool
 class GeminiProvider(OpenAIProvider):
     """Provider para Google Gemini via API OpenAI-compatible."""
 
-    DEFAULT_MODEL = "gemini-2.0-flash"
+    DEFAULT_MODEL = DEFAULT_MODEL_BY_PROVIDER["gemini"]
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
     def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:

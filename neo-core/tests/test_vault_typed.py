@@ -16,7 +16,8 @@ from uuid import uuid4
 
 import pytest
 
-from core.credentials.browser import build_browser_credentials, normalize_domain
+from core.credentials.browser import build_browser_credentials
+from core.credentials.domain import host_casa, padrao_do_navegador, para_guardar
 from core.credentials.kinds import (
     SPEC_BY_KIND,
     FieldError,
@@ -68,9 +69,9 @@ def test_password_requires_username():
 def test_email_normalizes_port_to_int():
     out = normalize_fields(
         "email",
-        {"address": " neo@gmail.com ", "imap_host": "imap.gmail.com", "imap_port": "993"},
+        {"address": " conta1@example.com ", "imap_host": "imap.gmail.com", "imap_port": "993"},
     )
-    assert out == {"address": "neo@gmail.com", "imap_host": "imap.gmail.com", "imap_port": 993}
+    assert out == {"address": "conta1@example.com", "imap_host": "imap.gmail.com", "imap_port": 993}
 
 
 def test_unknown_field_is_refused():
@@ -101,7 +102,7 @@ async def test_vault_list_shows_choice_material_never_the_secret():
     store = _FakeStore([
         (_info("github-pessoal", "password", {"username": "dan", "domain": "github.com"},
                "minha conta pessoal do GitHub"), "hunter2"),
-        (_info("email-do-neo", "email", {"address": "neo@gmail.com"}, "email próprio do Neo"), "app-pass"),
+        (_info("email-do-neo", "email", {"address": "conta1@example.com"}, "email próprio do Neo"), "app-pass"),
     ])
     res = await VaultToolExecutor(store).execute_tool_call(
         ToolCall(id="1", name="vault_list", arguments={})
@@ -110,7 +111,7 @@ async def test_vault_list_shows_choice_material_never_the_secret():
     assert payload["count"] == 2
     blob = str(payload)
     assert "minha conta pessoal do GitHub" in blob  # a descrição É o insumo da escolha
-    assert "dan" in blob and "neo@gmail.com" in blob
+    assert "dan" in blob and "conta1@example.com" in blob
     assert "hunter2" not in blob and "app-pass" not in blob  # o segredo nunca
 
 
@@ -118,7 +119,7 @@ async def test_vault_list_shows_choice_material_never_the_secret():
 async def test_vault_list_filters_by_kind_and_query():
     store = _FakeStore([
         (_info("github-pessoal", "password", {"username": "dan"}, "GitHub"), "s1"),
-        (_info("email-do-neo", "email", {"address": "neo@gmail.com"}, "email"), "s2"),
+        (_info("email-do-neo", "email", {"address": "conta1@example.com"}, "email"), "s2"),
     ])
     ex = VaultToolExecutor(store)
     por_tipo = await ex.execute_tool_call(ToolCall(id="1", name="vault_list", arguments={"kind": "email"}))
@@ -129,9 +130,64 @@ async def test_vault_list_filters_by_kind_and_query():
 
 # ── 3. cofre → browser ──────────────────────────────────────────────────────
 def test_domain_normalization_covers_apex_and_subdomains():
-    assert normalize_domain("github.com") == "*.github.com"
-    assert normalize_domain("HTTPS://Github.com/login") == "https://github.com/login"
-    assert normalize_domain("*.interno.local") == "*.interno.local"
+    assert padrao_do_navegador("github.com") == "*.github.com"
+    assert padrao_do_navegador("*.interno.local") == "*.interno.local"
+    assert padrao_do_navegador("http://interno.local/x") == "http://interno.local"
+
+
+@pytest.mark.parametrize(
+    "colado",
+    [
+        "https://campus.faculdade.edu.br/",
+        "HTTPS://Campus.Faculdade.edu.br/#!/access/login",
+        "https://campus.faculdade.edu.br:443/entrar?de=app",
+        "campus.faculdade.edu.br/",
+        "*.campus.faculdade.edu.br",
+    ],
+)
+def test_url_colada_no_cofre_vale_como_o_host(colado):
+    """Sessão bb009a8f: com a barra, a browser-use não casava e digitava o marcador."""
+    assert padrao_do_navegador(colado) == "*.campus.faculdade.edu.br"
+    assert para_guardar(colado) == "campus.faculdade.edu.br"
+    assert host_casa("campus.faculdade.edu.br", colado)
+    assert not host_casa("campus.faculdade.edu.br.golpe.io", colado)
+
+
+@pytest.mark.parametrize("torto", ["", "*", "https://*/", "portal da faculdade", "a*b.com"])
+def test_dominio_que_nao_nomeia_um_site_nao_vira_padrao(torto):
+    assert padrao_do_navegador(torto) == ""
+    assert not host_casa("qualquer.com", torto)
+
+
+def test_gravar_credencial_guarda_o_host_e_recusa_o_que_nao_e_site():
+    campos = {"username": "dan", "domain": "https://campus.faculdade.edu.br/"}
+    assert normalize_fields("password", campos)["domain"] == "campus.faculdade.edu.br"
+    with pytest.raises(FieldError) as e:
+        normalize_fields("password", {"username": "dan", "domain": "portal da faculdade"})
+    assert "endereço de um site" in str(e.value)
+
+
+@pytest.mark.asyncio
+async def test_navegador_do_servidor_recebe_padrao_que_casa_mesmo_com_url_no_cofre():
+    store = _FakeStore([
+        (_info("portal", "password",
+               {"username": "dan", "domain": "https://campus.faculdade.edu.br/"}), "hunter2"),
+    ])
+    creds = await build_browser_credentials(store, ["portal"])
+    assert list(creds.sensitive_data) == ["*.campus.faculdade.edu.br"]
+    assert not creds.problems
+
+
+@pytest.mark.asyncio
+async def test_vault_list_nao_mostra_usuario_que_e_documento():
+    store = _FakeStore([
+        (_info("portal", "password", {"username": "52998224725", "domain": "p.edu.br"}), "s"),
+    ])
+    res = await VaultToolExecutor(store).execute_tool_call(
+        ToolCall(id="1", name="vault_list", arguments={})
+    )
+    assert "52998224725" not in str(res.result)
+    assert "«cofre:portal»" in res.result["credentials"][0]["username"]
 
 
 @pytest.mark.asyncio
@@ -164,11 +220,11 @@ async def test_password_without_domain_is_refused_with_the_fix():
 async def test_email_gives_address_in_clear_and_never_the_password():
     """Endereço é público (é o que se digita); a senha da caixa não vai ao browser."""
     store = _FakeStore([
-        (_info("email-do-neo", "email", {"address": "neo@gmail.com"}, "email do Neo"), "app-pass"),
+        (_info("email-do-neo", "email", {"address": "conta1@example.com"}, "email do Neo"), "app-pass"),
     ])
     creds = await build_browser_credentials(store, ["email-do-neo"])
     assert creds.sensitive_data == {}
-    assert "neo@gmail.com" in " ".join(creds.notes)
+    assert "conta1@example.com" in " ".join(creds.notes)
     assert "app-pass" not in str(creds)
 
 
@@ -193,7 +249,7 @@ async def test_no_vault_does_not_explode():
 async def test_email_inbox_resolves_the_single_mailbox(monkeypatch):
     store = _FakeStore([
         (_info("email-do-neo", "email",
-               {"address": "neo@gmail.com", "imap_host": "imap.gmail.com", "imap_port": 993}), "app-pass"),
+               {"address": "conta1@example.com", "imap_host": "imap.gmail.com", "imap_port": 993}), "app-pass"),
     ])
     chamadas = {}
 
@@ -207,7 +263,7 @@ async def test_email_inbox_resolves_the_single_mailbox(monkeypatch):
         ToolCall(id="1", name="email_inbox", arguments={"minutes": 5})
     )
     assert res.result["ok"] is True
-    assert res.result["caixa"] == "neo@gmail.com"
+    assert res.result["caixa"] == "conta1@example.com"
     assert "998877" in str(res.result["mensagens"])
     # a senha de app viaja só até o cliente IMAP
     assert chamadas["password"] == "app-pass" and chamadas["minutes"] == 5

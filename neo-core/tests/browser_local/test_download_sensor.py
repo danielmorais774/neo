@@ -44,7 +44,7 @@ def _item(**over):
     base = {
         "download_id": "77",
         "name": "Print.zip",
-        "path": "/Users/daniel/Downloads/Print.zip",
+        "path": "/Users/usuario/Downloads/Print.zip",
         "state": "in_progress",
         "error": "",
         "paused": False,
@@ -90,7 +90,7 @@ def _driver(acted, passos, **kw):
     )
 
 
-_VAZIO = {"ok": True, "sensor": "browser", "dir": "/Users/daniel/Downloads", "files": []}
+_VAZIO = {"ok": True, "sensor": "browser", "dir": "/Users/usuario/Downloads", "files": []}
 
 
 @pytest.mark.asyncio
@@ -243,7 +243,7 @@ async def test_sensor_de_disco_continua_valendo():
             {"action": "click", "args": {"ref": 1}},
             {"action": "done", "args": {"answer": "fim"}},
         ],
-        downloads=[{"ok": True, "dir": "/Users/daniel/Downloads", "files": []}],
+        downloads=[{"ok": True, "dir": "/Users/usuario/Downloads", "files": []}],
     )
     result = await driver.run("baixa a pasta Print")
 

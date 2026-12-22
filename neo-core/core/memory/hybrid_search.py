@@ -164,6 +164,7 @@ class HybridMemorySearch:
                 session_id=msg.session_id,
                 message_id=msg.id,
                 created_at=msg.created_at,
+                role=getattr(msg, "role", None),
             )
 
         for msg, fts_score in fts_results:
@@ -178,6 +179,7 @@ class HybridMemorySearch:
                     session_id=msg.session_id,
                     message_id=msg.id,
                     created_at=msg.created_at,
+                    role=getattr(msg, "role", None),
                 )
 
         for sess, sim in session_results:
@@ -338,6 +340,7 @@ class HybridMemorySearch:
                     session_id=msg.session_id,
                     message_id=msg.id,
                     created_at=msg.created_at,
+                    role=getattr(msg, "role", None),
                 )
                 for msg, score in fts_results
             ]

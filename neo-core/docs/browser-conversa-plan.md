@@ -722,7 +722,7 @@ Corrigido em 2026-11-13 12:38 UTC:
 - `_parse_classification`: `browser_local_task` em CLIENT_TOOL/SERVER_TOOL vai ao cognitivo com `needs_plan=False`, com ou sem plano, e o sinal continua ligado;
 - `_bias_local_browser`: o portão (`local_browser_requested`) liga `navegador_do_usuario` também quando o classificador não escolheu a tool, só com `speech_act == "imperative"` e sem tarefa viva (com tarefa viva o caminho é `job_falar`);
 - `render_index(session_id=…)`: nota de outra conversa sai "outra conversa, ontem 23:19", e o cabeçalho ganha "é de OUTRO pedido: se ele pede para fazer agora, faça" só quando há nota marcada (o índice paga tokens todo turno; o orçamento de 400 do teste derrubava o bloco inteiro);
-- `skills/docx`: sem a keyword `formulario` (o MAPA de 20cb02b6 nunca a usou).
+- `skills/docx`: sem a keyword `formulario` (o trabalho de 20cb02b6 nunca a usou).
 
 Testes: `tests/browser_local/test_pedido_d9fae447.py` (12) e `test_formulario_do_google_nao_aciona_a_docx`; os do conserto falham na base. Não medido com A/B: a chave do OpenRouter estava com US$ 1,10 de folga.
 

@@ -113,7 +113,7 @@ def _driver(steps, *, filler, acted, abas=None, tab_ref=None):
         if action == "browser.screenshot":
             return {"ok": True, "format": "jpeg", "data": "UFJJTlQ=", "marks": True}
         if action == "browser.downloads":
-            return {"ok": True, "dir": "/Users/daniel/Downloads", "count": 0, "files": []}
+            return {"ok": True, "dir": "/Users/usuario/Downloads", "count": 0, "files": []}
         return {"ok": True}
 
     return BrowserLocalDriver(
@@ -343,17 +343,21 @@ def test_a_mensagem_da_pausa_diz_onde_aprovar_e_que_continua_sozinha():
     from core.jobs.runner_browser_local import _texto_da_pausa
 
     job = _job()
-    fecho, itens, _ = _texto_da_pausa(
+    fecho, fatos, cerebro, _ = _texto_da_pausa(
         job, {"id": "abc", "pedir": ["cep", "cpf"], "faltando": ["endereco"],
               "barrados": [], "host": "docs.google.com"},
     )
-    texto = "\n".join(itens)
+    # O que ELE lê (no balão) e o que é só do cérebro (nota de sistema):
+    # docs/resposta-final-e-bastidores-plan.md, C2.
+    texto = "\n".join(fatos)
     assert "⏸" in fecho
     assert "não vale como aprovação" in texto
     assert "continua sozinha" in texto
-    assert f'continue_job="{job.id}"' in texto
-    assert "NÃO chame solicitar_dado" in texto
     assert "Não tenho na memória" in texto
+    para_o_neo = "\n".join(cerebro)
+    assert f'continue_job="{job.id}"' in para_o_neo
+    assert "NÃO chame solicitar_dado" in para_o_neo
+    assert "continue_job" not in texto, "instrução ao cérebro não vai para o balão"
 
 
 # ── 6. a aprovação continua a tarefa — sem turno, sem reescrever ────────

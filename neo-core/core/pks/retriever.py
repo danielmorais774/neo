@@ -205,6 +205,21 @@ class PKSRetriever:
                 await session.commit()
         return workspace_id, outcome, entities, fields, relations
 
+    async def rank_existing_fields(self, *, user_id: UUID, user_message: str, budget_tokens: int):
+        """Leitura do workspace pessoal para a sombra, sem bootstrap ou touch."""
+        async with self.db.get_session() as session:
+            workspace = await self.repository.get_personal_workspace(session, user_id)
+            if workspace is None:
+                return []
+            _, fields, _, index = await self._workspace_graph(session, workspace.id)
+            outcome = rank_pks(
+                workspace=index,
+                message=user_message,
+                config=self.rank_config(budget_tokens=budget_tokens),
+                count_tokens=_count_tokens,
+            )
+            return [(group.head.entity, fields.get(group.head.entity.id, [])) for group in outcome.groups]
+
     async def _workspace_graph(
         self, session, workspace_id: UUID
     ) -> tuple[list, dict, list, WorkspaceIndex]:

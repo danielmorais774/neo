@@ -455,6 +455,14 @@ def serialize_value(field: FieldDef, value: Any) -> Any:
         return str(value)
     if field.type == "multi_opcao":
         return list(value or [])
+    if field.type == "json" and isinstance(value, str):
+        # Sem codec de jsonb no asyncpg, a coluna volta como o texto do JSON.
+        import json as _json
+
+        try:
+            return _json.loads(value)
+        except ValueError:
+            return value
     return value
 
 

@@ -2,7 +2,7 @@
 
 O SaveFrom abriu o link do googlevideo como player (preto, 0:00) e nada caiu na
 pasta. No passo 8 o modelo anotou "baixado via SaveFrom… destino
-/Users/daniel/Downloads/taca-le-pau-marco-veio.mp4"; dali em diante ele leu o
+/Users/usuario/Downloads/taca-le-pau-marco-veio.mp4"; dali em diante ele leu o
 próprio caderno como prova e conferiu a pasta vazia 12 vezes até a trava.
 
 Também: o nome do arquivo da tarefa virou o host `taca-le-pau-marco-veio.mp`.
@@ -19,7 +19,7 @@ from .test_driver import _FakeLLM, _FakeProvider
 _NOTA_DO_JOB = (
     "Vídeo: 'taca-lê pau nesse carrinho Marco véio' — "
     "https://www.youtube.com/watch?v=nRuiacgrY0w — baixado via SaveFrom, MP4 720p "
-    "(itag 398), ~1,6 MB, destino /Users/daniel/Downloads/taca-le-pau-marco-veio.mp4"
+    "(itag 398), ~1,6 MB, destino /Users/usuario/Downloads/taca-le-pau-marco-veio.mp4"
 )
 
 
@@ -59,7 +59,7 @@ async def test_depois_que_o_downloads_viu_arquivo_a_nota_entra():
         "Vídeo: 'taca-lê pau' — disponível no SaveFrom; opções MP4 1080/720/480/360",
         "Formulário salvo com sucesso (mensagem na tela)",
         # Caminho sem afirmar que baixou: é dado (onde algo deveria ir), não promessa.
-        "Pasta de destino pedida: /Users/daniel/Downloads",
+        "Pasta de destino pedida: /Users/usuario/Downloads",
     ],
 )
 def test_nota_que_nao_afirma_arquivo_baixado_passa(texto):
@@ -69,7 +69,7 @@ def test_nota_que_nao_afirma_arquivo_baixado_passa(texto):
 
 def test_nome_de_arquivo_com_digito_na_extensao_nao_vira_host():
     tarefa = (
-        "Salve o arquivo em /Users/daniel/Downloads/ com o nome "
+        "Salve o arquivo em /Users/usuario/Downloads/ com o nome "
         "taca-le-pau-marco-veio.mp4. Use ssyoutube.com ou www.youtube.com."
     )
     assert _hosts_citados(tarefa) == {"ssyoutube.com", "www.youtube.com"}

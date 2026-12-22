@@ -238,6 +238,12 @@ function criarWorker(relogio, { aba, alvo, pagina }) {
       onCreated: { addListener: () => {} },
     },
     alarms: { create: () => {}, onAlarm: { addListener: () => {} } },
+    // A ponte exige credencial desde a v1.3.0: sem `storage` o token nunca
+    // carregava, o WebSocket nunca abria e o teste morria no primeiro `receber`.
+    storage: {
+      local: { get: async () => ({ neoExtToken: "teste" }), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener: () => {} },
+    },
     runtime: {
       onMessage: { addListener: (f) => (listenerMsg = f) },
       onStartup: { addListener: () => {} },

@@ -1,14 +1,15 @@
 """Manifesto de anexos no prompt (docs/file-store-plan.md §5).
 
-A garantia central da feature: com anexo, o prompt recebe a FICHA do arquivo
-(nome/tipo/tamanho/id) + como ler — NUNCA o conteúdo. É também o que ATIVA as
-tools file_* (lição da skill financas: tool disponível ≠ tool usada).
+O manifesto dá a ficha do arquivo e orienta a leitura pelas tools file_*.
+A F9 pode acrescentar prévias das leituras realizadas na mesma conversa.
 
 Testa ``AIService._build_attachments_manifest`` isoladamente (sem LLM, sem db):
-o método só depende de ``self.file_store``.
+usa um catálogo e resumos simulados.
 """
 
 from __future__ import annotations
+
+from uuid import uuid4
 
 import pytest
 
@@ -154,7 +155,7 @@ async def test_attachment_persists_on_following_turns_of_the_session():
     """Turno 2 sem `attachments` no metadata ainda enxerga o arquivo do turno 1.
 
     É a raiz do misroute de prod: sem manifesto, o classificador inventou
-    `/Users/daniel/Downloads/form.html` e mandou para o read_file client-side.
+    `/Users/usuario/Downloads/form.html` e mandou para o read_file client-side.
     """
     entry = _entry(name="form.html")
     svc = _svc(_FakeStore([entry]))
@@ -219,3 +220,53 @@ async def test_manifest_is_compact_for_many_files():
     # Cap de 10 anexos; e o custo é uma linha por arquivo, não o arquivo.
     assert out.count("- f") == 10
     assert len(out) < 2000
+
+
+@pytest.mark.asyncio
+async def test_manifesto_rele_anexos_do_registro_em_um_core_novo():
+    dono = uuid4()
+    sid = uuid4()
+    foto = _entry(name="documento.png", mime="image/png", user_id=dono)
+    foto_alheia = _entry(name="outro.png", mime="image/png", user_id=uuid4())
+    svc = _svc(_FakeStore([foto, foto_alheia]))
+    svc.db = object()
+
+    class Registro:
+        async def attached_ids(self, session_id, *, user_id, limit):
+            assert session_id == str(sid) and user_id == dono and limit == 10
+            return [str(foto.id), str(foto_alheia.id)]
+
+    svc._file_ledger_obj = Registro()
+    manifesto = await svc._build_attachments_manifest(None, session_id=sid, user_id=dono)
+
+    assert "file_olhar" in manifesto
+    assert "documento.png" in manifesto and str(foto.id) in manifesto
+    assert "outro.png" not in manifesto
+    assert not svc._session_attachments
+
+
+@pytest.mark.asyncio
+async def test_leitura_guardada_so_entra_no_manifesto_seguinte(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    dono = uuid4()
+    arquivo = _entry(user_id=dono)
+    svc = _svc(_FakeStore([arquivo]))
+    svc.db = object()
+    id_ = str(arquivo.id)
+    sid = uuid4()
+    from core.memory.leituras_indice import Resumo
+
+    fatia = Resumo("file_read", "400–600", "Código ZQ-27.", cortado=True)
+    ler_resumos = AsyncMock(side_effect=lambda _db, _dono, _sessao, ids: {a: fatia for a in ids})
+    monkeypatch.setattr("core.memory.leituras_indice.resumos", ler_resumos)
+
+    primeiro = await svc._build_attachments_manifest({"attachments": [id_]}, user_id=dono, session_id=sid)
+    segundo = await svc._build_attachments_manifest({}, user_id=dono, session_id=sid)
+    terceiro = await svc._build_attachments_manifest({}, user_id=dono, session_id=sid)
+
+    assert "Código ZQ-27" not in primeiro
+    assert segundo == terceiro
+    # A prévia diz que é uma fatia e que foi cortada (fai_20261207_8c8c).
+    assert f'file_id {id_} (file_read, só as linhas 400–600): "Código ZQ-27.…"' in terceiro
+    assert "detalhes ausentes exigem abrir a fonte" in terceiro

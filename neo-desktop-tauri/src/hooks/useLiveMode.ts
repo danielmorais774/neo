@@ -33,15 +33,20 @@ function errMsg(e: unknown): string {
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 interface UseLiveModeArgs {
+  conversationId?: string;
   // `mode` marca a origem do turno; o Live envia "live" para o neo-core responder
   // em texto falado/compacto (sem markdown). Ver useLiveMode → handleFinalTranscript.
   // `voice` marca a ENTRADA como transcrição (input_source=voice no metadata).
   onSendMessage: (text: string, mode?: string, voice?: VoiceInputMeta) => void;
+  // Live de CANAL (neo-core/docs/canais-plan.md §7, D4): a fala vai para o canal
+  // (o roteador do core escolhe o bloco), não para a conversa aberta.
+  onSendChannel?: (text: string, channel: string, voice?: VoiceInputMeta) => void;
 }
 
 /** Origem de voz do turno — vira `input_source`/`asr_raw`/`asr_engine` no metadata. */
 export interface VoiceInputMeta {
-  source: 'voice';
+  /** 'voice' = STT; 'external' = POST /v1/input (lib/externalInput.ts), só marca a origem. */
+  source: 'voice' | 'external';
   raw?: string;
   engine?: string;
 }
@@ -54,6 +59,10 @@ interface UseLiveModeResult {
   micLevel: number;
   liveError: string | null;
   toggleLive: () => void;
+  /** Abre o Live num canal (wake word, "Live no # geral"). Já aberto: não mexe. */
+  startInChannel: (channel: string) => void;
+  /** O canal do Live aberto (`null` = a conversa aberta). */
+  liveChannel: string | null;
   /** Interrompe a fala (TTS) ou o turno em andamento e volta a ouvir. */
   interrupt: () => void;
 }
@@ -71,8 +80,11 @@ function cleanForSpeech(raw: string): string {
     .trim();
 }
 
-export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResult {
+export function useLiveMode({ conversationId, onSendMessage, onSendChannel }: UseLiveModeArgs): UseLiveModeResult {
   const [isLive, setIsLive] = useState(false);
+  // Canal deste Live (D4): wake word → #geral; microfone do compositor → a conversa.
+  const [liveChannel, setLiveChannel] = useState<string | null>(null);
+  const channelRef = useRef<string | null>(null);
   const [liveState, setLiveState] = useState<LiveState>('idle');
   const [partialText, setPartialText] = useState('');
   const [spokenText, setSpokenText] = useState('');
@@ -93,6 +105,10 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
   useEffect(() => {
     onSendMessageRef.current = onSendMessage;
   }, [onSendMessage]);
+  const onSendChannelRef = useRef(onSendChannel);
+  useEffect(() => {
+    onSendChannelRef.current = onSendChannel;
+  }, [onSendChannel]);
 
   const setState = useCallback((s: LiveState) => {
     stateRef.current = s;
@@ -208,17 +224,20 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
       // só dispara um novo turno se estávamos ouvindo (evita re-entrância)
       if (stateRef.current !== 'listening') return;
       sessionRef.current?.pauseMic();
+      setLiveError(null);
       setPartialText('');
       setState('thinking');
       armStuckTimer(); // pensando: agente mudo não prende a sessão para sempre
       // "live" → neo-core responde em texto falado/compacto (sem markdown).
       // `voice` é OUTRA coisa: marca a ENTRADA como transcrição de áudio, para o
       // core tolerar erro de ASR (docs/voice-input-normalization-plan.md §4).
-      onSendMessageRef.current(text.trim(), 'live', {
-        source: 'voice',
-        raw: meta?.raw,
-        engine: meta?.engine,
-      });
+      const voice: VoiceInputMeta = { source: 'voice', raw: meta?.raw, engine: meta?.engine };
+      const channel = channelRef.current;
+      if (channel && onSendChannelRef.current) {
+        onSendChannelRef.current(text.trim(), channel, voice);
+      } else {
+        onSendMessageRef.current(text.trim(), 'live', voice);
+      }
     },
     [setState, armStuckTimer],
   );
@@ -235,6 +254,7 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
           return;
         }
         const message = String(event.data?.message ?? '');
+        sessionRef.current?.rememberReply(cleanForSpeech(message));
         // Diagnóstico do "pisca": resposta final sem texto vinda do core/transporte.
         if (!message.trim()) {
           console.warn('[useLiveMode] evento complete sem message:', event.data);
@@ -278,6 +298,8 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
     sessionRef.current?.dispose();
     sessionRef.current = null;
     setIsLive(false);
+    channelRef.current = null;
+    setLiveChannel(null);
     setState('idle');
     setPartialText('');
     setSpokenText('');
@@ -321,7 +343,7 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
         micLevelRef.current = l;
         setMicLevel(l);
       },
-      onError: (m) => console.warn('[useLiveMode]', m),
+      onError: (m) => setLiveError(m),
     });
     sessionRef.current = session;
     isLiveRef.current = true;
@@ -337,10 +359,32 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
     }
   }, [handleFinalTranscript, setState, stop, armIdleTimer]);
 
+  const lastConversationId = useRef(conversationId);
+  useEffect(() => {
+    const previous = lastConversationId.current;
+    lastConversationId.current = conversationId;
+    if (previous && previous !== conversationId && isLiveRef.current && !channelRef.current) stop();
+  }, [conversationId, stop]);
+
   const toggleLive = useCallback(() => {
     if (isLiveRef.current) stop();
-    else void start();
+    else {
+      // Pelo botão do compositor: a conversa aberta (D4).
+      channelRef.current = null;
+      setLiveChannel(null);
+      void start();
+    }
   }, [start, stop]);
+
+  const startInChannel = useCallback(
+    (channel: string) => {
+      if (isLiveRef.current) return;
+      channelRef.current = channel;
+      setLiveChannel(channel);
+      void start();
+    },
+    [start],
+  );
 
   // Interrupção por voz ("pare") ou externa: corta o que está em andamento.
   //  - speaking → cancelSpeak() resolve o speak() pendente; o próprio speakAnswer
@@ -390,5 +434,16 @@ export function useLiveMode({ onSendMessage }: UseLiveModeArgs): UseLiveModeResu
     };
   }, []);
 
-  return { isLive, liveState, partialText, spokenText, micLevel, liveError, toggleLive, interrupt };
+  return {
+    isLive,
+    liveState,
+    partialText,
+    spokenText,
+    micLevel,
+    liveError,
+    toggleLive,
+    startInChannel,
+    liveChannel,
+    interrupt,
+  };
 }

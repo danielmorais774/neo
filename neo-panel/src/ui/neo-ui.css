@@ -55,11 +55,6 @@ body {
   background: transparent;
 }
 
-@keyframes neoPulseGlow {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; }
-}
-
 /* ── App shell ─────────────────────────────────────────────── */
 
 .neo-app {
@@ -98,34 +93,18 @@ body {
 }
 
 .neo-brand-mark {
-  width: 34px;
-  height: 34px;
   flex-shrink: 0;
-  border-radius: 10px;
-  background: linear-gradient(135deg, var(--neo-violet), #5b21b6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 18px rgba(139, 92, 246, 0.45);
 }
 
-.neo-brand-pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--neo-green);
-  box-shadow: 0 0 8px var(--neo-green);
-  animation: neoPulseGlow 2.4s ease-in-out infinite;
+.neo-mission-sender-mark {
+  vertical-align: middle;
 }
 
 .neo-brand-name {
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.2px;
-  background: linear-gradient(90deg, #e9e6ff, var(--neo-violet-light));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--neo-text);
 }
 
 .neo-brand-sub {
@@ -782,7 +761,7 @@ body {
   font-size: 26px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--neo-violet-pale);
+  color: var(--neo-text);
 }
 
 .neo-login-sub {

@@ -7,6 +7,11 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 
+# ffmpeg: o TTS do resumo de notícias só devolve PCM cru e o mp3 sai daqui
+# (docs/noticias-plan.md §1.4). Sem ele, core/noticias/audio.py grava WAV.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copiar pyproject.toml primeiro (para cache de deps)
 COPY pyproject.toml ./
 
